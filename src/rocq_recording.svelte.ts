@@ -320,13 +320,18 @@ export class RocqRecorder {
             ruleArtById.set(ruleArt.id, ruleArt);
         }
 
-        // A conclusion equality whose two children both match the same host
-        // artefact creates no host copy (see applyRuleConclusion), so it has no
-        // field name to source. Such an element is masked with `_` in the
-        // `destruct_sigma` pattern, but `assertName` still needs an identifier on
-        // the assert paths, and Rocq rejects both `_` there and a name already
-        // used in the goal. Mint a fresh one against the host field names.
-        const placeholderNames = new NameRegistry(hostNames.fieldNames.values());
+        // A conclusion equality may have no usable host field name: either its
+        // two children match the same host artefact, so no copy is created (see
+        // applyRuleConclusion), or it was consolidated into another equality
+        // later in the same rule application and is no longer in the host.
+        // Such an element is masked with `_` in the `destruct_sigma` pattern,
+        // but `assertName` still needs an identifier on the assert paths, and
+        // Rocq rejects both `_` there and a name already used in the goal. Mint
+        // a fresh one against all the names the host already uses.
+        const placeholderNames = new NameRegistry([
+            ...hostNames.fieldNames.values(),
+            ...[...hostNames.equalityFieldNames.values()].flat()
+        ]);
 
         const conclusionHostNames = ruleInfo.conclusionElements.map(el => {
             const ruleArt = el.artefactId ? ruleArtById.get(el.artefactId) : undefined;
@@ -345,6 +350,9 @@ export class RocqRecorder {
                 ? hostNames.equalityFieldNames.get(hostId)?.[el.eqIndex ?? 0] ?? hostNames.fieldNames.get(hostId)
                 : hostNames.fieldNames.get(hostId);
             if (!hostFieldName) {
+                if (el.kind === "equation") {
+                    return placeholderNames.unique("eq");
+                }
                 throw new Error(`Consistency Check Failed: No field name assigned for created host artefact '${el.name}' in rule '${savedRuleName}'.`);
             }
             return hostFieldName;

@@ -689,6 +689,47 @@ describe('rocq export', () => {
         expect(script).toMatch(/destruct_sigma \(@SharedBase_rule [^)]*\) as _ _\./);
     });
 
+    it('records a conclusion equality consolidated away by a later conclusion equality', () => {
+        const sortStore = newSortStore();
+
+        const host = new Drawing(sortStore);
+        const v0 = makeVertex(host, 'a');
+        const v1 = makeVertex(host, 'a');
+        host.newEqualityArtefact([v0, v1], 'root');
+
+        const rule = new Drawing(sortStore);
+        const x = makeVertex(rule, 'x');
+        const y = makeVertex(rule, 'y');
+        rule.newEqualityArtefact([x, y], 'root');
+        rule.addLayer('conclusion', 'Conclusion', 'root');
+        const z = rule.newArtefact('Vertex', {}, { position: [0, 0], label: 'z' }, 'conclusion');
+        const w = rule.newArtefact('Vertex', {}, { position: [0, 0], label: 'w' }, 'conclusion');
+        const firstEq = rule.newEqualityArtefact([x, z], 'conclusion');
+        rule.newEqualityArtefact([y, w], 'conclusion');
+        rule.setIsRule(true);
+
+        const apps = findFirstOrderRuleApplications(rule, host);
+        expect(apps.length).toBeGreaterThan(0);
+        const app = apps[0];
+        const result = applyFirstOrderRule(rule, host, app);
+
+        // The first equality is created, merged with the host's a=a equality,
+        // then removed when the second equality joins the same equality class.
+        const stale = result.created.get(firstEq)!;
+        expect(stale).toBeDefined();
+        expect(host.getArtefacts().some(a => a.id === stale.id)).toBe(false);
+
+        const recorder = new RocqRecorder();
+        recorder.start(host, 'MainDrawing', sortStore);
+        expect(() => recorder.recordRuleApply(
+            rule, 'ConsolidatedEqRule', app, host, result, 'MainDrawing', sortStore
+        )).not.toThrow();
+        const script = recorder.stop();
+
+        // Both conclusion equalities are masked, including the stale one.
+        expect(script).toMatch(/destruct_sigma \(@ConsolidatedEqRule_rule [^)]*\) as \w+ \w+ _ _\./);
+    });
+
     it('exports a rule with a three-artefact root equality as separate equality binders', () => {
         const sortStore = newSortStore();
         const store = new DrawingStore();
