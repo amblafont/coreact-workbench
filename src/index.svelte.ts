@@ -663,12 +663,111 @@ export class Drawing {
             }
         }
 
-        // Order pattern artefacts by sort so that dependencies within the pattern come
-        // first: a sort is always declared after the sorts it depends on.
         const patternSet = new Set<Artefact>(pattern);
-        const ordered = orderPatternBySort(pattern, sortRankMap(this.sortStore));
-
+        const sortRank = sortRankMap(this.sortStore);
         const assignment = new Map<Artefact, Artefact>();
+
+        // Every equality check below happens at the same layer. Build the
+        // adjacency graph once instead of rebuilding it inside areEqual() for
+        // every candidate and every dependency.
+        const equalityAdjacency = buildEqualityAdjacency(this, parentId);
+        const areEqual = (a: Artefact, b: Artefact): boolean => isEqualityConnected(equalityAdjacency, a, b);
+        const matchesExpected = (candidate: Artefact, expected: Artefact): boolean =>
+            candidate === expected || areEqual(candidate, expected);
+
+        const candidatesBySort = new Map<string, Artefact[]>();
+        for (const cand of parentArtefacts) {
+            let list = candidatesBySort.get(cand.sortName);
+            if (!list) {
+                list = [];
+                candidatesBySort.set(cand.sortName, list);
+            }
+            list.push(cand);
+        }
+        const candidatesOf = (a: Artefact): Artefact[] => candidatesBySort.get(a.sortName) ?? [];
+
+        interface EquationEndpoint { pattern: Artefact; path: string[] }
+        interface EquationCheck { endpoints: EquationEndpoint[] | null }
+        const equationChecks = new Map<Artefact, EquationCheck[]>();
+        for (const a of pattern) {
+            const def = this.sortStore.getSort(a.sortName);
+            if (!def || def.equations.length === 0) continue;
+
+            const checks: EquationCheck[] = def.equations.map(equation => {
+                const endpoints: EquationEndpoint[] = [];
+                for (const path of equation.paths) {
+                    const endpoint = tryResolveDependencyPath(a, path);
+                    if (!endpoint) return { endpoints: null };
+                    endpoints.push({ pattern: endpoint, path });
+                }
+                return { endpoints };
+            });
+            equationChecks.set(a, checks);
+        }
+
+        const checkSortEquations = (
+            a: Artefact,
+            cand: Artefact,
+            images: Map<Artefact, Artefact>,
+            partial: boolean
+        ): boolean => {
+            for (const check of equationChecks.get(a) ?? []) {
+                if (!check.endpoints) return false;
+                const hosts = check.endpoints.map(endpoint => tryResolveDependencyPath(cand, endpoint.path));
+                if (hosts.some(host => host === undefined)) return false;
+
+                const values = check.endpoints.map(endpoint =>
+                    patternSet.has(endpoint.pattern) ? images.get(endpoint.pattern) : endpoint.pattern
+                );
+                // A pattern endpoint may be assigned after the artefact whose
+                // equation mentions it; its image is checked when that endpoint
+                // is assigned and again at the leaf.
+                if (values.some(value => value === undefined)) {
+                    if (!partial) return false;
+                    continue;
+                }
+
+                const firstHost = hosts[0]!;
+                const firstValue = values[0]!;
+                if (!areEqual(firstHost, firstValue)) return false;
+                for (let i = 1; i < hosts.length; i++) {
+                    if (!areEqual(firstHost, hosts[i]!) || !areEqual(firstValue, values[i]!)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        };
+
+        // When a dependent artefact is assigned before one of the artefacts it
+        // refers to, remember where that reference's image must land.
+        interface ForwardConstraint { expected: Artefact }
+        const constraints = new Map<Artefact, ForwardConstraint[]>();
+
+        const candidateIsAllowed = (a: Artefact, cand: Artefact): boolean => {
+            for (const constraint of constraints.get(a) ?? []) {
+                if (!matchesExpected(cand, constraint.expected)) return false;
+            }
+            for (const [key, dep] of Object.entries(a.dependencies)) {
+                const hostDep = cand.dependencies[key];
+                if (hostDep === undefined) return false;
+                if (patternSet.has(dep)) {
+                    const image = assignment.get(dep);
+                    if (image !== undefined && !matchesExpected(hostDep, image)) return false;
+                } else if (!matchesExpected(hostDep, dep)) {
+                    return false;
+                }
+            }
+            return checkSortEquations(a, cand, assignment, true);
+        };
+
+        const feasibleChoices = (a: Artefact): Artefact[] => {
+            const choices: Artefact[] = [];
+            for (const cand of candidatesOf(a)) {
+                if (candidateIsAllowed(a, cand)) choices.push(cand);
+            }
+            return choices;
+        };
 
         const checkEqualityConstraints = (): boolean => {
             for (const c of equalityConstraints) {
@@ -679,79 +778,82 @@ export class Drawing {
                     imgs.push(img);
                 }
                 for (let i = 1; i < imgs.length; i++) {
-                    if (!this.areEqual(imgs[0], imgs[i], parentId)) {
-                        return false;
-                    }
+                    if (!areEqual(imgs[0], imgs[i])) return false;
                 }
+            }
+            for (const [a, cand] of assignment) {
+                if (!checkSortEquations(a, cand, assignment, false)) return false;
             }
             return true;
         };
 
-        const backtrack = (i: number): boolean => {
-            if (i === ordered.length) {
-                return checkEqualityConstraints();
+        const backtrack = (): boolean => {
+            // Most-constrained-first: assigning scarce, highly constraining
+            // artefacts early prunes whole branches at once.
+            let next: Artefact | null = null;
+            let nextChoices: Artefact[] = [];
+            let bestSize = Infinity;
+            let bestScore = -Infinity;
+            for (const a of pattern) {
+                if (assignment.has(a)) continue;
+                const choices = feasibleChoices(a);
+                if (choices.length === 0) return false;
+                let depCount = 0;
+                for (const dep of Object.values(a.dependencies)) {
+                    if (patternSet.has(dep)) depCount++;
+                }
+                const score = depCount * 100000 + (sortRank.get(a.sortName) ?? -1);
+                if (choices.length < bestSize || (choices.length === bestSize && score > bestScore)) {
+                    bestSize = choices.length;
+                    bestScore = score;
+                    next = a;
+                    nextChoices = choices;
+                }
             }
 
-            const a = ordered[i];
-            for (const cand of parentArtefacts) {
-                if (cand.sortName !== a.sortName) continue;
+            if (!next) return checkEqualityConstraints();
 
-                let ok = true;
-                for (const [k, dep] of Object.entries(a.dependencies)) {
-                    const hostDep = cand.dependencies[k];
-                    if (hostDep === undefined) {
-                        ok = false;
-                        break;
-                    }
-                    const expected = patternSet.has(dep) ? assignment.get(dep) : dep;
-                    if (expected === undefined) {
-                        ok = false;
-                        break;
-                    }
-                    if (hostDep !== expected && !this.areEqual(hostDep, expected, parentId)) {
-                        ok = false;
-                        break;
-                    }
+            const a = next;
+            for (const cand of nextChoices) {
+                const added: Array<{ dep: Artefact; constraint: ForwardConstraint }> = [];
+                for (const [key, dep] of Object.entries(a.dependencies)) {
+                    if (!patternSet.has(dep) || assignment.has(dep)) continue;
+                    const hostDep = cand.dependencies[key];
+                    if (!hostDep) continue;
+                    const constraint: ForwardConstraint = { expected: hostDep };
+                    const list = constraints.get(dep) ?? [];
+                    list.push(constraint);
+                    constraints.set(dep, list);
+                    added.push({ dep, constraint });
                 }
-                if (!ok) continue;
-
-                const sortDef = this.sortStore.getSort(a.sortName);
-                for (const equation of sortDef?.equations ?? []) {
-                    const endpoints = equation.paths.map(path => tryResolveDependencyPath(a, path));
-                    const hosts = equation.paths.map(path => tryResolveDependencyPath(cand, path));
-                    if (endpoints.some(endpoint => endpoint === undefined) || hosts.some(host => host === undefined)) {
-                        ok = false;
-                        break;
-                    }
-                    const values = endpoints.map(endpoint =>
-                        endpoint && patternSet.has(endpoint) ? assignment.get(endpoint) : endpoint
-                    );
-                    if (values.some(value => value === undefined)) {
-                        ok = false;
-                        break;
-                    }
-                    for (let i = 1; i < values.length; i++) {
-                        if (!this.areEqual(hosts[0]!, values[0]!, parentId)
-                            || !this.areEqual(hosts[0]!, hosts[i]!, parentId)
-                            || !this.areEqual(values[0]!, values[i]!, parentId)) {
-                            ok = false;
-                            break;
-                        }
-                    }
-                    if (!ok) break;
+                for (const check of equationChecks.get(a) ?? []) {
+                    if (!check.endpoints) continue;
+                    const hosts = check.endpoints.map(endpoint => tryResolveDependencyPath(cand, endpoint.path));
+                    check.endpoints.forEach((endpoint, index) => {
+                        if (!patternSet.has(endpoint.pattern) || assignment.has(endpoint.pattern)) return;
+                        const host = hosts[index];
+                        if (!host) return;
+                        const constraint: ForwardConstraint = { expected: host };
+                        const list = constraints.get(endpoint.pattern) ?? [];
+                        list.push(constraint);
+                        constraints.set(endpoint.pattern, list);
+                        added.push({ dep: endpoint.pattern, constraint });
+                    });
                 }
-                if (!ok) continue;
 
                 assignment.set(a, cand);
-                if (backtrack(i + 1)) {
-                    return true;
-                }
+                if (backtrack()) return true;
                 assignment.delete(a);
+                for (const { dep, constraint } of added) {
+                    const list = constraints.get(dep)!;
+                    const index = list.indexOf(constraint);
+                    if (index >= 0) list.splice(index, 1);
+                }
             }
             return false;
         };
 
-        if (backtrack(0)) {
+        if (backtrack()) {
             return { provable: true, match: new Map(assignment) };
         }
 
