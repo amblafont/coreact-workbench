@@ -291,6 +291,55 @@ describe('rocq export', () => {
         expect(script).toContain('admit.');
     });
 
+    it('uses a premise type helper for equality-bearing second-order premises', () => {
+        const sortStore = newSortStore();
+        const store = new DrawingStore();
+
+        const host = new Drawing(sortStore);
+        const ha = makeVertex(host, 'a');
+        const ha2 = makeVertex(host, 'a');
+        makeEdge(host, 'f', ha, ha2);
+        host.newEqualityArtefact([ha, ha2], 'root');
+        store.addDrawing('MainDrawing', host);
+
+        const rule = new Drawing(sortStore);
+        const rx = makeVertex(rule, 'a');
+        const ry = makeVertex(rule, 'b');
+        const rf = makeEdge(rule, 'f', rx, ry);
+        rule.addLayer('premise', 'Premise', 'root');
+        rule.addLayer('premise-child', 'Premise Child', 'premise');
+        const rp = rule.newArtefact('Vertex', {}, { position: [0, 0], label: 'a' }, 'premise-child');
+        rule.newEqualityArtefact([rx, rp], 'premise-child');
+        const rg = rule.newArtefact('Edge', { source: rp, target: ry }, { width: 2, bend: 0, label: 'g' }, 'premise-child');
+        rule.newArtefact('EqEdges', { source: rf, target: rg }, {}, 'premise-child');
+        rule.addLayer('conclusion', 'Conclusion', 'root');
+        rule.newArtefact('isMono', { arrow: rf }, {}, 'conclusion');
+        rule.setIsRule(true);
+        store.addDrawing('SO', rule);
+
+        const recorder = new RocqRecorder();
+        recorder.start(host, 'MainDrawing', sortStore);
+        const apps = findSecondOrderRuleApplications(rule, host);
+        expect(apps.length).toBeGreaterThan(0);
+        const result = applySecondOrderRule(rule, host, apps[0], { hostName: 'MainDrawing', ruleName: 'SO' });
+        recorder.recordRuleApply(
+            rule,
+            'SO',
+            apps[0],
+            host,
+            { artefacts: result.hostArtefacts, created: result.hostCreated, derived: result.derivedRules },
+            'MainDrawing',
+            sortStore
+        );
+        const script = recorder.stop();
+
+        const code = exportDrawingsToRocq(store.getAllDrawings(), sortStore) + '\n' + script;
+        expect(code).toContain('Definition SO_rule_premise1_type : forall (a b : Vertex)(f : Edge a b), Type :=');
+        expect(code).toContain('(@SO_rule_premise1_type a b f) -> isMono f');
+        expect(script).toContain('assert (Hpremise1 : @SO_rule_premise1_type a a_2 f). {');
+        expect(script).not.toContain('eq_a_a_2 : a = a_3');
+    });
+
     it('orders rule arguments by sort group, each sort followed by its equalities', () => {
         const sortStore = newSortStore();
         const store = new DrawingStore();
