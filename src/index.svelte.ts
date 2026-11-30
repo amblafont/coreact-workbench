@@ -3667,7 +3667,9 @@ export function applyRuleConclusion(rule: Drawing, host: Drawing, application: R
             if (typeof copiedData.label === "string") {
                 copiedData.label = substituteLabel(copiedData.label);
             }
-            const newArt = host.newArtefact(a.sortName, newDeps, copiedData, hostRootId);
+            // Equalities that justify the conclusion's sort equations may be
+            // created later in this pass; validate once they are all in place.
+            const newArt = host.newArtefact(a.sortName, newDeps, copiedData, hostRootId, false);
             created.set(a, newArt);
             result.push(newArt);
         },
@@ -3712,6 +3714,7 @@ export function applyRuleConclusion(rule: Drawing, host: Drawing, application: R
         }
     }
 
+    host.validateDrawingEquations();
     return { artefacts: result, created };
 }
 
@@ -3831,7 +3834,8 @@ export function applySecondOrderRule(rule: Drawing, host: Drawing, application: 
                     }
                     copiedDeps[key] = copy;
                 }
-                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId);
+                // Validate after all equalities of this drawing are instantiated.
+                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId, false);
                 origToCopy.set(a, copy);
             },
             () => {
@@ -3877,7 +3881,7 @@ export function applySecondOrderRule(rule: Drawing, host: Drawing, application: 
                         newDeps[key] = copy;
                     }
                 }
-                const newArt = derived.newArtefact(a.sortName, newDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId);
+                const newArt = derived.newArtefact(a.sortName, newDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId, false);
                 aCreated.set(a, newArt);
             },
             remaining => {
@@ -3957,7 +3961,7 @@ export function applySecondOrderRule(rule: Drawing, host: Drawing, application: 
                         newDeps[key] = copy;
                     }
                 }
-                const newArt = derived.newArtefact(a.sortName, newDeps, JSON.parse(JSON.stringify(a.data)), childOfPremise.id);
+                const newArt = derived.newArtefact(a.sortName, newDeps, JSON.parse(JSON.stringify(a.data)), childOfPremise.id, false);
                 bCreated.set(a, newArt);
             },
             remaining => {
@@ -3999,6 +4003,11 @@ export function applySecondOrderRule(rule: Drawing, host: Drawing, application: 
                 bCreated.set(eq, newEq);
             }
         }
+
+        // Every equality is in place; check the sort equations of the whole
+        // derived drawing, including artefacts created before their justifying
+        // equalities above.
+        derived.validateDrawingEquations();
 
         const derivedName = names
             ? `${names.hostName} > ${names.ruleName} > ${premise.name}`
@@ -4059,7 +4068,8 @@ export function generateFirstOrderReverseRules(rule: Drawing): ReverseRule[] {
                 for (const [key, dep] of Object.entries(a.dependencies)) {
                     copiedDeps[key] = origToCopy.get(dep)!;
                 }
-                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId);
+                // Equalities are added after the artefacts; validate at the end.
+                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId, false);
                 origToCopy.set(a, copy);
             },
             remaining => {
@@ -4092,7 +4102,7 @@ export function generateFirstOrderReverseRules(rule: Drawing): ReverseRule[] {
                 for (const [key, dep] of Object.entries(a.dependencies)) {
                     copiedDeps[key] = origToCopy.get(dep)!;
                 }
-                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId);
+                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId, false);
                 origToCopy.set(a, copy);
             },
             remaining => {
@@ -4125,7 +4135,7 @@ export function generateFirstOrderReverseRules(rule: Drawing): ReverseRule[] {
                 for (const [key, dep] of Object.entries(a.dependencies)) {
                     copiedDeps[key] = origToCopy.get(dep)!;
                 }
-                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId);
+                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId, false);
                 origToCopy.set(a, copy);
             },
             remaining => {
@@ -4166,7 +4176,7 @@ export function generateFirstOrderReverseRules(rule: Drawing): ReverseRule[] {
                         copiedDeps[key] = goalToCopy.get(dep)!;
                     }
                 }
-                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), childOfPremise.id);
+                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), childOfPremise.id, false);
                 goalToCopy.set(a, copy);
             },
             remaining => {
@@ -4191,6 +4201,9 @@ export function generateFirstOrderReverseRules(rule: Drawing): ReverseRule[] {
             }
         }
 
+        // All artefacts and equalities are now present: verify sort equations
+        // that depend on equalities created after their artefacts.
+        derived.validateDrawingEquations();
         derived.setIsRule(true);
         results.push({ premiseName: premise.name, drawing: derived });
     }
