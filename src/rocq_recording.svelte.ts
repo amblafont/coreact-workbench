@@ -399,9 +399,6 @@ export class RocqRecorder {
 
             let premiseType: string;
             let lemmaType: string;
-            const helperArgs = tupleValues.length > 0 ? ` ${tupleValues.join(" ")}` : "";
-            const helperPremiseType = (): string => `@${premise.typeName}${helperArgs}`;
-            const premiseElements = [...premise.premiseElements, ...premise.childElements];
             if (derivedDrawing) {
                 lemmaType = ruleTypeInfo(derivedDrawing.drawing, derivedDrawingName, sortStore, newExportRegistry(sortStore), {
                     reserveParam: false,
@@ -412,7 +409,7 @@ export class RocqRecorder {
                     const derivedExport = drawingExportNames(derivedDrawing.drawing, derivedDrawingName, sortStore);
                     const effectiveNameMap = new Map<string, string>(rootNameToHost);
 
-                    for (const el of premiseElements) {
+                    for (const el of [...premise.premiseElements, ...premise.childElements]) {
                         const ruleArt = el.artefactId ? ruleArtById.get(el.artefactId) : undefined;
                         const derivedArt = ruleArt ? derivedDrawing.created.get(ruleArt) : undefined;
                         if (derivedArt) {
@@ -426,32 +423,22 @@ export class RocqRecorder {
                         }
                     }
 
-                    if (premise.typeName) {
-                        // Use the helper definition emitted with the rule so the
-                        // premise type is not re-elaborated in this host context.
-                        premiseType = helperPremiseType();
-                    } else {
-                        const mappedPremiseElements = premise.premiseElements.map(el => ({
-                            ...el,
-                            name: effectiveNameMap.get(el.name) ?? el.name,
-                            type: substituteRuleNames(el.type, effectiveNameMap)
-                        }));
-                        const mappedChildElements = premise.childElements.map(el => ({
-                            ...el,
-                            name: effectiveNameMap.get(el.name) ?? el.name,
-                            type: substituteRuleNames(el.type, effectiveNameMap)
-                        }));
-                        premiseType = renderForallChain(mappedPremiseElements, renderSigma(mappedChildElements));
-                    }
+                    const mappedPremiseElements = premise.premiseElements.map(el => ({
+                        ...el,
+                        name: effectiveNameMap.get(el.name) ?? el.name,
+                        type: substituteRuleNames(el.type, effectiveNameMap)
+                    }));
+                    const mappedChildElements = premise.childElements.map(el => ({
+                        ...el,
+                        name: effectiveNameMap.get(el.name) ?? el.name,
+                        type: substituteRuleNames(el.type, effectiveNameMap)
+                    }));
+                    premiseType = renderForallChain(mappedPremiseElements, renderSigma(mappedChildElements));
                 } else {
-                    premiseType = premise.typeName
-                        ? helperPremiseType()
-                        : renderPremiseType(premise.premiseElements, premise.childElements, rootNameToHost);
+                    premiseType = renderPremiseType(premise.premiseElements, premise.childElements, rootNameToHost);
                 }
             } else {
-                premiseType = premise.typeName
-                    ? helperPremiseType()
-                    : renderPremiseType(premise.premiseElements, premise.childElements, rootNameToHost);
+                premiseType = renderPremiseType(premise.premiseElements, premise.childElements, rootNameToHost);
                 lemmaType = renderPremiseLemmaType(ruleInfo.rootElements, premise.premiseElements, premise.childElements, rootNameToHost);
             }
             this.registerSubgoal(derivedDrawingName, lemmaName, lemmaType);

@@ -623,26 +623,6 @@ export function renderForallChain(elements: LayerElement[], rest: string): strin
     return `forall ${renderGroups(binderGroups(prefix))}, ltac:(subst_all_in (${wrappedRest}))`;
 }
 
-/**
- * Like `renderForallChain`, but builds a lambda term. Used for premise type
- * helper definitions so a premise containing `ltac:(subst_all_in ...)` is
- * elaborated once in the rule's generic context rather than re-elaborated in
- * every host context where the rule is applied.
- */
-export function renderLambdaChain(elements: LayerElement[], rest: string): string {
-    if (elements.length === 0) {
-        return rest;
-    }
-    const runEnd = nextEquationRun(elements);
-    if (runEnd === -1) {
-        return `fun ${renderGroups(binderGroups(elements))} => ${rest}`;
-    }
-    const prefix = elements.slice(0, runEnd);
-    const remainder = elements.slice(runEnd);
-    const wrappedRest = remainder.length === 0 ? rest : renderLambdaChain(remainder, rest);
-    return `fun ${renderGroups(binderGroups(prefix))} => ltac:(subst_all_in (${wrappedRest}))`;
-}
-
 export function renderSigma(elements: LayerElement[]): string {
     if (elements.length === 0) {
         return "True";
@@ -675,9 +655,6 @@ export function renderExactTerm(elements: LayerElement[], witnessFor: (el: Layer
 export interface PremiseInfo {
     premiseElements: LayerElement[];
     childElements: LayerElement[];
-    hasEquations: boolean;
-    /** Helper definition name used when equality re-elaboration must be avoided. */
-    typeName: string | null;
 }
 
 export interface RuleTypeInfo {
@@ -745,40 +722,27 @@ export function ruleTypeInfo(
 
     const conclusionElements = buildLayerElements(drawing, sortStore, model, proofNames, conclusion.id, sortOrder);
     const conclusionStr = renderSigma(conclusionElements);
-    const rootHasEquations = rootElements.some(el => el.kind === "equation");
 
     let type: string;
     let premiseLayers: PremiseInfo[] = [];
     if (options.includePremises) {
         const premises = rootChildren
             .filter(child => child !== conclusion)
-            .map((premise, i) => {
+            .map(premise => {
                 const childOfPremise = drawing.getAllLayers().find(l => l.parentId === premise.id);
                 if (!childOfPremise) {
                     throw new Error(`Consistency Check Failed: Premise layer '${premise.name}' in rule drawing '${name}' has no child layer.`);
                 }
-                const premiseElements = buildLayerElements(drawing, sortStore, model, proofNames, premise.id, sortOrder);
-                const childElements = buildLayerElements(drawing, sortStore, model, proofNames, childOfPremise.id, sortOrder);
-                const hasEquations = [...premiseElements, ...childElements].some(el => el.kind === "equation");
-                // The helper is reserved after the rule parameter, so every
-                // caller using a fresh export registry computes the same name.
-                // Root equalities are consumed by the exported rule's own
-                // `subst_all_in`, so they cannot also be passed to a helper
-                // application. Keep the original inline rendering in that case.
-                const typeName = hasEquations && !rootHasEquations
-                    ? registry.unique(`${ruleParamBaseName(name)}_premise${i + 1}_type`)
-                    : null;
-                return { premiseElements, childElements, hasEquations, typeName };
+                return {
+                    premiseElements: buildLayerElements(drawing, sortStore, model, proofNames, premise.id, sortOrder),
+                    childElements: buildLayerElements(drawing, sortStore, model, proofNames, childOfPremise.id, sortOrder)
+                };
             });
         premiseLayers = premises;
         if (premises.length === 0) {
             type = renderForallChain(rootElements, conclusionStr);
         } else {
-            const rootArgs = rootElements.map(el => el.name).join(" ");
             const premiseStrs = premises.map(p => {
-                if (p.typeName) {
-                    return `(@${p.typeName}${rootArgs ? ` ${rootArgs}` : ""})`;
-                }
                 const childStr = renderSigma(p.childElements);
                 return `(${renderForallChain(p.premiseElements, childStr)})`;
             });
@@ -851,29 +815,15 @@ export function exportDrawingsToRocq(drawings: Array<{ name: string; drawing: Dr
         lines.push("");
     }
     for (const ref of rules) {
-        const registry = newExportRegistry(sortStore);
-        const info = ruleTypeInfo(ref.drawing, ref.name, sortStore, registry, { reserveParam: true, includePremises: true });
-        if (!info.paramName) {
-            throw new Error(`Consistency Check Failed: Rule drawing '${ref.name}' has no rule parameter.`);
-        }
-
-        for (const premise of info.premiseLayers) {
-            if (!premise.typeName) {
-                continue;
-            }
-            const premiseStr = renderForallChain(
-                premise.premiseElements,
-                renderSigma(premise.childElements)
-            );
-            lines.push(`Definition ${premise.typeName} : ${renderForallChain(info.rootElements, "Type")} :=`);
-            lines.push(`  ${renderLambdaChain(info.rootElements, premiseStr)}.`);
-            lines.push("");
-        }
-
         const proof = ref.drawing.rocqProof;
         if (proof && proof.trim()) {
             lines.push(proof.trim());
             continue;
+        }
+        const registry = newExportRegistry(sortStore);
+        const info = ruleTypeInfo(ref.drawing, ref.name, sortStore, registry, { reserveParam: true, includePremises: true });
+        if (!info.paramName) {
+            throw new Error(`Consistency Check Failed: Rule drawing '${ref.name}' has no rule parameter.`);
         }
         lines.push(`Parameter ${info.paramName} : ${info.type}.`);
     }
