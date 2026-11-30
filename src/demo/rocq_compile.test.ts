@@ -12,10 +12,11 @@ import {
     applySecondOrderRule,
     type Artefact,
     type RuleApplication,
-    type SortStore
+    SortStore
 } from '../index.svelte.ts';
 import { exportDrawingsToRocq, drawingExportNames } from '../rocq_export';
 import { RocqRecorder } from '../rocq_recording.svelte.ts';
+import { loadHrxArchive } from '../hrx/load.ts';
 import { newSortStore, makeVertex, makeEdge, buildIsMonoOnlyConclusionRule } from './helpers';
 import { getFirstOrderStatementChildLayer } from '../index.svelte.ts';
 
@@ -198,6 +199,47 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         compile(name, recordScenario(sortStore, build(sortStore)));
     });
 
+    it('compiles an equality-bearing second-order premise with colliding names', () => {
+        const sortStore = new SortStore();
+        const store = new DrawingStore();
+        const hrx = fs.readFileSync(new URL('../../test-fixtures/hrx/rocqbug-min.hrx', import.meta.url), 'utf8');
+        loadHrxArchive(hrx, sortStore, store);
+
+        const main = store.getDrawing('Main')!.drawing;
+        const rule = store.getDrawing('SO')!.drawing;
+        const apps = findSecondOrderRuleApplications(rule, main);
+        expect(apps.length).toBeGreaterThan(0);
+
+        const recorder = new RocqRecorder();
+        recorder.start(main, 'Main', sortStore);
+        const result = applySecondOrderRule(rule, main, apps[0], { hostName: 'Main', ruleName: 'SO' });
+        for (const derived of result.derivedRules) {
+            store.addDrawing(derived.name, derived.drawing);
+        }
+        recorder.recordRuleApply(
+            rule,
+            'SO',
+            apps[0],
+            main,
+            {
+                artefacts: result.hostArtefacts,
+                created: result.hostCreated,
+                derivedNames: result.derivedRules.map(d => d.name),
+                derived: result.derivedRules
+            },
+            'Main',
+            sortStore
+        );
+        recorder.recordProveSuccess(main, null, null, 'Main');
+        const script = recorder.stop();
+
+        const code = exportDrawingsToRocq(store.getAllDrawings(), sortStore) + '\n' + script;
+        expect(code).not.toContain('SO_rule_premise1_type');
+        expect(script).toContain('destruct_sigma (@SO_rule');
+        expect(script).toContain('{');
+        compile('equality_premise_holes', code);
+    });
+
     it('compiles sort headers with unified equation variables and nested sorts', () => {
         const sortStore = newSortStore();
         sortStore.newSort('Wrap', { t: 'Triangle' }, {}, () => null, undefined, [
@@ -328,7 +370,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         const script = recorder.stop();
 
         expect(script).not.toContain('Lemma Main___SecondOrderRule___Premise_rule :');
-        expect(script).toContain('assert (Hpremise1 : forall (pe : Edge a b), Edge a b). {');
+        expect(script).toContain('destruct_sigma (@SecondOrderRule_rule a b _) as ce.');
         expect(script).toContain('exact pe.');
         expect(script).not.toContain('Admitted.');
         compile('subgoal_extra_context', exportDrawingsToRocq(store.getAllDrawings(), sortStore) + '\n' + script);
@@ -748,8 +790,8 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         const script = recorder.stop();
 
         expect(script).not.toContain('Admitted.');
-        expect(script).toContain('assert (Hpremise1 : forall (pe : Edge a b), Edge a b). {');
-        expect(script).toContain('assert (Hpremise2 : forall (pe : Edge a b), Edge a b). {');
+        expect(script).toContain('destruct_sigma (@MultiPremiseRule_rule a b _ _) as ce.');
+        expect(script).toMatch(/\{[\s\S]*exact pe\.[\s\S]*\}\s*\{[\s\S]*exact pe\./);
         expect(script).toContain('exact pe.');
 
         compile('multi_premise_subgoals', exportDrawingsToRocq(store.getAllDrawings(), sortStore) + '\n' + script);

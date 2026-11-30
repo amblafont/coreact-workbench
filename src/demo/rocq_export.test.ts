@@ -179,17 +179,17 @@ describe('rocq export', () => {
 
         expect(script).not.toContain('Lemma MainDrawing___SecondOrderRule___Premise_rule :');
         expect(script).toContain('Admitted.');
-        expect(script).toContain('assert (Hpremise1 : forall (pe : Edge a b), Edge a b). {');
-        expect(script).toContain('@SecondOrderRule_rule a b Hpremise1');
+        expect(script).toContain('destruct_sigma (@SecondOrderRule_rule a b _) as ce.');
+        expect(script).not.toContain('Hpremise1');
         expect(script).toContain('as ce');
         expect(script).toContain('admit.');
 
         // The unfinished subgoal's partial proof is inlined between the braces.
-        const inlineStart = script.indexOf('assert (Hpremise1 : forall (pe : Edge a b), Edge a b). {');
+        const inlineStart = script.indexOf('destruct_sigma (@SecondOrderRule_rule a b _) as ce.');
         const inlineEnd = script.indexOf('}', inlineStart);
         expect(inlineStart).toBeGreaterThan(-1);
         expect(inlineEnd).toBeGreaterThan(-1);
-        expect(script.slice(inlineStart, inlineEnd)).toContain('intros_sigma ().');
+        expect(script.slice(inlineStart, inlineEnd)).toContain('intros_sigma_named pe.');
     });
 
     it('keeps recorded steps of an unfinished subgoal proof inlined before the enclosing admit', () => {
@@ -234,7 +234,7 @@ describe('rocq export', () => {
         const script = recorder.stop();
 
         expect(script).not.toContain('Lemma MainDrawing___SecondOrderRule___Premise_rule :');
-        const inlineStart = script.indexOf('assert (Hpremise1 : forall (pe : Edge a b), Edge a b). {');
+        const inlineStart = script.indexOf('destruct_sigma (@SecondOrderRule_rule a b _) as ce.');
         const inlineEnd = script.indexOf('}', inlineStart);
         expect(inlineStart).toBeGreaterThan(-1);
         expect(inlineEnd).toBeGreaterThan(-1);
@@ -283,11 +283,11 @@ describe('rocq export', () => {
         );
         const script = recorder.stop();
 
-        // The subgoal is asserted inline with the mapped premise type; the extra
+        // The subgoal proof is inlined after the rule application; the extra
         // host vertex `c` stays in the enclosing lemma's context. No standalone
         // subgoal lemma is emitted.
         expect(script).not.toContain('Lemma MainDrawing___SecondOrderRule___Premise_rule : forall (a b c : Vertex)(pe : Edge a b), Edge a b.');
-        expect(script).toContain('assert (Hpremise1 : forall (pe : Edge a b), Edge a b). {');
+        expect(script).toContain('destruct_sigma (@SecondOrderRule_rule a b _) as ce.');
         expect(script).toContain('admit.');
     });
 
@@ -474,10 +474,8 @@ describe('rocq export', () => {
         const script = recorder.stop();
 
         expect(script).not.toContain('Lemma MainDrawing___SecondOrderRule___Premise_A_rule :');
-        expect(script).toContain('assert (Hpremise1 : ');
+        expect(script).toContain('destruct_sigma (@SecondOrderRule_rule hv0 hv1 hv2 he1 he2 _) as sh isMono_2.');
         expect(script).toContain('admit.');
-        expect(script).toContain('@SecondOrderRule_rule hv0 hv1 hv2 he1 he2 Hpremise1');
-        expect(script).toContain('as sh isMono_2');
         expect(script).not.toContain('as ()');
     });
 
@@ -592,7 +590,7 @@ describe('rocq export', () => {
         expect(script).not.toContain('as f eq_');
     });
 
-    it('masks a leading conclusion equality in the assert-then-destruct_sigma form', () => {
+    it('masks a leading conclusion equality in the second-order destruct_sigma form', () => {
         const sortStore = newSortStore();
         const store = new DrawingStore();
 
@@ -622,10 +620,10 @@ describe('rocq export', () => {
         recorder.recordRuleApply(rule, 'EqFirstConclusion', apps[0], host, { artefacts: result.hostArtefacts, created: result.hostCreated, derived: result.derivedRules }, 'MainDrawing', sortStore);
         const script = recorder.stop();
 
-        // Arity > 1 with premises: the term has an arrow type, so it is asserted
-        // under a real name first. The `as` list masks the equality, the trailing
-        // artefact keeps its host name.
-        expect(script).toMatch(/assert \(\w+ := @EqFirstConclusion_rule [^)]*\); destruct_sigma \w+ as _ ce\./);
+        // With premises, the application passes a hole that is solved in a brace
+        // block. The `as` list masks the equality, the trailing artefact keeps
+        // its host name.
+        expect(script).toMatch(/destruct_sigma \(@EqFirstConclusion_rule [^)]*\) as _ ce\./);
         expect(script).not.toContain('as eq_');
     });
 
@@ -996,7 +994,7 @@ describe('rocq export', () => {
         recorder.recordProveSuccess(derived.drawing, childLayer!.id, prove.match ?? null, derived.name);
         const script = recorder.stop();
 
-        const subInlineIndex = script.indexOf('assert (Hpremise1 : forall (pe : Edge a b), Edge a b). {');
+        const subInlineIndex = script.indexOf('destruct_sigma (@SecondOrderRule_rule a b _) as ce.');
         const mainLemmaIndex = script.indexOf('Lemma MainDrawing_rule :');
         expect(subInlineIndex).toBeGreaterThan(-1);
         expect(mainLemmaIndex).toBeGreaterThan(-1);
@@ -1065,21 +1063,21 @@ describe('rocq export', () => {
         const script = recorder.stop();
 
         // No standalone subgoal lemmas are emitted; both levels of subgoals are
-        // inlined as nested `assert ... . { ... }` blocks inside the main lemma.
+        // inlined as nested brace blocks after their rule applications.
         expect(script).not.toContain('Lemma MainDrawing___SecondOrderRule___Premise___SecondOrderRule___Premise_rule :');
         expect(script).not.toContain('Lemma MainDrawing___SecondOrderRule___Premise_rule :');
         expect(script).toContain('Lemma MainDrawing_rule :');
 
-        // The same rule applied twice produces two inlined premise asserts (the
-        // inner one inside the outer one's braces).
-        const inlineAssertes = script.match(/assert \(Hpremise1 : forall \(pe : Edge a b\), Edge a b\)\. \{/g);
-        expect(inlineAssertes).not.toBeNull();
-        expect(inlineAssertes!.length).toBe(2);
+        // The same rule applied twice produces two premise-solving applications
+        // (the inner one inside the outer one's braces).
+        const inlineApplications = script.match(/destruct_sigma \(@SecondOrderRule_rule [^)]*\) as ce\./g);
+        expect(inlineApplications).not.toBeNull();
+        expect(inlineApplications!.length).toBe(2);
 
-        // The first inline assert opens before the second one does, so the
+        // The first inline application opens before the second one does, so the
         // structure nests rather than flattening.
-        const first = script.indexOf('assert (Hpremise1 : forall (pe : Edge a b), Edge a b). {');
-        const second = script.indexOf('assert (Hpremise1 : forall (pe : Edge a b), Edge a b). {', first + 1);
+        const first = script.indexOf('destruct_sigma (@SecondOrderRule_rule a b _) as ce.');
+        const second = script.indexOf('destruct_sigma (@SecondOrderRule_rule a b _) as ce.', first + 1);
         expect(first).toBeGreaterThan(-1);
         expect(second).toBeGreaterThan(first);
     });
@@ -1220,21 +1218,18 @@ describe('rocq export', () => {
 
         const script = recorder.stop();
 
-        // Both inlined premise asserts should use the derived drawing's local binder name 'pe',
-        // matching the inner 'exact pe.', rather than the rule-global 'pe_2'.
-        expect(script).toContain('assert (Hpremise1 : forall (pe : Edge a b), Edge a b). {');
-        expect(script).toContain('assert (Hpremise2 : forall (pe : Edge a b), Edge a b). {');
-        expect(script).not.toContain('Hpremise2 : forall (pe_2');
-
-        const firstAssert = script.indexOf('assert (Hpremise1 : forall (pe : Edge a b), Edge a b). {');
-        const firstExact = script.indexOf('exact pe.', firstAssert);
-        const secondAssert = script.indexOf('assert (Hpremise2 : forall (pe : Edge a b), Edge a b). {', firstExact);
-        const secondExact = script.indexOf('exact pe.', secondAssert);
-
-        expect(firstAssert).toBeGreaterThan(-1);
-        expect(firstExact).toBeGreaterThan(firstAssert);
-        expect(secondAssert).toBeGreaterThan(firstExact);
-        expect(secondExact).toBeGreaterThan(secondAssert);
+        // Both premise brace blocks introduce the derived drawing's local binder
+        // name 'pe' directly, matching the inner 'exact pe.'; no rename is needed.
+        expect(script).toContain(`destruct_sigma (@MultiPremiseRule_rule a b _ _) as ce.
+{
+  intros_sigma_named pe.
+  exact pe.
+}
+{
+  intros_sigma_named pe.
+  exact pe.
+}`);
+        expect(script).not.toContain('pe_2');
 
         expect(script).toContain('Qed.');
         expect(script).not.toContain('Admitted.');
@@ -1279,8 +1274,8 @@ describe('rocq export', () => {
 
         const code = exportDrawingsToRocq(store.getAllDrawings(), sortStore);
         expect(code).toContain('Parameter Triangle_rule :');
-        expect(script).toContain('@Triangle_rule a b Hpremise1');
-        expect(script).toContain('destruct_sigma (@Triangle_rule a b Hpremise1) as ce.');
+        expect(script).toContain('@Triangle_rule a b _');
+        expect(script).toContain('destruct_sigma (@Triangle_rule a b _) as ce.');
         expect(script).not.toContain('@Triangle_2_rule');
     });
 

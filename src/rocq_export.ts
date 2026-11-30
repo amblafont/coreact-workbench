@@ -91,7 +91,10 @@ export const SUBST_ALL_TACTIC = `Ltac subst_all1 :=
 
 export const SUBST_ALL_LTAC2 = `Ltac2 subst_all () := ltac1:(subst_all1).`;
 
-export const INTROS_SIGMA_TACTIC = `Ltac2 intros_sigma () := repeat (intros; subst_all ()).`;
+// Deprecated: generated proofs should use `intros_sigma_named`.
+// Kept only for legacy scripts; it may be removed once every caller has migrated.
+export const INTROS_SIGMA_TACTIC = `(* Deprecated: use intros_sigma_named instead. *)
+Ltac2 intros_sigma () := repeat (intros; subst_all ()).`;
 
 export const SUBST_ALL_IN_TACTIC = `Tactic Notation "subst_all_in"  uconstr(B)  :=
   subst_all1;  exact B.`;
@@ -117,7 +120,7 @@ Ltac2 rec destruct_sigma_tac (t : constr) (l : Std.intro_pattern list) :=
   | xi :: q =>
       let x := generate_name xi in
       let h := Fresh.in_goal @destruct in
-      destruct $t as [$x $h];
+      edestruct $t as [$x $h];
       subst_all ();
       (* try because if h was an equality, subst_all already removed it *)
       try (destruct_sigma_tac (Control.hyp h) q;      
@@ -125,8 +128,22 @@ Ltac2 rec destruct_sigma_tac (t : constr) (l : Std.intro_pattern list) :=
   end.
 
 Ltac2 Notation "destruct_sigma"
-    t(constr) "as" l(list1(intropattern)) :=
-  destruct_sigma_tac t l. `;
+    t(thunk(open_constr)) "as" l(list1(intropattern)) :=
+  Control.unshelve (fun () => destruct_sigma_tac (t ()) l). `;
+
+export const INTROS_SIGMA_NAMED_TACTIC = `Ltac2 rec intros_sigma_named_tac (l : Std.intro_pattern list) :=
+  match l with
+  | [] => ()
+  | xi :: q =>
+      (* '_' gets a fresh name, which subst_all is expected to remove *)
+      let x := generate_name xi in
+      intro $x;
+      subst_all ();
+      intros_sigma_named_tac q
+  end.
+
+Ltac2 Notation "intros_sigma_named" l(list0(intropattern)) :=
+  intros_sigma_named_tac l. `;
 
 function getSort(sortStore: SortStore, name: string): SortDefinition {
     const def = sortStore.getSort(name);
@@ -802,6 +819,8 @@ export function exportDrawingsToRocq(drawings: Array<{ name: string; drawing: Dr
     lines.push(SUBST_ALL_IN_TACTIC);
     lines.push("");
     lines.push(DESTRUCT_SIGMA_TACTIC);
+    lines.push("");
+    lines.push(INTROS_SIGMA_NAMED_TACTIC);
     lines.push("");
     lines.push("");
 

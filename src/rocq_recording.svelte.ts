@@ -55,6 +55,31 @@ function renderPremiseLemmaType(
     return renderForallChain(mapElementsToHost(rootElements, rootNameToHost), premiseType);
 }
 
+interface IntroSpec {
+    names: string[];
+    // Artefact IDs backing each name, used to refresh names after a subgoal
+    // drawing is edited. `null` means the name is stable (`_` for an equality).
+    artefactIds: Array<string | null>;
+}
+
+// Names to pass to `intros_sigma_named` for the forall binders of a goal.
+// Sigma binders are introduced later by `destruct_sigma`, so they are not part
+// of this list. Equalities are introduced as `_` and removed by `subst_all ()`.
+function computeIntroSpec(
+    binders: LayerElement[],
+    mapElement: (el: LayerElement) => LayerElement = el => el
+): IntroSpec {
+    const elements = binders.map(mapElement);
+    return {
+        names: elements.map(el => el.kind === "equation" ? "_" : el.name),
+        artefactIds: elements.map(el => el.kind === "equation" ? null : el.artefactId ?? null)
+    };
+}
+
+function renderIntroLine(names: string[]): string {
+    return names.length > 0 ? `intros_sigma_named ${names.join(" ")}.` : "intros_sigma_named.";
+}
+
 export interface RecordedStatementInfo {
     drawingName: string;
     lemmaName: string;
@@ -65,8 +90,6 @@ export interface RecordedStatementInfo {
 interface InlineSubgoal {
     index: number;
     lemmaName: string;
-    proofName: string;
-    premiseType: string;
 }
 
 class RecordedStatement {
@@ -74,7 +97,9 @@ class RecordedStatement {
     readonly lemmaName: string;
     readonly lemmaType: string;
     readonly isMain: boolean;
-    bodyLines = $state<string[]>(["intros_sigma ()."]);
+    introNames = $state<string[]>([]);
+    introArtefactIds = $state<Array<string | null>>([]);
+    bodyLines = $state<string[]>([]);
     proved = $state(false);
     conclusionLayerId = $state<string | null>(null);
     ruleInfo = $state<RuleTypeInfo | null>(null);
@@ -85,6 +110,7 @@ class RecordedStatement {
         drawingName: string;
         lemmaName: string;
         lemmaType: string;
+        intro: IntroSpec;
         isMain: boolean;
         conclusionLayerId: string | null;
         ruleInfo: RuleTypeInfo | null;
@@ -95,6 +121,18 @@ class RecordedStatement {
         this.isMain = init.isMain;
         this.conclusionLayerId = init.conclusionLayerId;
         this.ruleInfo = init.ruleInfo;
+        this.setIntro(init.intro);
+    }
+
+    setIntro(intro: IntroSpec): void {
+        this.introNames = intro.names;
+        this.introArtefactIds = intro.artefactIds;
+        const line = renderIntroLine(intro.names);
+        if (this.bodyLines.length === 0) {
+            this.bodyLines.push(line);
+        } else {
+            this.bodyLines[0] = line;
+        }
     }
 }
 
@@ -149,6 +187,7 @@ export class RocqRecorder {
             drawingName: activeDrawingName,
             lemmaName,
             lemmaType: info.type,
+            intro: computeIntroSpec(info.rootElements),
             isMain: true,
             conclusionLayerId: info.conclusionLayerId,
             ruleInfo: info
@@ -182,8 +221,8 @@ export class RocqRecorder {
     }
 
     // The first subgoal still awaiting a proof. `statements` is a SvelteMap, so
-    // iteration follows registration order, which is the order the premises were
-    // asserted in (`Hpremise1`, `Hpremise2`, ...).
+    // iteration follows registration order, which is the order the premise goals
+    // are attached to the rule application.
     public nextPendingSubgoal(): RecordedStatementInfo | null {
         for (const stmt of this.statements.values()) {
             if (!stmt.isMain && !stmt.proved) {
@@ -220,7 +259,7 @@ export class RocqRecorder {
         stmt.proofClosedAt = null;
     }
 
-    private registerSubgoal(drawingName: string, lemmaName: string, lemmaType: string): void {
+    private registerSubgoal(drawingName: string, lemmaName: string, lemmaType: string, intro: IntroSpec): void {
         if ([...this.statements.values()].some(s => s.lemmaName === lemmaName)) {
             return;
         }
@@ -228,6 +267,7 @@ export class RocqRecorder {
             drawingName,
             lemmaName,
             lemmaType,
+            intro,
             isMain: false,
             conclusionLayerId: null,
             ruleInfo: null
@@ -369,12 +409,12 @@ export class RocqRecorder {
         const assertName = conclusionHostNames[0] ?? "eq";
         const conclusionArity = ruleInfo.conclusionElements.length;
 
-        // Second-order rules: assert each premise as an inline proof whose body
-        // is the recorded proof of the derived drawing. The derived drawing is
-        // registered as its own recorded statement (a subgoal) whose real proof
-        // can be supplied later by loading and proving that drawing; when the
-        // subgoal stays unproved its inline proof degrades to `admit`. and the
-        // enclosing lemma ends with `Admitted.`.
+        // Second-order rules: pass a hole for each premise instead of asserting
+        // it beforehand. `destruct_sigma` unshelves those holes, so the recorded
+        // proof of each derived drawing is inserted as a brace block immediately
+        // after the application. The derived drawing is registered as its own
+        // recorded statement (a subgoal); when it stays unproved its inline proof
+        // degrades to `admit`. and the enclosing lemma ends with `Admitted.`.
         const rootNameToHost = new Map<string, string>();
         ruleInfo.rootElements.forEach((el, i) => rootNameToHost.set(el.name, tupleValues[i]));
 
@@ -388,73 +428,55 @@ export class RocqRecorder {
             throw new Error(`Consistency Check Failed: Premise layer mismatch in rule '${savedRuleName}'.`);
         }
 
-        const premiseProofNames: string[] = [];
+        const premiseSubgoals: Array<{ lemmaName: string }> = [];
         for (let k = 0; k < ruleInfo.premiseLayers.length; k++) {
             const premise = ruleInfo.premiseLayers[k];
-            const proofName = `Hpremise${k + 1}`;
             const derivedName = `${hostActiveName} > ${savedRuleName} > ${premiseLayerDefs[k].name}`;
             const derivedDrawingName = (applicationResult.derivedNames && applicationResult.derivedNames[k]) || derivedName;
             const lemmaName = `${sanitizeIdent(derivedDrawingName)}_rule`;
             const derivedDrawing = applicationResult.derived?.[k];
 
-            let premiseType: string;
-            let lemmaType: string;
-            if (derivedDrawing) {
-                lemmaType = ruleTypeInfo(derivedDrawing.drawing, derivedDrawingName, sortStore, newExportRegistry(sortStore), {
+            const lemmaType = derivedDrawing
+                ? ruleTypeInfo(derivedDrawing.drawing, derivedDrawingName, sortStore, newExportRegistry(sortStore), {
                     reserveParam: false,
                     includePremises: false
-                }).type;
+                }).type
+                : renderPremiseLemmaType(ruleInfo.rootElements, premise.premiseElements, premise.childElements, rootNameToHost);
 
-                if (derivedDrawing.created) {
-                    const derivedExport = drawingExportNames(derivedDrawing.drawing, derivedDrawingName, sortStore);
-                    const effectiveNameMap = new Map<string, string>(rootNameToHost);
-
-                    for (const el of [...premise.premiseElements, ...premise.childElements]) {
-                        const ruleArt = el.artefactId ? ruleArtById.get(el.artefactId) : undefined;
-                        const derivedArt = ruleArt ? derivedDrawing.created.get(ruleArt) : undefined;
-                        if (derivedArt) {
-                            const derivedArtId = derivedArt.id;
-                            const derivedFieldName = el.kind === "equation"
-                                ? derivedExport.equalityFieldNames.get(derivedArtId)?.[el.eqIndex ?? 0] ?? derivedExport.fieldNames.get(derivedArtId)
-                                : derivedExport.fieldNames.get(derivedArtId);
-                            if (derivedFieldName) {
-                                effectiveNameMap.set(el.name, derivedFieldName);
-                            }
-                        }
-                    }
-
-                    const mappedPremiseElements = premise.premiseElements.map(el => ({
-                        ...el,
-                        name: effectiveNameMap.get(el.name) ?? el.name,
-                        type: substituteRuleNames(el.type, effectiveNameMap)
-                    }));
-                    const mappedChildElements = premise.childElements.map(el => ({
-                        ...el,
-                        name: effectiveNameMap.get(el.name) ?? el.name,
-                        type: substituteRuleNames(el.type, effectiveNameMap)
-                    }));
-                    premiseType = renderForallChain(mappedPremiseElements, renderSigma(mappedChildElements));
-                } else {
-                    premiseType = renderPremiseType(premise.premiseElements, premise.childElements, rootNameToHost);
+            // The inline goal is the premise type, so introduce only its own
+            // binders. When a derived drawing exists, use its artefact names so
+            // `intros_sigma_named` binds them exactly as the inlined proof body
+            // expects, without a follow-up `rename`.
+            const derivedExport = derivedDrawing?.created
+                ? drawingExportNames(derivedDrawing.drawing, derivedDrawingName, sortStore)
+                : null;
+            const intro = computeIntroSpec(premise.premiseElements, el => {
+                if (!derivedExport || !derivedDrawing?.created || el.kind === "equation") {
+                    return el;
                 }
-            } else {
-                premiseType = renderPremiseType(premise.premiseElements, premise.childElements, rootNameToHost);
-                lemmaType = renderPremiseLemmaType(ruleInfo.rootElements, premise.premiseElements, premise.childElements, rootNameToHost);
-            }
-            this.registerSubgoal(derivedDrawingName, lemmaName, lemmaType);
-            stmt.bodyLines.push(`assert (${proofName} : ${premiseType}).`);
-            stmt.inlineSubgoals.push({ index: stmt.bodyLines.length - 1, lemmaName, proofName, premiseType });
-            premiseProofNames.push(proofName);
+                const ruleArt = el.artefactId ? ruleArtById.get(el.artefactId) : undefined;
+                const derivedArt = ruleArt ? derivedDrawing.created.get(ruleArt) : undefined;
+                if (!derivedArt) {
+                    return el;
+                }
+                const derivedName = derivedExport.fieldNames.get(derivedArt.id);
+                return derivedName ? { ...el, name: derivedName, artefactId: derivedArt.id } : el;
+            });
+
+            this.registerSubgoal(derivedDrawingName, lemmaName, lemmaType, intro);
+            premiseSubgoals.push({ lemmaName });
         }
 
-        if (premiseProofNames.length > 0) {
-            const fullArgsStr = [...tupleValues, ...premiseProofNames].join(" ");
-            if (conclusionArity === 0) {
-                stmt.bodyLines.push(`assert (${assertName} := @${ruleParam} ${fullArgsStr}).`);
-            } else if (conclusionArity === 1) {
-                stmt.bodyLines.push(`destruct_sigma (@${ruleParam} ${fullArgsStr}) as ${conclusionDestructPattern.join(" ")}.`);
-            } else {
-                stmt.bodyLines.push(`assert (${assertName} := @${ruleParam} ${fullArgsStr}); destruct_sigma ${assertName} as ${conclusionDestructPattern.join(" ")}.`);
+        if (premiseSubgoals.length > 0) {
+            const premiseHoles = premiseSubgoals.map(() => "_");
+            const fullArgsStr = [...tupleValues, ...premiseHoles].join(" ");
+            const destructPattern = conclusionDestructPattern.length > 0
+                ? conclusionDestructPattern.join(" ")
+                : "_";
+            const applyIndex = stmt.bodyLines.length;
+            stmt.bodyLines.push(`destruct_sigma (@${ruleParam} ${fullArgsStr}) as ${destructPattern}.`);
+            for (const subgoal of premiseSubgoals) {
+                stmt.inlineSubgoals.push({ index: applyIndex, lemmaName: subgoal.lemmaName });
             }
             return;
         }
@@ -553,6 +575,17 @@ export class RocqRecorder {
             stmt.conclusionLayerId = info.conclusionLayerId;
         }
 
+        // A subgoal drawing can be edited before it is proved. Refresh the
+        // named intros from its current field names so the closing `exact ...`
+        // uses the same names that were introduced.
+        if (!stmt.isMain && stmt.introArtefactIds.length > 0 && stmt.introNames.length === stmt.introArtefactIds.length) {
+            const fieldNames = drawingExportNames(hostDrawing, hostActiveName, this.sortStore!).fieldNames;
+            stmt.setIntro({
+                names: stmt.introArtefactIds.map((id, i) => id === null ? stmt.introNames[i] : fieldNames.get(id) ?? stmt.introNames[i]),
+                artefactIds: stmt.introArtefactIds
+            });
+        }
+
         if (stmt.conclusionLayerId === null) {
             stmt.bodyLines.push("exact I.");
             stmt.proved = true;
@@ -625,27 +658,47 @@ export class RocqRecorder {
         // `unproved` is true whenever the statement's own goal is left open or
         // any inlined subgoal proof was admitted, in which case the enclosing
         // lemma must be closed with `Admitted.` rather than `Qed.`.
-        const renderProof = (stmt: RecordedStatement, indent: string): { lines: string[]; unproved: boolean } => {
+        const renderProof = (
+            stmt: RecordedStatement,
+            indent: string,
+            takenNames: Set<string> = new Set()
+        ): { lines: string[]; unproved: boolean } => {
             const lines: string[] = [];
             let unproved = !isClosed(stmt);
+            const visibleNames = new Set(takenNames);
             stmt.bodyLines.forEach((line, i) => {
-                const inline = stmt.inlineSubgoals.find(g => g.index === i);
-                if (!inline) {
-                    lines.push(indent + line);
-                    return;
+                const inlines = stmt.inlineSubgoals.filter(g => g.index === i);
+                let emitted = line;
+                if (i === 0) {
+                    const names = stmt.introNames.map(name => {
+                        if (name === "_") {
+                            return "_";
+                        }
+                        if (visibleNames.has(name)) {
+                            // An enclosing block already uses this name; let
+                            // the tactic freshen it instead of failing at intro.
+                            return "_";
+                        }
+                        visibleNames.add(name);
+                        return name;
+                    });
+                    emitted = renderIntroLine(names);
                 }
-                const sub = byLemmaName.get(inline.lemmaName);
-                if (!sub) {
-                    throw new Error(`Consistency Check Failed: Inline subgoal '${inline.lemmaName}' has no recorded statement.`);
+                lines.push(indent + emitted);
+                for (const inline of inlines) {
+                    const sub = byLemmaName.get(inline.lemmaName);
+                    if (!sub) {
+                        throw new Error(`Consistency Check Failed: Inline subgoal '${inline.lemmaName}' has no recorded statement.`);
+                    }
+                    const subRepr = renderProof(sub, indent + "  ", new Set(visibleNames));
+                    lines.push(indent + "{");
+                    lines.push(...subRepr.lines);
+                    if (subRepr.unproved) {
+                        lines.push(indent + "  admit.");
+                        unproved = true;
+                    }
+                    lines.push(indent + "}");
                 }
-                const subRepr = renderProof(sub, indent + "  ");
-                lines.push(indent + `assert (${inline.proofName} : ${inline.premiseType}). {`);
-                lines.push(...subRepr.lines);
-                if (subRepr.unproved) {
-                    lines.push(indent + "  admit.");
-                    unproved = true;
-                }
-                lines.push(indent + "}");
             });
             return { lines, unproved };
         };

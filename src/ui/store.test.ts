@@ -1199,7 +1199,7 @@ describe('proof recording subgoal navigation', () => {
         expect(rule?.drawing.isRule).toBe(true);
         // The solved subgoal is inlined as a complete proof (no `admit.`); the
         // still-open main goal is what leaves the lemma admitted.
-        expect(rule!.drawing.rocqProof).toContain('assert (Hpremise1');
+        expect(rule!.drawing.rocqProof).toContain('destruct_sigma (@SO_rule a b g _)');
         expect(rule!.drawing.rocqProof).toContain('exact supplied.');
         expect(rule!.drawing.rocqProof).toContain('Admitted.');
         expect(drawingStore.getDrawing('Host (proof)')?.drawing).toBe(host);
