@@ -3,6 +3,8 @@ import { Artefact, Drawing, DrawingStore, SortStore } from "./index.svelte.ts";
 import type { DerivedRule } from "./index.svelte.ts";
 import { drawingExportNames, ruleTypeInfo, newExportRegistry, NameRegistry, renderExactTerm, renderForallChain, renderSigma, sanitizeIdent } from "./rocq_export";
 import type { LayerElement, RuleTypeInfo } from "./rocq_export";
+import { PROOF_TRACE_VERSION } from "./proof_trace";
+import type { ProofTrace, ProofTraceStep } from "./proof_trace";
 
 function escapeRegExp(s: string): string {
     return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -146,6 +148,9 @@ export class RocqRecorder {
     // Used when the recording stops to offer the recorded proof together with
     // every rule it references.
     private usedRuleNames = new Set<string>();
+    // Serializable record of the proof-relevant moves made during the recording.
+    private traceDrawingName: string | null = null;
+    private traceSteps: ProofTraceStep[] = [];
 
     public isActive(): boolean {
         return this.active;
@@ -170,6 +175,8 @@ export class RocqRecorder {
         this.sortStore = sortStore;
         this.statements.clear();
         this.usedRuleNames.clear();
+        this.traceDrawingName = activeDrawingName;
+        this.traceSteps = [];
 
         const exportNames = drawingExportNames(drawing, activeDrawingName, sortStore);
         const moduleName = exportNames.moduleName;
@@ -244,6 +251,10 @@ export class RocqRecorder {
         return this.statements.get(hostActiveName) ?? null;
     }
 
+    private recordTraceStep(step: ProofTraceStep): void {
+        this.traceSteps.push(step);
+    }
+
     // A recorded proof is tied to the drawing state at the moment it closed.
     // Recording any further step supersedes that closed proof: drop the stale
     // closing `exact ...` line and revert to pending so the exported script
@@ -281,7 +292,8 @@ export class RocqRecorder {
         hostDrawing: Drawing,
         applicationResult: { artefacts: Artefact[]; created: Map<Artefact, Artefact>; derivedNames?: string[]; derived?: DerivedRule[] },
         hostActiveName: string,
-        sortStore: SortStore
+        sortStore: SortStore,
+        order: "first" | "second" = "first"
     ): void {
         const stmt = this.statementFor(hostActiveName);
         if (!stmt) {
@@ -429,10 +441,12 @@ export class RocqRecorder {
         }
 
         const premiseSubgoals: Array<{ lemmaName: string }> = [];
+        const derivedDrawingNames: string[] = [];
         for (let k = 0; k < ruleInfo.premiseLayers.length; k++) {
             const premise = ruleInfo.premiseLayers[k];
             const derivedName = `${hostActiveName} > ${savedRuleName} > ${premiseLayerDefs[k].name}`;
             const derivedDrawingName = (applicationResult.derivedNames && applicationResult.derivedNames[k]) || derivedName;
+            derivedDrawingNames.push(derivedDrawingName);
             const lemmaName = `${sanitizeIdent(derivedDrawingName)}_rule`;
             const derivedDrawing = applicationResult.derived?.[k];
 
@@ -478,6 +492,14 @@ export class RocqRecorder {
             for (const subgoal of premiseSubgoals) {
                 stmt.inlineSubgoals.push({ index: applyIndex, lemmaName: subgoal.lemmaName });
             }
+            this.recordTraceStep({
+                kind: "ruleApply",
+                order,
+                hostActiveName,
+                ruleName: savedRuleName,
+                matched: [...matchMap.entries()],
+                derivedNames: derivedDrawingNames
+            });
             return;
         }
 
@@ -486,9 +508,22 @@ export class RocqRecorder {
         } else {
             stmt.bodyLines.push(`destruct_sigma (@${ruleParam} ${argsStr}) as ${conclusionDestructPattern.join(" ")}.`);
         }
+        this.recordTraceStep({
+            kind: "ruleApply",
+            order,
+            hostActiveName,
+            ruleName: savedRuleName,
+            matched: [...matchMap.entries()],
+            derivedNames: derivedDrawingNames
+        });
     }
 
-    public recordRename(oldFieldName: string, newFieldName: string, hostActiveName: string): void {
+    public recordRename(
+        oldFieldName: string,
+        newFieldName: string,
+        hostActiveName: string,
+        context?: { artefactId: string; newLabel: string | null }
+    ): void {
         const stmt = this.statementFor(hostActiveName);
         if (!stmt) {
             return;
@@ -497,6 +532,31 @@ export class RocqRecorder {
         if (oldFieldName !== newFieldName) {
             stmt.bodyLines.push(`rename ${oldFieldName} into ${newFieldName}.`);
         }
+        this.recordTraceStep({
+            kind: "rename",
+            hostActiveName,
+            oldFieldName,
+            newFieldName,
+            ...(context ? { artefactId: context.artefactId, newLabel: context.newLabel } : {})
+        });
+    }
+
+    /**
+     * Record a merge of two artefacts. The merge itself changes exported names;
+     * the caller follows it with the usual `recordRename` steps, so the trace
+     * only needs the two artefact ids to rebuild the state.
+     */
+    public recordMerge(firstId: string, secondId: string, hostActiveName: string): void {
+        const stmt = this.statementFor(hostActiveName);
+        if (!stmt) {
+            return;
+        }
+        this.recordTraceStep({
+            kind: "merge",
+            hostActiveName,
+            firstId,
+            secondId
+        });
     }
 
     public recordDuplicate(
@@ -532,12 +592,14 @@ export class RocqRecorder {
         }
 
         const depFieldNames: string[] = [];
+        const depIds: Record<string, string> = {};
         for (const [depKey] of Object.entries(sortDef.dependencies)) {
             const dep = created.dependencies[depKey];
             if (!dep) {
                 throw new Error(`Consistency Check Failed: Missing dependency '${depKey}' for duplicated artefact.`);
             }
             const depId = dep.id;
+            depIds[depKey] = depId;
             const depField = hostNames.fieldNames.get(depId);
             if (!depField) {
                 throw new Error(`Consistency Check Failed: No field name assigned for dependency '${depKey}' of duplicated artefact.`);
@@ -547,6 +609,15 @@ export class RocqRecorder {
 
         const typeStr = depFieldNames.length === 0 ? created.sortName : `${created.sortName} ${depFieldNames.join(" ")}`;
         stmt.bodyLines.push(`set (${createdField} := ${originalField} : ${typeStr}).`);
+        this.recordTraceStep({
+            kind: "duplicate",
+            hostActiveName,
+            originalId,
+            createdId,
+            dependencies: depIds,
+            data: JSON.parse(JSON.stringify(created.data)),
+            layerId: created.layerId
+        });
     }
 
     // Returns true when this call is the one that closed the proof, so callers
@@ -559,6 +630,19 @@ export class RocqRecorder {
         if (stmt.proved) {
             return false;
         }
+
+        const traceMatch = match
+            ? [...match.entries()].map(([live, parent]): [string, string] => [live.id, parent.id])
+            : null;
+        const finishProve = (): true => {
+            this.recordTraceStep({
+                kind: "prove",
+                hostActiveName,
+                layerId,
+                match: traceMatch
+            });
+            return true;
+        };
 
         // Subgoal statements are registered before their goal layer is known;
         // resolve it lazily from the live drawing before deciding whether the
@@ -590,7 +674,7 @@ export class RocqRecorder {
             stmt.bodyLines.push("exact I.");
             stmt.proved = true;
             stmt.proofClosedAt = stmt.bodyLines.length - 1;
-            return true;
+            return finishProve();
         }
 
         if (layerId !== stmt.conclusionLayerId) {
@@ -631,10 +715,14 @@ export class RocqRecorder {
         stmt.bodyLines.push(`exact ${renderExactTerm(info.conclusionElements, witnessFor)}.`);
         stmt.proved = true;
         stmt.proofClosedAt = stmt.bodyLines.length - 1;
-        return true;
+        return finishProve();
     }
 
     public stop(): string {
+        return this.stopWithProofTrace().script;
+    }
+
+    public stopWithProofTrace(): { script: string; trace: ProofTrace } {
         if (!this.active) {
             throw new Error("Consistency Check Failed: Rocq recording is not active.");
         }
@@ -720,10 +808,19 @@ export class RocqRecorder {
             }
             script.push("Qed.");
         }
+        const scriptText = `Lemma ${main.lemmaName} : ${main.lemmaType}.\n${script.join("\n")}\n`;
+        const trace: ProofTrace = {
+            version: PROOF_TRACE_VERSION,
+            drawingName: this.traceDrawingName ?? this.mainName ?? "",
+            usedRuleNames: [...this.usedRuleNames],
+            steps: JSON.parse(JSON.stringify(this.traceSteps))
+        };
         this.statements.clear();
         this.mainName = null;
         this.sortStore = null;
         this.snapshot = null;
-        return `Lemma ${main.lemmaName} : ${main.lemmaType}.\n${script.join("\n")}\n`;
+        this.traceDrawingName = null;
+        this.traceSteps = [];
+        return { script: scriptText, trace };
     }
 }

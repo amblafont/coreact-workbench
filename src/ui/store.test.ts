@@ -806,6 +806,8 @@ describe('rocq recording proof attachment', () => {
         expect(rule?.drawing.isRule).toBe(true);
         expect(rule!.drawing.rocqProof).not.toBeNull();
         expect(rule!.drawing.rocqProof).toContain('Lemma Statement_rule :');
+        expect(rule!.drawing.proofTrace).not.toBeNull();
+        expect(rule!.drawing.proofTrace!.steps.map(step => step.kind)).toContain('prove');
         // The proof closed with Qed., so the proof working drawing is removed.
         expect(drawingStore.getDrawing('Statement (proof)')).toBeUndefined();
         expect(ui.activeDrawingName).toBe('Statement');
@@ -918,8 +920,10 @@ describe('merge recording', () => {
         expect(ui.inspectedArtefact).toBe(second);
         expect(second.data.label).toBe('f, g');
 
-        const script = rocqRecorder.stop();
+        const { script, trace } = rocqRecorder.stopWithProofTrace();
         expect(script).toContain('rename g into f__g.');
+        expect(trace.steps.map(step => step.kind)).toEqual(['merge', 'rename']);
+        expect(trace.steps[0]).toMatchObject({ kind: 'merge', firstId: first.id, secondId: second.id });
     });
 
     it('refuses to merge non-provably-equal artefacts on a recorded layer while recording', () => {

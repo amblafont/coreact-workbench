@@ -7,6 +7,7 @@ import { parseHrx, serializeHrx } from './codec';
 import { buildModuleApi, parseRequires } from './moduleRuntime';
 import { analyseHrxArchive, applyHrxImportPlan, loadHrxArchive, validateHrxPlan } from './load';
 import { exportHrx } from './export';
+import { PROOF_TRACE_VERSION } from '../proof_trace';
 
 const EXAMPLE = readFileSync(new URL('../../examples/newformat.hrx', import.meta.url), 'utf8');
 
@@ -505,5 +506,37 @@ describe('HRX import preview', () => {
 
         expect(drawingStore.getAllNames()).toEqual(['Example']);
         expect(drawingStore.exportDrawingJSON('Example')).toBe(before);
+    });
+
+    it('routes proof-only archive differences through the drawing conflict resolver', () => {
+        const sections = parseHrx(EXAMPLE).sections;
+        const payload = JSON.parse(sections.get('drawings.json')!);
+        const importedProof = 'Lemma Example_rule : True.\nProof. exact I. Qed.\n';
+        payload.drawings[0].rocqProof = importedProof;
+        payload.drawings[0].proofTrace = {
+            version: PROOF_TRACE_VERSION,
+            drawingName: 'Example',
+            usedRuleNames: [],
+            steps: []
+        };
+        sections.set('drawings.json', JSON.stringify(payload));
+        const archive = serializeHrx(sections);
+
+        const sortStore = newSortStore();
+        const drawingStore = new DrawingStore();
+        loadHrxArchive(EXAMPLE, sortStore, drawingStore);
+        const before = drawingStore.exportDrawingJSON('Example');
+
+        const kept = loadHrxArchive(archive, sortStore, drawingStore);
+        expect(kept.drawings[0].action).toBe('kept');
+        expect(drawingStore.exportDrawingJSON('Example')).toBe(before);
+
+        const replaced = loadHrxArchive(archive, sortStore, drawingStore, {
+            resolveDrawingConflict: () => 'keepImported'
+        });
+        expect(replaced.drawings[0].action).toBe('replaced');
+        const saved = JSON.parse(drawingStore.exportDrawingJSON('Example'));
+        expect(saved.rocqProof).toBe(importedProof);
+        expect(saved.proofTrace).toEqual(payload.drawings[0].proofTrace);
     });
 });

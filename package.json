@@ -11,7 +11,8 @@
     "test:standalone": "npm run build:standalone && node scripts/smoke-standalone.mjs",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "replay:trace": "vite-node scripts/replay-proof-trace.ts"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^4.0.0",

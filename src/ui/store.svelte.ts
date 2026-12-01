@@ -38,6 +38,7 @@ import {
 import { exportHrx } from '../hrx/export';
 import { exportDrawingsToRocq, drawingExportNames, ruleTypeInfo, newExportRegistry, NameRegistry } from '../rocq_export';
 import type { DrawingExportNames } from '../rocq_export';
+import type { ProofTrace } from '../proof_trace';
 
 // ---------------------------------------------------------------------------
 // Core singletons (reactive instances backed by fine-grained $state; derived
@@ -747,6 +748,9 @@ export function performMerge(): void {
             : null;
         const mergedResult = drawing.mergeArtefacts(first, second);
         if (before) {
+            runRecorderStep(recorder => {
+                recorder.recordMerge(first.id, second.id, activeName);
+            });
             const renames = planFieldRenames(before, drawingExportNames(drawing, activeName, sortStore), first.id);
             if (renames.length > 0) {
                 runRecorderStep(recorder => {
@@ -960,7 +964,12 @@ export function isCompleteProofScript(script: string | null): boolean {
     return script?.trimEnd().endsWith('Qed.') ?? false;
 }
 
-export function splitFirstOrderRecording(name: string, snapshot: Drawing, rocqScript: string | null): { proofName: string } {
+export function splitFirstOrderRecording(
+    name: string,
+    snapshot: Drawing,
+    rocqScript: string | null,
+    proofTrace: ProofTrace | null = null
+): { proofName: string } {
     if (getFirstOrderStatementChildLayer(snapshot) === null) {
         throw new Error(`Consistency Check Failed: Drawing '${name}' is not a first-order statement; the recording cannot be attached as a rule proof.`);
     }
@@ -972,6 +981,9 @@ export function splitFirstOrderRecording(name: string, snapshot: Drawing, rocqSc
     const proofName = uniqueProofDrawingName(name);
     if (rocqScript) {
         snapshot.setRocqProof(rocqScript);
+    }
+    if (proofTrace) {
+        snapshot.setProofTrace(proofTrace);
     }
     snapshot.setIsRule(true);
     drawingStore.renameDrawing(name, proofName);
@@ -1087,6 +1099,7 @@ export function setInspectedLabel(art: Artefact, rawLabel: string): void {
     const target = rawLabel.trim();
     const activeName = ui.activeDrawingName ?? 'Unsaved Drawing';
     const isRootLayer = art.layerId === 'root' || drawing.getLayer(art.layerId)?.parentId === null;
+    const oldLabel = typeof art.data.label === 'string' ? art.data.label : null;
     let oldFieldName: string | null = null;
     if (activeRecorders().length > 0 && isRootLayer) {
         const oldExport = drawingExportNames(drawing, activeName, sortStore);
@@ -1100,11 +1113,14 @@ export function setInspectedLabel(art: Artefact, rawLabel: string): void {
     if (activeRecorders().length > 0 && isRootLayer && oldFieldName !== null) {
         const newExport = drawingExportNames(drawing, activeName, sortStore);
         const newFieldName = newExport.fieldNames.get(art.id);
-        if (newFieldName && newFieldName !== oldFieldName) {
+        const newLabel = target === '' ? null : target;
+        // Record even when the exported name did not change: the label itself
+        // can affect later `$label` substitution in applied rules.
+        if (newFieldName && (newFieldName !== oldFieldName || newLabel !== oldLabel)) {
             const from = oldFieldName;
             const to = newFieldName;
             runRecorderStep(recorder => {
-                recorder.recordRename(from, to, activeName);
+                recorder.recordRename(from, to, activeName, { artefactId: art.id, newLabel });
             });
         }
     }
@@ -1565,7 +1581,9 @@ export function toggleProofRecording(): void {
             const mainName = recorder.getRecordedDrawingName();
             const snapshot = recorder.takeSnapshot();
             const usedRuleNames = recorder.getUsedRuleNames();
-            const rocqScript = rocqRecorder.isActive() ? rocqRecorder.stop() : null;
+            const { script: rocqScript, trace: proofTrace } = rocqRecorder.isActive()
+                ? rocqRecorder.stopWithProofTrace()
+                : { script: null, trace: null };
             ui.recordingActive = false;
 
             const entry = mainName ? drawingStore.getDrawing(mainName) : undefined;
@@ -1582,7 +1600,7 @@ export function toggleProofRecording(): void {
             }
 
             try {
-                const { proofName } = splitFirstOrderRecording(mainName!, snapshot!, rocqScript);
+                const { proofName } = splitFirstOrderRecording(mainName!, snapshot!, rocqScript, proofTrace);
                 const proofCompleted = isCompleteProofScript(rocqScript);
                 if (proofCompleted) {
                     // Delete the working tree only after moving the canvas to the
@@ -2220,7 +2238,16 @@ function applyRuleEntry(entry: RuleAppEntry, app: RuleApplication): boolean {
         if (applicationResult) {
             const result = applicationResult;
             runRecorderStep(recorder => {
-                recorder.recordRuleApply(ruleDrawing, name, app, drawing, result, activeName, sortStore);
+                recorder.recordRuleApply(
+                    ruleDrawing,
+                    name,
+                    app,
+                    drawing,
+                    result,
+                    activeName,
+                    sortStore,
+                    entry.isFirstOrder ? 'first' : 'second'
+                );
             });
         }
         syncProvedStatus();

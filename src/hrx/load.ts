@@ -67,7 +67,12 @@ export interface HrxDrawingPreview {
     decision: 'add' | 'skip' | 'replace' | 'rename';
     renameTo: string;
     sortNames: string[];
-    collision: 'new' | 'duplicate' | 'dataOnly' | 'structural';
+    collision: 'new' | 'duplicate' | 'dataOnly' | 'structural' | 'proofOnly';
+    /** Existing and imported drawings differ only in their recorded proof. */
+    proofDiffers: boolean;
+    traceDiffers: boolean;
+    /** Coupled choice for a `proofOnly` row: take proof script and trace from the archive. */
+    useImportedProof: boolean;
     error?: string;
 }
 
@@ -398,11 +403,24 @@ export function analyseHrxArchive(
             const inspected = drawingStore.inspectDrawingImport(parsed, sortStore, reservedNames);
             const inWorkspace = drawingStore.getDrawing(inspected.requestedName) !== undefined;
             let decision: HrxDrawingPreview['decision'] = inWorkspace ? 'skip' : 'add';
+            let useImportedProof = false;
             if (inWorkspace) {
                 if (inspected.collision === 'duplicate') {
                     decision = 'skip';
                 } else if (inspected.collision === 'structural') {
                     decision = uiMode ? 'skip' : 'rename';
+                } else if (inspected.collision === 'proofOnly') {
+                    // Default to the archive's proof when it has one; never let
+                    // an empty imported proof wipe a workspace proof silently.
+                    useImportedProof = uiMode
+                        ? !!(inspected.built.rocqProof && inspected.built.rocqProof.trim())
+                        : !!options.resolveDrawingConflict && !!inspected.existing &&
+                            options.resolveDrawingConflict(
+                                inspected.requestedName,
+                                inspected.existing,
+                                inspected.built
+                            ) === 'keepImported';
+                    decision = useImportedProof ? 'replace' : 'skip';
                 } else if (inspected.collision === 'dataOnly' && options.resolveDrawingConflict && inspected.existing) {
                     decision = options.resolveDrawingConflict(
                         inspected.requestedName,
@@ -418,7 +436,10 @@ export function analyseHrxArchive(
                 decision,
                 renameTo: inspected.suggestedName,
                 sortNames: inspected.built.artefacts.map(artefact => artefact.sortName),
-                collision: inspected.collision
+                collision: inspected.collision,
+                proofDiffers: inspected.proofDiffers,
+                traceDiffers: inspected.traceDiffers,
+                useImportedProof
             });
             reservedNames.add(inspected.requestedName);
             reservedNames.add(inspected.suggestedName);
@@ -431,6 +452,9 @@ export function analyseHrxArchive(
                 renameTo: rawName,
                 sortNames: [],
                 collision: 'new',
+                proofDiffers: false,
+                traceDiffers: false,
+                useImportedProof: false,
                 error: (err as Error).message
             });
             reservedNames.add(rawName);
@@ -583,6 +607,15 @@ export function applyHrxImportPlan(
     const drawings: HrxLoadResult['drawings'] = [];
     importedDrawings.forEach((parsed, index) => {
         const row = plan.drawings[index];
+        if (row.kind === 'existing' && row.collision === 'proofOnly') {
+            if (!row.useImportedProof || row.error) {
+                drawings.push({ name: row.name, requestedName: row.requestedName, action: 'kept' });
+                return;
+            }
+            const result = drawingStore.importSavedDrawingWithProofChoice(parsed, sortStore, true);
+            drawings.push({ name: result.name, requestedName: row.requestedName, action: result.action });
+            return;
+        }
         const identical = row.kind === 'existing' && row.collision === 'duplicate';
         if (identical || row.decision === 'skip' || row.error) {
             drawings.push({ name: row.name, requestedName: row.requestedName, action: 'kept' });

@@ -1,6 +1,8 @@
 import type { D3Context } from './types';
 import type { HrxModuleSource } from './hrx/moduleRuntime';
 import { SvelteMap } from 'svelte/reactivity';
+import { isProofTrace, proofTracesEqual } from './proof_trace';
+import type { ProofTrace } from './proof_trace';
 
 export interface SliderAttribute {
     type: "slider";
@@ -593,6 +595,7 @@ export class Drawing {
     private focusedLayerId = $state<string | null>(null);
     private ruleFlag = $state(false);
     private rocqProofStr = $state<string | null>(null);
+    private proofTraceStr = $state<ProofTrace | null>(null);
     private nextArtefactId: number = 1;
     private nextLayerId: number = 1;
 
@@ -621,6 +624,14 @@ export class Drawing {
 
     public setRocqProof(proof: string | null): void {
         this.rocqProofStr = proof;
+    }
+
+    public get proofTrace(): ProofTrace | null {
+        return this.proofTraceStr;
+    }
+
+    public setProofTrace(trace: ProofTrace | null): void {
+        this.proofTraceStr = trace;
     }
 
     public checkRuleConditions(): { isRule: boolean; reason?: string } {
@@ -2012,6 +2023,7 @@ export interface SavedDrawing {
     parentName?: string;
     proved?: boolean;
     rocqProof?: string;
+    proofTrace?: ProofTrace;
 }
 
 export interface DrawingStoreEntry {
@@ -2121,7 +2133,8 @@ export class DrawingStore {
             artefacts: artefactsData,
             isRule: markedAsRule,
             isFirstOrder: markedAsRule && DrawingStore.firstOrderFromLayers(layersData),
-            rocqProof: drawing.rocqProof ?? undefined
+            rocqProof: drawing.rocqProof ?? undefined,
+            proofTrace: drawing.proofTrace ?? undefined
         };
     }
 
@@ -2175,6 +2188,7 @@ export class DrawingStore {
         drawing.validateDrawingEquations();
         drawing.setIsRule(savedDrawing.isRule);
         drawing.setRocqProof(savedDrawing.rocqProof ?? null);
+        drawing.setProofTrace(savedDrawing.proofTrace ?? null);
         return drawing;
     }
 
@@ -2291,7 +2305,8 @@ export class DrawingStore {
             isFirstOrder: markedAsRule && DrawingStore.firstOrderFromLayers(p.layers),
             parentName: typeof p.parentName === 'string' ? p.parentName : undefined,
             proved: p.proved === true,
-            rocqProof: typeof p.rocqProof === 'string' ? p.rocqProof : undefined
+            rocqProof: typeof p.rocqProof === 'string' ? p.rocqProof : undefined,
+            proofTrace: isProofTrace(p.proofTrace) ? p.proofTrace : undefined
         };
     }
 
@@ -2324,7 +2339,9 @@ export class DrawingStore {
     ): {
         requestedName: string;
         suggestedName: string;
-        collision: 'new' | 'duplicate' | 'dataOnly' | 'structural';
+        collision: 'new' | 'duplicate' | 'dataOnly' | 'structural' | 'proofOnly';
+        proofDiffers: boolean;
+        traceDiffers: boolean;
         built: SavedDrawing;
         existing?: SavedDrawing;
     } {
@@ -2333,25 +2350,40 @@ export class DrawingStore {
         const reserved = new Set(reservedNames);
         const inStore = this.drawings.has(requestedName);
         if (!inStore && !reserved.has(requestedName)) {
-            return { requestedName, suggestedName: requestedName, collision: 'new', built };
+            return { requestedName, suggestedName: requestedName, collision: 'new', proofDiffers: false, traceDiffers: false, built };
         }
 
         const suggestedName = this.suggestUniqueName(requestedName, reserved);
         if (!inStore) {
             // Another drawing in the same archive already reserved the name.
-            return { requestedName, suggestedName, collision: 'structural', built };
+            return { requestedName, suggestedName, collision: 'structural', proofDiffers: false, traceDiffers: false, built };
         }
 
         const existing = DrawingStore.validateAndBuildDrawing(
             JSON.parse(this.exportDrawingJSON(requestedName))
         );
-        if (DrawingStore.canonicalDrawing(existing, false) === DrawingStore.canonicalDrawing(built, false)) {
-            return { requestedName, suggestedName, collision: 'duplicate', built, existing };
+        const proofDiffers = existing.rocqProof !== built.rocqProof;
+        const traceDiffers = !proofTracesEqual(existing.proofTrace, built.proofTrace);
+        // Rules that only differ in their recorded proof (script and/or trace)
+        // are otherwise identical; the import dialog offers which side to keep.
+        if (DrawingStore.canonicalDrawing(existing, false, true) === DrawingStore.canonicalDrawing(built, false, true)) {
+            if (proofDiffers || traceDiffers) {
+                return {
+                    requestedName,
+                    suggestedName,
+                    collision: 'proofOnly',
+                    proofDiffers,
+                    traceDiffers,
+                    built,
+                    existing
+                };
+            }
+            return { requestedName, suggestedName, collision: 'duplicate', proofDiffers, traceDiffers, built, existing };
         }
-        if (DrawingStore.canonicalDrawing(existing, true) === DrawingStore.canonicalDrawing(built, true)) {
-            return { requestedName, suggestedName, collision: 'dataOnly', built, existing };
+        if (DrawingStore.canonicalDrawing(existing, true, true) === DrawingStore.canonicalDrawing(built, true, true)) {
+            return { requestedName, suggestedName, collision: 'dataOnly', proofDiffers, traceDiffers, built, existing };
         }
-        return { requestedName, suggestedName, collision: 'structural', built, existing };
+        return { requestedName, suggestedName, collision: 'structural', proofDiffers, traceDiffers, built, existing };
     }
 
     private storeImportedDrawing(parsed: unknown, sortStore: SortStore): { name: string; requestedName: string; renamed: boolean } {
@@ -2412,9 +2444,12 @@ export class DrawingStore {
         return JSON.stringify(value) ?? 'null';
     }
 
-    private static canonicalDrawing(saved: SavedDrawing, ignoreData: boolean): string {
+    private static canonicalDrawing(saved: SavedDrawing, ignoreData: boolean, ignoreProofs = false): string {
+        const base = ignoreProofs
+            ? (({ rocqProof: _proof, proofTrace: _trace, ...rest }) => rest)(saved)
+            : saved;
         const canonical: SavedDrawing = {
-            ...saved,
+            ...base,
             layers: saved.layers,
             artefacts: saved.artefacts.map(art => ({
                 ...art,
@@ -2503,6 +2538,30 @@ export class DrawingStore {
             name,
             action: decision.kind === 'rename' ? 'renamed' : decision.kind === 'replace' ? 'replaced' : 'added'
         };
+    }
+
+    /**
+     * Apply a proof-only import choice: the drawing is structurally identical to
+     * the workspace one, so only its recorded proof script and trace are taken
+     * from the archive (or kept from the workspace when `useImported` is false).
+     */
+    public importSavedDrawingWithProofChoice(
+        parsed: unknown,
+        sortStore: SortStore,
+        useImported: boolean
+    ): { name: string; action: 'replaced' } {
+        const built = DrawingStore.validateAndBuildDrawing(parsed);
+        const name = built.name;
+        const existing = DrawingStore.validateAndBuildDrawing(
+            JSON.parse(this.exportDrawingJSON(name))
+        );
+        const merged: SavedDrawing = {
+            ...built,
+            rocqProof: useImported ? built.rocqProof : existing.rocqProof,
+            proofTrace: useImported ? built.proofTrace : existing.proofTrace
+        };
+        this.storeHydratedDrawing(name, merged, sortStore);
+        return { name, action: 'replaced' };
     }
 
     public getDrawing(name: string): DrawingStoreEntry | undefined {
