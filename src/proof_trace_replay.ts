@@ -1,7 +1,7 @@
-import { DrawingStore, applyFirstOrderRule, applySecondOrderRule } from "./index.svelte.ts";
+import { DrawingStore, applyFirstOrderRule, applySecondOrderRule, getFirstOrderStatementChildLayer } from "./index.svelte.ts";
 import type { Artefact, Drawing, RuleApplication, SortStore } from "./index.svelte.ts";
 import { RocqRecorder } from "./rocq_recording.svelte.ts";
-import { proofTracesEqual } from "./proof_trace.ts";
+import { isSafeDataField, proofTracesEqual } from "./proof_trace.ts";
 import type { ProofTrace } from "./proof_trace.ts";
 
 export interface ProofTraceReplayResult {
@@ -11,6 +11,8 @@ export interface ProofTraceReplayResult {
     matchesRecorded: boolean;
     /** Number of recorder steps replayed. */
     stepCount: number;
+    /** The reconstructed drawing, including replayed data changes. */
+    hostDrawing: Drawing;
 }
 
 function findTraceHost(trace: ProofTrace, drawings: DrawingStore): Drawing {
@@ -39,6 +41,34 @@ function requireArtefact(drawing: Drawing, id: string, stepIndex: number, what: 
         throw new Error(`Replay step ${stepIndex + 1}: ${what} artefact '${id}' is missing from the reconstructed drawing.`);
     }
     return artefact;
+}
+
+function createdIds(created: Map<Artefact, Artefact> | undefined): Record<string, string> {
+    const ids: Record<string, string> = {};
+    if (created) {
+        for (const [source, target] of created) {
+            ids[source.id] = target.id;
+        }
+    }
+    return ids;
+}
+
+function assertCreatedIds(
+    actual: Map<Artefact, Artefact> | undefined,
+    expected: Record<string, string>,
+    stepIndex: number,
+    what: string
+): void {
+    const actualIds = createdIds(actual);
+    const expectedEntries = Object.entries(expected);
+    const matches = expectedEntries.length === Object.keys(actualIds).length &&
+        expectedEntries.every(([sourceId, targetId]) => actualIds[sourceId] === targetId);
+    if (!matches) {
+        throw new Error(
+            `Replay step ${stepIndex + 1}: created artefact ids for ${what} do not match the trace ` +
+            `(expected ${JSON.stringify(expected)}, got ${JSON.stringify(actualIds)}).`
+        );
+    }
 }
 
 /**
@@ -79,7 +109,7 @@ export function replayRocqProofTrace(
                 const rule = ruleEntry.drawing;
                 const hostDrawing = requireHost(hosts, step.hostActiveName, index);
                 const matched = new Map<Artefact, Artefact>();
-                for (const [ruleId, hostId] of step.matched) {
+                for (const [ruleId, hostId] of Object.entries(step.matched)) {
                     matched.set(
                         requireArtefact(rule, ruleId, index, "rule"),
                         requireArtefact(hostDrawing, hostId, index, "host")
@@ -89,8 +119,14 @@ export function replayRocqProofTrace(
                     matchedArtefacts: matched,
                     hostArtefacts: new Set(matched.values())
                 };
-                if (step.order === "first") {
+                if (step.derived.length === 0) {
                     const result = applyFirstOrderRule(rule, hostDrawing, application);
+                    assertCreatedIds(
+                        result.created,
+                        step.created,
+                        index,
+                        `rule '${step.ruleName}' in '${step.hostActiveName}'`
+                    );
                     recorder.recordRuleApply(
                         rule,
                         step.ruleName,
@@ -98,17 +134,36 @@ export function replayRocqProofTrace(
                         hostDrawing,
                         { artefacts: result.artefacts, created: result.created },
                         step.hostActiveName,
-                        sortStore,
-                        "first"
+                        sortStore
                     );
                 } else {
                     const result = applySecondOrderRule(rule, hostDrawing, application, {
                         hostName: step.hostActiveName,
                         ruleName: step.ruleName
                     });
+                    assertCreatedIds(
+                        result.hostCreated,
+                        step.created,
+                        index,
+                        `rule '${step.ruleName}' in '${step.hostActiveName}'`
+                    );
+                    if (step.derived.length !== result.derivedRules.length) {
+                        throw new Error(
+                            `Replay step ${index + 1}: rule '${step.ruleName}' created ` +
+                            `${result.derivedRules.length} derived drawing(s), trace expected ${step.derived.length}.`
+                        );
+                    }
                     result.derivedRules.forEach((derived, i) => {
-                        const name = step.derivedNames[i] ?? derived.name;
-                        hosts.set(name, derived.drawing);
+                        const tracedDerived = step.derived[i];
+                        hosts.set(tracedDerived.name, derived.drawing);
+                        if (tracedDerived.created) {
+                            assertCreatedIds(
+                                derived.created,
+                                tracedDerived.created,
+                                index,
+                                `derived drawing '${tracedDerived.name}'`
+                            );
+                        }
                     });
                     recorder.recordRuleApply(
                         rule,
@@ -118,12 +173,11 @@ export function replayRocqProofTrace(
                         {
                             artefacts: result.hostArtefacts,
                             created: result.hostCreated,
-                            derivedNames: step.derivedNames,
+                            derivedNames: step.derived.map(derived => derived.name),
                             derived: result.derivedRules
                         },
                         step.hostActiveName,
-                        sortStore,
-                        "second"
+                        sortStore
                     );
                 }
                 break;
@@ -176,19 +230,37 @@ export function replayRocqProofTrace(
                 recorder.recordMerge(step.firstId, step.secondId, step.hostActiveName);
                 break;
             }
+            case "dataChange": {
+                const hostDrawing = requireHost(hosts, step.hostActiveName, index);
+                for (const [artefactId, fields] of Object.entries(step.changes)) {
+                    const artefact = requireArtefact(hostDrawing, artefactId, index, "data change");
+                    for (const [field, value] of Object.entries(fields)) {
+                        if (!isSafeDataField(field)) {
+                            throw new Error(`Replay step ${index + 1}: unsafe data field '${field}'.`);
+                        }
+                        if (value === null) {
+                            delete artefact.data[field];
+                        } else {
+                            artefact.data[field] = Array.isArray(value) ? [...value] as [number, number] : value;
+                        }
+                    }
+                }
+                break;
+            }
             case "prove": {
                 const hostDrawing = requireHost(hosts, step.hostActiveName, index);
                 let match: Map<Artefact, Artefact> | null = null;
                 if (step.match) {
                     match = new Map();
-                    for (const [liveId, parentId] of step.match) {
+                    for (const [liveId, parentId] of Object.entries(step.match)) {
                         match.set(
                             requireArtefact(hostDrawing, liveId, index, "conclusion"),
                             requireArtefact(hostDrawing, parentId, index, "matched parent")
                         );
                     }
                 }
-                if (!recorder.recordProveSuccess(hostDrawing, step.layerId, match, step.hostActiveName)) {
+                const conclusionLayerId = getFirstOrderStatementChildLayer(hostDrawing)?.id ?? null;
+                if (!recorder.recordProveSuccess(hostDrawing, conclusionLayerId, match, step.hostActiveName)) {
                     throw new Error(`Replay step ${index + 1}: the recorded proof step did not close the goal.`);
                 }
                 break;
@@ -201,6 +273,7 @@ export function replayRocqProofTrace(
         script,
         expectedScript,
         matchesRecorded: expectedScript !== null && script === expectedScript,
-        stepCount: trace.steps.length
+        stepCount: trace.steps.length,
+        hostDrawing: host
     };
 }

@@ -304,15 +304,27 @@ export function startPositionPicker(target: PositionPicker): void {
 }
 
 function resolvePickerTarget(picker: PositionPicker):
-    { sortName: string; data: Record<string, DataAttributeValue>; dependencies: Record<string, Artefact>; isDraft: boolean } | null {
+    { sortName: string; data: Record<string, DataAttributeValue>; dependencies: Record<string, Artefact>; isDraft: boolean; artefact: Artefact | null } | null {
     if (picker.kind === 'draft') {
         const draft = ui.draftArtefact;
         if (!draft) return null;
-        return { sortName: draft.sortName, data: draft.data, dependencies: draft.dependencies, isDraft: true };
+        return {
+            sortName: draft.sortName,
+            data: draft.data,
+            dependencies: draft.dependencies,
+            isDraft: true,
+            artefact: null
+        };
     }
     const artefact = drawing.getArtefactById(picker.id);
     if (!artefact) return null;
-    return { sortName: artefact.sortName, data: artefact.data, dependencies: artefact.dependencies, isDraft: false };
+    return {
+        sortName: artefact.sortName,
+        data: artefact.data,
+        dependencies: artefact.dependencies,
+        isDraft: false,
+        artefact
+    };
 }
 
 export function applyPickedPosition(x: number, y: number): void {
@@ -341,9 +353,8 @@ export function applyPickedPosition(x: number, y: number): void {
                     const value: [number, number] = [x - depPos[0], y - depPos[1]];
                     if (isDraft) {
                         setDraftDataField(picker.attrName, value);
-                    } else {
-                        target.data[picker.attrName] = value;
-
+                    } else if (target.artefact) {
+                        setArtefactDataField(target.artefact, picker.attrName, value);
                     }
                     stopPositionPicker();
                     return;
@@ -354,9 +365,8 @@ export function applyPickedPosition(x: number, y: number): void {
     if (isDraft) {
         setDraftDataField(picker.attrName, [x, y]);
         finalizeDraftIfComplete();
-    } else {
-        target.data[picker.attrName] = [x, y];
-
+    } else if (target.artefact) {
+        setArtefactDataField(target.artefact, picker.attrName, [x, y]);
     }
     stopPositionPicker();
 }
@@ -1086,13 +1096,31 @@ export function selectArtefactToInspect(art: Artefact): void {
 
 }
 
-export function setArtefactDataField(art: Artefact, name: string, value: DataAttributeValue): void {
-    if (name === 'label' && value === '') {
-        delete art.data.label;
-    } else {
-        art.data[name] = value;
+function dataValuesEqual(a: DataAttributeValue | null, b: DataAttributeValue | null): boolean {
+    if (Array.isArray(a) || Array.isArray(b)) {
+        return Array.isArray(a) &&
+            Array.isArray(b) &&
+            a.length === b.length &&
+            a.every((item, index) => item === b[index]);
     }
+    return a === b;
+}
 
+export function setArtefactDataField(art: Artefact, name: string, value: DataAttributeValue): void {
+    const hadValue = Object.prototype.hasOwnProperty.call(art.data, name);
+    const oldValue = hadValue ? art.data[name] as DataAttributeValue : null;
+    const newValue = name === 'label' && value === '' ? null : value;
+    if (newValue === null) {
+        delete art.data[name];
+    } else {
+        art.data[name] = newValue;
+    }
+    if (activeRecorders().length > 0 && !dataValuesEqual(oldValue, newValue)) {
+        const activeName = ui.activeDrawingName ?? 'Unsaved Drawing';
+        runRecorderStep(recorder => {
+            recorder.recordDataChange(activeName, art.id, name, newValue);
+        });
+    }
 }
 
 export function setInspectedLabel(art: Artefact, rawLabel: string): void {
@@ -1100,20 +1128,24 @@ export function setInspectedLabel(art: Artefact, rawLabel: string): void {
     const activeName = ui.activeDrawingName ?? 'Unsaved Drawing';
     const isRootLayer = art.layerId === 'root' || drawing.getLayer(art.layerId)?.parentId === null;
     const oldLabel = typeof art.data.label === 'string' ? art.data.label : null;
+    const oldLabelValue = Object.prototype.hasOwnProperty.call(art.data, 'label')
+        ? art.data.label as DataAttributeValue
+        : null;
+    const newLabel = target === '' ? null : target;
     let oldFieldName: string | null = null;
     if (activeRecorders().length > 0 && isRootLayer) {
         const oldExport = drawingExportNames(drawing, activeName, sortStore);
         oldFieldName = oldExport.fieldNames.get(art.id) ?? null;
     }
-    if (target === '') {
+    if (newLabel === null) {
         delete art.data.label;
     } else {
-        art.data.label = target;
+        art.data.label = newLabel;
     }
+    let recordedRename = false;
     if (activeRecorders().length > 0 && isRootLayer && oldFieldName !== null) {
         const newExport = drawingExportNames(drawing, activeName, sortStore);
         const newFieldName = newExport.fieldNames.get(art.id);
-        const newLabel = target === '' ? null : target;
         // Record even when the exported name did not change: the label itself
         // can affect later `$label` substitution in applied rules.
         if (newFieldName && (newFieldName !== oldFieldName || newLabel !== oldLabel)) {
@@ -1122,7 +1154,13 @@ export function setInspectedLabel(art: Artefact, rawLabel: string): void {
             runRecorderStep(recorder => {
                 recorder.recordRename(from, to, activeName, { artefactId: art.id, newLabel });
             });
+            recordedRename = true;
         }
+    }
+    if (activeRecorders().length > 0 && !recordedRename && !dataValuesEqual(oldLabelValue, newLabel)) {
+        runRecorderStep(recorder => {
+            recorder.recordDataChange(activeName, art.id, 'label', newLabel);
+        });
     }
 
 }
@@ -2245,8 +2283,7 @@ function applyRuleEntry(entry: RuleAppEntry, app: RuleApplication): boolean {
                     drawing,
                     result,
                     activeName,
-                    sortStore,
-                    entry.isFirstOrder ? 'first' : 'second'
+                    sortStore
                 );
             });
         }

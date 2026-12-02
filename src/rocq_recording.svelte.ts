@@ -1,13 +1,24 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { Artefact, Drawing, DrawingStore, SortStore } from "./index.svelte.ts";
-import type { DerivedRule } from "./index.svelte.ts";
+import type { DataAttributeValue, DerivedRule } from "./index.svelte.ts";
 import { drawingExportNames, ruleTypeInfo, newExportRegistry, NameRegistry, renderExactTerm, renderForallChain, renderSigma, sanitizeIdent } from "./rocq_export";
 import type { LayerElement, RuleTypeInfo } from "./rocq_export";
-import { PROOF_TRACE_VERSION } from "./proof_trace";
-import type { ProofTrace, ProofTraceStep } from "./proof_trace";
+import { isSafeDataField, isTraceDataValue, PROOF_TRACE_VERSION } from "./proof_trace";
+import type { DataChangeTraceStep, DerivedDrawingTraceStep, ProofTrace, ProofTraceStep } from "./proof_trace";
 
 function escapeRegExp(s: string): string {
     return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Convert a source-artefact -> created-artefact map into trace ids. */
+function traceCreatedIds(created: Map<Artefact, Artefact> | undefined): Record<string, string> {
+    const ids: Record<string, string> = {};
+    if (created) {
+        for (const [source, target] of created) {
+            ids[source.id] = target.id;
+        }
+    }
+    return ids;
 }
 
 function substituteRuleNames(s: string, rootNameToHost: Map<string, string>): string {
@@ -151,6 +162,10 @@ export class RocqRecorder {
     // Serializable record of the proof-relevant moves made during the recording.
     private traceDrawingName: string | null = null;
     private traceSteps: ProofTraceStep[] = [];
+    // Data edits are buffered until the next proof-affecting step, so all edits
+    // in one interval become a single trace step per host. Nothing is emitted
+    // for edits after the last proof step.
+    private pendingData = new Map<string, DataChangeTraceStep["changes"]>();
 
     public isActive(): boolean {
         return this.active;
@@ -177,6 +192,7 @@ export class RocqRecorder {
         this.usedRuleNames.clear();
         this.traceDrawingName = activeDrawingName;
         this.traceSteps = [];
+        this.pendingData.clear();
 
         const exportNames = drawingExportNames(drawing, activeDrawingName, sortStore);
         const moduleName = exportNames.moduleName;
@@ -251,8 +267,59 @@ export class RocqRecorder {
         return this.statements.get(hostActiveName) ?? null;
     }
 
+    private flushPendingData(): void {
+        for (const [hostActiveName, changes] of this.pendingData) {
+            if (Object.keys(changes).length === 0) {
+                continue;
+            }
+            this.traceSteps.push({
+                kind: "dataChange",
+                hostActiveName,
+                changes
+            });
+        }
+        this.pendingData.clear();
+    }
+
     private recordTraceStep(step: ProofTraceStep): void {
+        this.flushPendingData();
         this.traceSteps.push(step);
+    }
+
+    /**
+     * Buffer an artefact data edit. All edits between two proof-affecting
+     * steps are compressed into one `dataChange` step, with the last write to
+     * each field winning. Edits after the final proof step are not traced.
+     */
+    public recordDataChange(
+        hostActiveName: string,
+        artefactId: string,
+        field: string,
+        value: DataAttributeValue | null
+    ): void {
+        if (!this.statementFor(hostActiveName)) {
+            return;
+        }
+        if (artefactId.length === 0 || !isSafeDataField(field)) {
+            throw new Error(`Consistency Check Failed: Unsafe data change '${artefactId}.${field}'.`);
+        }
+        if (!isTraceDataValue(value)) {
+            throw new Error(`Consistency Check Failed: Unsupported data change value.`);
+        }
+
+        let changes: DataChangeTraceStep["changes"] | undefined = this.pendingData.get(hostActiveName);
+        if (!changes) {
+            const created: DataChangeTraceStep["changes"] = Object.create(null);
+            this.pendingData.set(hostActiveName, created);
+            changes = created;
+        }
+        let fields = changes[artefactId];
+        if (!fields) {
+            const created: Record<string, DataChangeTraceStep["changes"][string][string]> = Object.create(null);
+            changes[artefactId] = created;
+            fields = created;
+        }
+        fields[field] = Array.isArray(value) ? [...value] as [number, number] : value;
     }
 
     // A recorded proof is tied to the drawing state at the moment it closed.
@@ -292,8 +359,7 @@ export class RocqRecorder {
         hostDrawing: Drawing,
         applicationResult: { artefacts: Artefact[]; created: Map<Artefact, Artefact>; derivedNames?: string[]; derived?: DerivedRule[] },
         hostActiveName: string,
-        sortStore: SortStore,
-        order: "first" | "second" = "first"
+        sortStore: SortStore
     ): void {
         const stmt = this.statementFor(hostActiveName);
         if (!stmt) {
@@ -318,6 +384,7 @@ export class RocqRecorder {
             const hId = hArt.id;
             matchMap.set(pId, hId);
         }
+        const createdIds = traceCreatedIds(applicationResult.created);
 
         // The rule's own structure: root elements give the canonical
         // (dependency-ordered) argument order of the exported rule parameter.
@@ -441,14 +508,18 @@ export class RocqRecorder {
         }
 
         const premiseSubgoals: Array<{ lemmaName: string }> = [];
-        const derivedDrawingNames: string[] = [];
+        const derivedSteps: DerivedDrawingTraceStep[] = [];
         for (let k = 0; k < ruleInfo.premiseLayers.length; k++) {
             const premise = ruleInfo.premiseLayers[k];
             const derivedName = `${hostActiveName} > ${savedRuleName} > ${premiseLayerDefs[k].name}`;
             const derivedDrawingName = (applicationResult.derivedNames && applicationResult.derivedNames[k]) || derivedName;
-            derivedDrawingNames.push(derivedDrawingName);
-            const lemmaName = `${sanitizeIdent(derivedDrawingName)}_rule`;
             const derivedDrawing = applicationResult.derived?.[k];
+            const derivedStep: DerivedDrawingTraceStep = { name: derivedDrawingName };
+            if (derivedDrawing?.created) {
+                derivedStep.created = traceCreatedIds(derivedDrawing.created);
+            }
+            derivedSteps.push(derivedStep);
+            const lemmaName = `${sanitizeIdent(derivedDrawingName)}_rule`;
 
             const lemmaType = derivedDrawing
                 ? ruleTypeInfo(derivedDrawing.drawing, derivedDrawingName, sortStore, newExportRegistry(sortStore), {
@@ -494,11 +565,11 @@ export class RocqRecorder {
             }
             this.recordTraceStep({
                 kind: "ruleApply",
-                order,
                 hostActiveName,
                 ruleName: savedRuleName,
-                matched: [...matchMap.entries()],
-                derivedNames: derivedDrawingNames
+                matched: Object.fromEntries(matchMap),
+                created: createdIds,
+                derived: derivedSteps
             });
             return;
         }
@@ -510,11 +581,11 @@ export class RocqRecorder {
         }
         this.recordTraceStep({
             kind: "ruleApply",
-            order,
             hostActiveName,
             ruleName: savedRuleName,
-            matched: [...matchMap.entries()],
-            derivedNames: derivedDrawingNames
+            matched: Object.fromEntries(matchMap),
+            created: createdIds,
+            derived: derivedSteps
         });
     }
 
@@ -632,13 +703,12 @@ export class RocqRecorder {
         }
 
         const traceMatch = match
-            ? [...match.entries()].map(([live, parent]): [string, string] => [live.id, parent.id])
+            ? Object.fromEntries([...match.entries()].map(([live, parent]): [string, string] => [live.id, parent.id]))
             : null;
         const finishProve = (): true => {
             this.recordTraceStep({
                 kind: "prove",
                 hostActiveName,
-                layerId,
                 match: traceMatch
             });
             return true;
@@ -809,6 +879,9 @@ export class RocqRecorder {
             script.push("Qed.");
         }
         const scriptText = `Lemma ${main.lemmaName} : ${main.lemmaType}.\n${script.join("\n")}\n`;
+        // Data edited after the last proof step cannot affect the script and
+        // has no later step to belong to, so drop the trailing batch.
+        this.pendingData.clear();
         const trace: ProofTrace = {
             version: PROOF_TRACE_VERSION,
             drawingName: this.traceDrawingName ?? this.mainName ?? "",
@@ -821,6 +894,7 @@ export class RocqRecorder {
         this.snapshot = null;
         this.traceDrawingName = null;
         this.traceSteps = [];
+        this.pendingData.clear();
         return { script: scriptText, trace };
     }
 }

@@ -2,14 +2,15 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { SvelteSet } from 'svelte/reactivity';
 import { getDrawing, drawingStore, ui, sortStore, rocqRecorder, syncProvedStatus, getSelectedDrawingNames, deleteSelectedDrawings, renameDrawingName, pushToast, dismissToast, applyRuleAt,
     resetInteractionState, togglePositionPicker, isPositionPickerActive, isDraftPickerActive,
-    applyPickedPosition, startPositionPicker, selectArtefactToInspect, removeArtefactNode,
+    applyPickedPosition, startPositionPicker, stopPositionPicker, selectArtefactToInspect, removeArtefactNode,
     toggleEqualityExtend, equalityChildren, onArtefactNodeClick, createDraftArtefact,
     splitFirstOrderRecording, isCompleteProofScript, openProofEditor, closeProofEditor, updateDrawingProof, removeDrawingProofs, suggestAdmittedProof, toggleProofRecording /* runRecorderStep */,
     closeCodeExport,
     setActiveDrawing, pendingProofCount, toggleAutoApplyEqualityRules, computeRuleApplications,
     startMergeMode, selectMergeArtefact, performMerge, unmarkInvalidRules,
     setArtefactLayer, setRuleGroupExpanded, RULE_APPLICATION_GROUP_THRESHOLD, RULE_APPLICATION_PREVIEW_LIMIT,
-    toggleRuleFilterPicking, toggleRuleFilterArtefact, clearRuleFilterArtefacts, selectedRuleFilterArtefacts
+    toggleRuleFilterPicking, toggleRuleFilterArtefact, clearRuleFilterArtefacts, selectedRuleFilterArtefacts,
+    setArtefactDataField, setInspectedLabel
 } from './store.svelte.ts';
 import { Artefact, Drawing, DrawingStore, getFirstOrderStatementChildLayer } from '../index.svelte.ts';
 import { registerDefaultSorts } from '../demo/buildDemo';
@@ -1035,6 +1036,90 @@ describe('merge recording', () => {
 
         expect(ui.inspectedArtefact).toBe(second);
         expect(second.data.label).toBe('f, g');
+    });
+});
+
+describe('data change recording', () => {
+    beforeEach(() => {
+        registerDefaultSorts(sortStore);
+        getDrawing().clear(true);
+        drawingStore.clear();
+        ui.activeDrawingName = null;
+        ui.recordingActive = false;
+        ui.toasts = [];
+        vi.stubGlobal('confirm', () => true);
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        ui.activeDrawingName = null;
+        ui.recordingActive = false;
+        ui.toasts = [];
+        stopPositionPicker();
+        if (rocqRecorder.isActive()) {
+            rocqRecorder.stop();
+        }
+    });
+
+    function startRecording(): {
+        stmt: Drawing;
+        first: Artefact;
+        second: Artefact;
+        edge: Artefact;
+        conclusion: Artefact;
+    } {
+        const stmt = getDrawing();
+        const first = makeVertex(stmt, 'a');
+        const second = makeVertex(stmt, 'b');
+        const edge = makeEdge(stmt, 'g', first, second);
+        stmt.addLayer('conc', 'Conclusion', 'root');
+        const conclusion = makeEdge(stmt, 'c', first, second, 'conc');
+        drawingStore.addDrawing('Statement', stmt);
+        ui.activeDrawingName = 'Statement';
+        rocqRecorder.start(stmt, 'Statement', sortStore);
+        ui.recordingActive = true;
+        return { stmt, first, second, edge, conclusion };
+    }
+
+    it('batches field edits and canvas position picks between proof steps', () => {
+        const { first, second, edge } = startRecording();
+
+        setArtefactDataField(first, 'position', [10, 20]);
+        setArtefactDataField(first, 'position', [30, 40]);
+        setArtefactDataField(edge, 'bend', 25);
+        startPositionPicker({ kind: 'artefact', id: second.id, attrName: 'position' });
+        applyPickedPosition(100, 200);
+        rocqRecorder.recordRename('before', 'after', 'Statement');
+
+        const { trace } = rocqRecorder.stopWithProofTrace();
+        expect(trace.steps.map(step => step.kind)).toEqual(['dataChange', 'rename']);
+        const dataStep = trace.steps[0];
+        if (dataStep.kind !== 'dataChange') throw new Error('Expected a data change step.');
+        expect(dataStep.changes[first.id]).toMatchObject({ position: [30, 40] });
+        expect(dataStep.changes[edge.id]).toMatchObject({ bend: 25 });
+        expect(dataStep.changes[second.id]).toMatchObject({ position: [100, 200] });
+    });
+
+    it('keeps root label edits as rename steps', () => {
+        const { first } = startRecording();
+
+        setInspectedLabel(first, 'alpha');
+
+        const { trace } = rocqRecorder.stopWithProofTrace();
+        expect(trace.steps.map(step => step.kind)).toEqual(['rename']);
+    });
+
+    it('records non-root label edits as data changes', () => {
+        const { conclusion } = startRecording();
+
+        setInspectedLabel(conclusion, 'gamma');
+        rocqRecorder.recordRename('before', 'after', 'Statement');
+
+        const { trace } = rocqRecorder.stopWithProofTrace();
+        expect(trace.steps.map(step => step.kind)).toEqual(['dataChange', 'rename']);
+        const dataStep = trace.steps[0];
+        if (dataStep.kind !== 'dataChange') throw new Error('Expected a data change step.');
+        expect(dataStep.changes[conclusion.id]).toMatchObject({ label: 'gamma' });
     });
 });
 

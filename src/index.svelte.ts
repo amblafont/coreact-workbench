@@ -1,7 +1,7 @@
 import type { D3Context } from './types';
 import type { HrxModuleSource } from './hrx/moduleRuntime';
 import { SvelteMap } from 'svelte/reactivity';
-import { isProofTrace, proofTracesEqual } from './proof_trace';
+import { normalizeProofTrace, proofTracesEqual } from './proof_trace';
 import type { ProofTrace } from './proof_trace';
 
 export interface SliderAttribute {
@@ -2306,7 +2306,7 @@ export class DrawingStore {
             parentName: typeof p.parentName === 'string' ? p.parentName : undefined,
             proved: p.proved === true,
             rocqProof: typeof p.rocqProof === 'string' ? p.rocqProof : undefined,
-            proofTrace: isProofTrace(p.proofTrace) ? p.proofTrace : undefined
+            proofTrace: normalizeProofTrace(p.proofTrace) ?? undefined
         };
     }
 

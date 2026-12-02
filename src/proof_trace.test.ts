@@ -3,15 +3,17 @@ import {
     Drawing,
     DrawingStore,
     applyFirstOrderRule,
-    findFirstOrderRuleApplications
+    applySecondOrderRule,
+    findFirstOrderRuleApplications,
+    findSecondOrderRuleApplications
 } from './index.svelte.ts';
 import { RocqRecorder } from './rocq_recording.svelte.ts';
-import { PROOF_TRACE_VERSION, proofTracesEqual } from './proof_trace';
+import { PROOF_TRACE_VERSION, isProofTrace, parseProofTrace, proofTracesEqual } from './proof_trace';
 import type { ProofTrace } from './proof_trace';
 import { replayRocqProofTrace } from './proof_trace_replay';
-import { makeVertex, newSortStore } from './demo/helpers';
+import { makeEdge, makeVertex, newSortStore } from './demo/helpers';
 
-function recordedEqualityProof() {
+function recordedEqualityProof(beforeProve?: (host: Drawing, recorder: RocqRecorder) => void) {
     const sortStore = newSortStore();
     const store = new DrawingStore();
 
@@ -35,16 +37,17 @@ function recordedEqualityProof() {
     recorder.start(host, 'Main', sortStore);
     const snapshot = recorder.takeSnapshot()!;
     const applied = applyFirstOrderRule(rule, host, applications[0]);
-    recorder.recordRuleApply(rule, 'EqRule', applications[0], host, applied, 'Main', sortStore, 'first');
+    recorder.recordRuleApply(rule, 'EqRule', applications[0], host, applied, 'Main', sortStore);
+    beforeProve?.(host, recorder);
     recorder.recordProveSuccess(host, null, null, 'Main');
     const { script, trace } = recorder.stopWithProofTrace();
 
-    return { sortStore, store, snapshot, script, trace };
+    return { sortStore, store, snapshot, host, script, trace };
 }
 
 describe('proof trace', () => {
     it('records proof moves and replays the recorded script from the archive', () => {
-        const { sortStore, store, snapshot, script, trace } = recordedEqualityProof();
+        const { sortStore, store, snapshot, host, script, trace } = recordedEqualityProof();
 
         expect(trace.version).toBe(PROOF_TRACE_VERSION);
         expect(trace.drawingName).toBe('Main');
@@ -53,9 +56,16 @@ describe('proof trace', () => {
 
         const ruleApply = trace.steps[0];
         if (ruleApply.kind !== 'ruleApply') throw new Error('Expected a rule application step.');
-        expect(ruleApply.order).toBe('first');
-        expect(ruleApply.matched.length).toBeGreaterThan(0);
-        expect(ruleApply.derivedNames).toEqual([]);
+        expect(Array.isArray(ruleApply.matched)).toBe(false);
+        expect(Object.keys(ruleApply.matched).length).toBeGreaterThan(0);
+        expect(Object.values(ruleApply.matched).every(id => typeof id === 'string')).toBe(true);
+        expect(Object.keys(ruleApply.created).length).toBeGreaterThan(0);
+        expect(Object.values(ruleApply.created).every(id => host.getArtefactById(id) !== undefined)).toBe(true);
+        expect(ruleApply.derived).toEqual([]);
+
+        const prove = trace.steps[1];
+        if (prove.kind !== 'prove') throw new Error('Expected a prove step.');
+        expect('layerId' in prove).toBe(false);
 
         snapshot.setRocqProof(script);
         snapshot.setProofTrace(trace);
@@ -66,6 +76,102 @@ describe('proof trace', () => {
         expect(replay.script).toBe(script);
         expect(replay.expectedScript).toBe(script);
         expect(replay.matchesRecorded).toBe(true);
+    });
+
+    it('records created artefact ids for host and derived drawings', () => {
+        const sortStore = newSortStore();
+        const store = new DrawingStore();
+
+        const host = new Drawing(sortStore);
+        makeVertex(host, 'a');
+        makeVertex(host, 'b');
+        store.addDrawing('Main', host);
+
+        const rule = new Drawing(sortStore);
+        const rx = makeVertex(rule, 'x');
+        const ry = makeVertex(rule, 'y');
+        rule.addLayer('premise', 'Premise', 'root');
+        makeEdge(rule, 'pe', rx, ry, 'premise');
+        rule.addLayer('premise-child', 'Premise Child', 'premise');
+        makeEdge(rule, 'pce', rx, ry, 'premise-child');
+        rule.addLayer('conclusion', 'Conclusion', 'root');
+        makeEdge(rule, 'ce', rx, ry, 'conclusion');
+        rule.setIsRule(true);
+        store.addDrawing('SecondOrderRule', rule);
+
+        const recorder = new RocqRecorder();
+        recorder.start(host, 'Main', sortStore);
+        const snapshot = recorder.takeSnapshot()!;
+        const applications = findSecondOrderRuleApplications(rule, host);
+        expect(applications.length).toBeGreaterThan(0);
+        const result = applySecondOrderRule(rule, host, applications[0], {
+            hostName: 'Main',
+            ruleName: 'SecondOrderRule'
+        });
+        const derived = result.derivedRules[0];
+        store.addDrawing(derived.name, derived.drawing);
+        recorder.recordRuleApply(
+            rule,
+            'SecondOrderRule',
+            applications[0],
+            host,
+            {
+                artefacts: result.hostArtefacts,
+                created: result.hostCreated,
+                derivedNames: result.derivedRules.map(item => item.name),
+                derived: result.derivedRules
+            },
+            'Main',
+            sortStore
+        );
+        const { script, trace } = recorder.stopWithProofTrace();
+
+        const ruleApply = trace.steps[0];
+        if (ruleApply.kind !== 'ruleApply') throw new Error('Expected a rule application step.');
+        expect(ruleApply.derived).toHaveLength(1);
+        expect(ruleApply.derived[0].name).toBe(derived.name);
+        expect(Object.keys(ruleApply.created).length).toBeGreaterThan(0);
+        expect(Object.values(ruleApply.created).every(id => host.getArtefactById(id) !== undefined)).toBe(true);
+
+        const derivedCreated = ruleApply.derived[0].created;
+        expect(derivedCreated).toBeDefined();
+        expect(Object.keys(derivedCreated!).length).toBeGreaterThan(0);
+        expect(Object.values(derivedCreated!).every(id => derived.drawing.getArtefactById(id) !== undefined)).toBe(true);
+
+        snapshot.setRocqProof(script);
+        snapshot.setProofTrace(trace);
+        store.addDrawing('Main proof', snapshot);
+
+        const replay = replayRocqProofTrace(trace, store, sortStore);
+        expect(replay.script).toBe(script);
+        expect(replay.matchesRecorded).toBe(true);
+    });
+
+    it('rejects a trace whose created artefact id differs on replay', () => {
+        const { sortStore, store, snapshot, trace } = recordedEqualityProof();
+        const tampered = JSON.parse(JSON.stringify(trace)) as ProofTrace;
+        const ruleApply = tampered.steps[0];
+        if (ruleApply.kind !== 'ruleApply') throw new Error('Expected a rule application step.');
+        const sourceId = Object.keys(ruleApply.created)[0];
+        ruleApply.created[sourceId] = 'a999999';
+
+        snapshot.setProofTrace(tampered);
+        store.addDrawing('Main proof', snapshot);
+
+        expect(() => replayRocqProofTrace(tampered, store, sortStore))
+            .toThrow(/created artefact ids/);
+    });
+
+    it('rejects the former derivedNames shape', () => {
+        const { trace } = recordedEqualityProof();
+        const legacy = JSON.parse(JSON.stringify(trace));
+        const ruleApply = legacy.steps[0];
+        delete ruleApply.created;
+        delete ruleApply.derived;
+        ruleApply.derivedNames = [];
+
+        expect(isProofTrace(legacy)).toBe(false);
+        expect(() => parseProofTrace(legacy)).toThrow(/Invalid proof trace/);
     });
 
     it('replays a duplicated artefact move', () => {
@@ -100,8 +206,140 @@ describe('proof trace', () => {
         expect(replay.matchesRecorded).toBe(true);
     });
 
-    it('survives a saved-drawing JSON round trip', () => {
-        const { sortStore, snapshot, trace } = recordedEqualityProof();
+    it('batches data changes between proof steps and replays them', () => {
+        let firstVertexId = '';
+        let secondVertexId = '';
+        const { sortStore, store, snapshot, script, trace } = recordedEqualityProof((host, recorder) => {
+            const vertices = host.getArtefacts().filter(art => art.sortName === 'Vertex');
+            firstVertexId = vertices[0].id;
+            secondVertexId = vertices[1].id;
+            recorder.recordDataChange('Main', firstVertexId, 'position', [1, 2]);
+            recorder.recordDataChange('Main', firstVertexId, 'position', [3, 4]);
+            recorder.recordDataChange('Main', firstVertexId, 'label', null);
+            recorder.recordDataChange('Main', secondVertexId, 'label', 'beta');
+        });
+
+        expect(trace.steps.map(step => step.kind)).toEqual(['ruleApply', 'dataChange', 'prove']);
+        const dataStep = trace.steps[1];
+        if (dataStep.kind !== 'dataChange') throw new Error('Expected a data change step.');
+        expect(dataStep.changes[firstVertexId]).toMatchObject({ position: [3, 4], label: null });
+        expect(dataStep.changes[secondVertexId]).toMatchObject({ label: 'beta' });
+
+        snapshot.setRocqProof(script);
+        snapshot.setProofTrace(trace);
+        store.addDrawing('Main proof', snapshot);
+
+        const replay = replayRocqProofTrace(trace, store, sortStore);
+        expect(replay.script).toBe(script);
+        expect(replay.matchesRecorded).toBe(true);
+        const first = replay.hostDrawing.getArtefactById(firstVertexId)!;
+        const second = replay.hostDrawing.getArtefactById(secondVertexId)!;
+        expect(first.data.position).toEqual([3, 4]);
+        expect(first.data).not.toHaveProperty('label');
+        expect(second.data.label).toBe('beta');
+    });
+
+    it('starts a new data batch after each proof step and drops trailing data', () => {
+        const sortStore = newSortStore();
+        const host = new Drawing(sortStore);
+        const first = makeVertex(host, 'a');
+        const second = makeVertex(host, 'b');
+
+        const recorder = new RocqRecorder();
+        recorder.start(host, 'Main', sortStore);
+        recorder.recordDataChange('Main', first.id, 'position', [1, 1]);
+        recorder.recordRename('old', 'renamed', 'Main');
+        recorder.recordDataChange('Main', second.id, 'position', [2, 2]);
+        recorder.recordRename('renamed', 'final', 'Main');
+        recorder.recordDataChange('Main', first.id, 'position', [9, 9]);
+        const { trace } = recorder.stopWithProofTrace();
+
+        expect(trace.steps.map(step => step.kind)).toEqual([
+            'dataChange',
+            'rename',
+            'dataChange',
+            'rename'
+        ]);
+        const firstBatch = trace.steps[0];
+        const secondBatch = trace.steps[2];
+        if (firstBatch.kind !== 'dataChange' || secondBatch.kind !== 'dataChange') {
+            throw new Error('Expected two data change steps.');
+        }
+        expect(firstBatch.changes[first.id]).toMatchObject({ position: [1, 1] });
+        expect(secondBatch.changes[second.id]).toMatchObject({ position: [2, 2] });
+    });
+
+    it('rejects malformed data changes', () => {
+        const trace = {
+            version: PROOF_TRACE_VERSION,
+            drawingName: 'Main',
+            usedRuleNames: [],
+            steps: [{
+                kind: 'dataChange',
+                hostActiveName: 'Main',
+                changes: { a1: { constructor: 1 } }
+            }]
+        };
+        expect(isProofTrace(trace)).toBe(false);
+        expect(() => parseProofTrace(trace)).toThrow(/Invalid proof trace/);
+
+        const malformedPosition = {
+            ...trace,
+            steps: [{
+                kind: 'dataChange',
+                hostActiveName: 'Main',
+                changes: { a1: { position: [1] } }
+            }]
+        };
+        expect(isProofTrace(malformedPosition)).toBe(false);
+    });
+
+    it('normalises legacy array-of-pairs matches to maps', () => {
+        const { trace } = recordedEqualityProof();
+        const legacy = {
+            ...trace,
+            steps: trace.steps.map(step => {
+                if (step.kind === 'ruleApply') {
+                    return { ...step, matched: Object.entries(step.matched) };
+                }
+                if (step.kind === 'prove') {
+                    return { ...step, match: step.match ? Object.entries(step.match) : null };
+                }
+                return step;
+            })
+        };
+
+        expect(isProofTrace(legacy)).toBe(false);
+        const normalized = parseProofTrace(legacy);
+        expect(isProofTrace(normalized)).toBe(true);
+        expect(proofTracesEqual(normalized, trace)).toBe(true);
+    });
+
+    it('compares match maps without depending on key order', () => {
+        const makeTrace = (matched: Record<string, string>): ProofTrace => ({
+            version: PROOF_TRACE_VERSION,
+            drawingName: 'Main',
+            usedRuleNames: ['Rule'],
+            steps: [{
+                kind: 'ruleApply',
+                hostActiveName: 'Main',
+                ruleName: 'Rule',
+                matched,
+                created: {},
+                derived: []
+            }]
+        });
+
+        expect(proofTracesEqual(makeTrace({ a: '1', b: '2' }), makeTrace({ b: '2', a: '1' }))).toBe(true);
+        expect(proofTracesEqual(makeTrace({ a: '1' }), makeTrace({ a: '2' }))).toBe(false);
+    });
+
+    it('survives a saved-drawing JSON round trip with data changes', () => {
+        const { sortStore, snapshot, trace } = recordedEqualityProof((host, recorder) => {
+            const vertex = host.getArtefacts().find(art => art.sortName === 'Vertex')!;
+            recorder.recordDataChange('Main', vertex.id, 'position', [7, 8]);
+        });
+        expect(trace.steps.some(step => step.kind === 'dataChange')).toBe(true);
         snapshot.setProofTrace(trace);
 
         const saved = DrawingStore.drawingToSavedDrawing('Main proof', snapshot);
