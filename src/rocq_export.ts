@@ -859,6 +859,93 @@ export interface DrawingExportNames {
     model: DrawingModel;
 }
 
+export interface FieldNameSnapshot {
+    fieldNames: Map<string, string>;
+    equalityFieldNames: Map<string, string[]>;
+}
+
+export interface FieldRename {
+    from: string;
+    to: string;
+}
+
+export function fieldNameSnapshot(names: DrawingExportNames): FieldNameSnapshot {
+    return {
+        fieldNames: new Map(names.fieldNames),
+        equalityFieldNames: new Map(
+            [...names.equalityFieldNames].map(([id, fieldNames]) => [id, [...fieldNames]])
+        )
+    };
+}
+
+/**
+ * Plan the `rename` lines that move the proof's binders from the names in
+ * `before` to the names in `after`. Every field name is a binder the script
+ * already holds, so a rename is only legal once its target is free. A merge
+ * additionally leaves the removed artefact's binder in the script even though
+ * it is gone from the export registry, hence the initial move aside. Batched
+ * label edits can form cycles, which are broken with a temporary name.
+ */
+export function planFieldRenames(
+    before: FieldNameSnapshot,
+    after: FieldNameSnapshot,
+    removedId?: string
+): FieldRename[] {
+    const occupied = new Set<string>(before.fieldNames.values());
+    for (const names of before.equalityFieldNames.values()) {
+        for (const name of names) {
+            occupied.add(name);
+        }
+    }
+
+    const pending: FieldRename[] = [];
+    for (const [id, to] of after.fieldNames) {
+        const from = before.fieldNames.get(id);
+        if (from && from !== to) {
+            pending.push({ from, to });
+        }
+    }
+
+    const renames: FieldRename[] = [];
+    const removedName = removedId ? before.fieldNames.get(removedId) : undefined;
+    if (removedName && pending.some(rename => rename.to === removedName)) {
+        const aside = new NameRegistry(occupied).unique("Hmerged");
+        renames.push({ from: removedName, to: aside });
+        occupied.delete(removedName);
+        occupied.add(aside);
+    }
+
+    while (pending.length > 0) {
+        const freeIndex = pending.findIndex(rename => !occupied.has(rename.to));
+        if (freeIndex !== -1) {
+            const [rename] = pending.splice(freeIndex, 1);
+            renames.push(rename);
+            occupied.delete(rename.from);
+            occupied.add(rename.to);
+            continue;
+        }
+
+        // Every target is occupied by another binder that is itself moving, so
+        // the pending renames contain a cycle. Move one source aside to free its
+        // name, then continue with the remaining acyclic renames.
+        const cycleIndex = pending.findIndex(rename =>
+            occupied.has(rename.from) &&
+            pending.some(other => other !== rename && other.to === rename.from)
+        );
+        if (cycleIndex === -1) {
+            break;
+        }
+        const rename = pending[cycleIndex];
+        const aside = new NameRegistry(occupied).unique("Hrenamed");
+        renames.push({ from: rename.from, to: aside });
+        occupied.delete(rename.from);
+        occupied.add(aside);
+        rename.from = aside;
+    }
+
+    return renames;
+}
+
 export function drawingExportNames(drawing: Drawing, name: string, sortStore: SortStore): DrawingExportNames {
     const registry = new NameRegistry();
 

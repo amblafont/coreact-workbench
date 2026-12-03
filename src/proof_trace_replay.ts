@@ -1,6 +1,7 @@
 import { DrawingStore, applyFirstOrderRule, applySecondOrderRule, getFirstOrderStatementChildLayer } from "./index.svelte.ts";
 import type { Artefact, Drawing, RuleApplication, SortStore } from "./index.svelte.ts";
 import { RocqRecorder } from "./rocq_recording.svelte.ts";
+import { drawingExportNames, fieldNameSnapshot, planFieldRenames } from "./rocq_export";
 import { isSafeDataField, proofTracesEqual } from "./proof_trace.ts";
 import type { ProofTrace } from "./proof_trace.ts";
 
@@ -41,6 +42,14 @@ function requireArtefact(drawing: Drawing, id: string, stepIndex: number, what: 
         throw new Error(`Replay step ${stepIndex + 1}: ${what} artefact '${id}' is missing from the reconstructed drawing.`);
     }
     return artefact;
+}
+
+function isRootLayer(drawing: Drawing, layerId: string): boolean {
+    return layerId === "root" || drawing.getLayer(layerId)?.parentId === null;
+}
+
+function artefactLabel(artefact: Artefact): string | null {
+    return typeof artefact.data.label === "string" ? artefact.data.label : null;
 }
 
 function createdIds(created: Map<Artefact, Artefact> | undefined): Record<string, string> {
@@ -182,19 +191,6 @@ export function replayRocqProofTrace(
                 }
                 break;
             }
-            case "rename": {
-                const hostDrawing = requireHost(hosts, step.hostActiveName, index);
-                if (step.artefactId !== undefined) {
-                    const artefact = requireArtefact(hostDrawing, step.artefactId, index, "renamed");
-                    if (step.newLabel === null) {
-                        delete artefact.data.label;
-                    } else if (step.newLabel !== undefined) {
-                        artefact.data.label = step.newLabel;
-                    }
-                }
-                recorder.recordRename(step.oldFieldName, step.newFieldName, step.hostActiveName);
-                break;
-            }
             case "duplicate": {
                 const hostDrawing = requireHost(hosts, step.hostActiveName, index);
                 const original = requireArtefact(hostDrawing, step.originalId, index, "original");
@@ -226,23 +222,61 @@ export function replayRocqProofTrace(
                 const hostDrawing = requireHost(hosts, step.hostActiveName, index);
                 const first = requireArtefact(hostDrawing, step.firstId, index, "first merge");
                 const second = requireArtefact(hostDrawing, step.secondId, index, "second merge");
+                const before = fieldNameSnapshot(
+                    drawingExportNames(hostDrawing, step.hostActiveName, sortStore)
+                );
                 hostDrawing.mergeArtefacts(first, second);
                 recorder.recordMerge(step.firstId, step.secondId, step.hostActiveName);
+                const after = fieldNameSnapshot(
+                    drawingExportNames(hostDrawing, step.hostActiveName, sortStore)
+                );
+                for (const rename of planFieldRenames(before, after, step.firstId)) {
+                    recorder.recordRename(rename.from, rename.to, step.hostActiveName);
+                }
                 break;
             }
             case "dataChange": {
                 const hostDrawing = requireHost(hosts, step.hostActiveName, index);
+                let before: ReturnType<typeof fieldNameSnapshot> | null = null;
+                const rootLabelEdits: Array<{ artefactId: string; oldLabel: string | null; newLabel: string | null }> = [];
                 for (const [artefactId, fields] of Object.entries(step.changes)) {
                     const artefact = requireArtefact(hostDrawing, artefactId, index, "data change");
                     for (const [field, value] of Object.entries(fields)) {
                         if (!isSafeDataField(field)) {
                             throw new Error(`Replay step ${index + 1}: unsafe data field '${field}'.`);
                         }
+                        if (field === "label" && isRootLayer(hostDrawing, artefact.layerId)) {
+                            if (!before) {
+                                before = fieldNameSnapshot(
+                                    drawingExportNames(hostDrawing, step.hostActiveName, sortStore)
+                                );
+                            }
+                            rootLabelEdits.push({
+                                artefactId,
+                                oldLabel: artefactLabel(artefact),
+                                newLabel: value === null || typeof value === "string" ? value : null
+                            });
+                        }
                         if (value === null) {
                             delete artefact.data[field];
                         } else {
                             artefact.data[field] = Array.isArray(value) ? [...value] as [number, number] : value;
                         }
+                    }
+                }
+                if (before) {
+                    const after = fieldNameSnapshot(
+                        drawingExportNames(hostDrawing, step.hostActiveName, sortStore)
+                    );
+                    for (const edit of rootLabelEdits) {
+                        recorder.recordLabelChange(
+                            step.hostActiveName,
+                            edit.artefactId,
+                            edit.oldLabel,
+                            edit.newLabel,
+                            before,
+                            after
+                        );
                     }
                 }
                 break;

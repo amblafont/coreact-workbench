@@ -1,8 +1,8 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { Artefact, Drawing, DrawingStore, SortStore } from "./index.svelte.ts";
 import type { DataAttributeValue, DerivedRule } from "./index.svelte.ts";
-import { drawingExportNames, ruleTypeInfo, newExportRegistry, NameRegistry, renderExactTerm, renderForallChain, renderSigma, sanitizeIdent } from "./rocq_export";
-import type { LayerElement, RuleTypeInfo } from "./rocq_export";
+import { drawingExportNames, ruleTypeInfo, newExportRegistry, NameRegistry, planFieldRenames, renderExactTerm, renderForallChain, renderSigma, sanitizeIdent } from "./rocq_export";
+import type { FieldNameSnapshot, LayerElement, RuleTypeInfo } from "./rocq_export";
 import { isSafeDataField, isTraceDataValue, PROOF_TRACE_VERSION } from "./proof_trace";
 import type { DataChangeTraceStep, DerivedDrawingTraceStep, ProofTrace, ProofTraceStep } from "./proof_trace";
 
@@ -105,6 +105,12 @@ interface InlineSubgoal {
     lemmaName: string;
 }
 
+interface PendingLabelBatch {
+    before: FieldNameSnapshot;
+    after: FieldNameSnapshot;
+    labels: Map<string, { oldLabel: string | null; newLabel: string | null }>;
+}
+
 class RecordedStatement {
     readonly drawingName: string;
     readonly lemmaName: string;
@@ -163,9 +169,11 @@ export class RocqRecorder {
     private traceDrawingName: string | null = null;
     private traceSteps: ProofTraceStep[] = [];
     // Data edits are buffered until the next proof-affecting step, so all edits
-    // in one interval become a single trace step per host. Nothing is emitted
-    // for edits after the last proof step.
+    // in one interval become a single trace step per host. Labels are buffered
+    // too: only their final value matters, and the renames they imply are
+    // derived from the field names before and after the batch.
     private pendingData = new Map<string, DataChangeTraceStep["changes"]>();
+    private pendingLabels = new Map<string, PendingLabelBatch>();
 
     public isActive(): boolean {
         return this.active;
@@ -193,6 +201,7 @@ export class RocqRecorder {
         this.traceDrawingName = activeDrawingName;
         this.traceSteps = [];
         this.pendingData.clear();
+        this.pendingLabels.clear();
 
         const exportNames = drawingExportNames(drawing, activeDrawingName, sortStore);
         const moduleName = exportNames.moduleName;
@@ -267,18 +276,67 @@ export class RocqRecorder {
         return this.statements.get(hostActiveName) ?? null;
     }
 
-    private flushPendingData(): void {
+    private emitRename(stmt: RecordedStatement, from: string, to: string): void {
+        if (from !== to) {
+            stmt.bodyLines.push(`rename ${from} into ${to}.`);
+        }
+    }
+
+    private flushPendingData(options: { labelsOnly?: boolean } = {}): void {
+        const labelsOnly = options.labelsOnly === true;
         for (const [hostActiveName, changes] of this.pendingData) {
-            if (Object.keys(changes).length === 0) {
+            let emittedChanges = changes;
+            if (labelsOnly) {
+                const labelChanges: DataChangeTraceStep["changes"] = Object.create(null);
+                for (const [artefactId, fields] of Object.entries(changes)) {
+                    if (Object.prototype.hasOwnProperty.call(fields, "label")) {
+                        const copied: Record<string, DataChangeTraceStep["changes"][string][string]> = Object.create(null);
+                        copied.label = fields.label;
+                        labelChanges[artefactId] = copied;
+                    }
+                }
+                emittedChanges = labelChanges;
+            }
+            if (Object.keys(emittedChanges).length === 0) {
                 continue;
             }
+
+            const batch = this.pendingLabels.get(hostActiveName);
+            if (batch) {
+                const labelChanged = [...batch.labels.values()].some(
+                    labels => labels.oldLabel !== labels.newLabel
+                );
+                if (labelChanged) {
+                    const stmt = this.statementFor(hostActiveName);
+                    if (stmt) {
+                        this.revertProof(stmt);
+                        for (const rename of planFieldRenames(batch.before, batch.after)) {
+                            this.emitRename(stmt, rename.from, rename.to);
+                        }
+                    }
+                }
+                this.pendingLabels.delete(hostActiveName);
+            }
+
             this.traceSteps.push({
                 kind: "dataChange",
                 hostActiveName,
-                changes
+                changes: emittedChanges
             });
         }
-        this.pendingData.clear();
+
+        if (labelsOnly) {
+            for (const [hostActiveName, changes] of [...this.pendingData]) {
+                for (const fields of Object.values(changes)) {
+                    delete fields.label;
+                }
+                if (Object.keys(changes).length === 0) {
+                    this.pendingData.delete(hostActiveName);
+                }
+            }
+        } else {
+            this.pendingData.clear();
+        }
     }
 
     private recordTraceStep(step: ProofTraceStep): void {
@@ -320,6 +378,38 @@ export class RocqRecorder {
             fields = created;
         }
         fields[field] = Array.isArray(value) ? [...value] as [number, number] : value;
+    }
+
+    /**
+     * Buffer a label edit. Like other data changes, only the final label value
+     * in an interval matters. The field-name snapshots are used when the batch
+     * is flushed to derive the binders that need renaming.
+     */
+    public recordLabelChange(
+        hostActiveName: string,
+        artefactId: string,
+        oldLabel: string | null,
+        newLabel: string | null,
+        before: FieldNameSnapshot,
+        after: FieldNameSnapshot
+    ): void {
+        if (oldLabel === newLabel || !this.statementFor(hostActiveName)) {
+            return;
+        }
+        this.recordDataChange(hostActiveName, artefactId, "label", newLabel);
+
+        let batch = this.pendingLabels.get(hostActiveName);
+        if (!batch) {
+            batch = { before, after, labels: new Map() };
+            this.pendingLabels.set(hostActiveName, batch);
+        } else {
+            batch.after = after;
+        }
+        const existing = batch.labels.get(artefactId);
+        batch.labels.set(artefactId, {
+            oldLabel: existing ? existing.oldLabel : oldLabel,
+            newLabel
+        });
     }
 
     // A recorded proof is tied to the drawing state at the moment it closed.
@@ -365,6 +455,7 @@ export class RocqRecorder {
         if (!stmt) {
             return;
         }
+        this.flushPendingData();
         this.usedRuleNames.add(savedRuleName);
         this.revertProof(stmt);
 
@@ -589,39 +680,30 @@ export class RocqRecorder {
         });
     }
 
-    public recordRename(
-        oldFieldName: string,
-        newFieldName: string,
-        hostActiveName: string,
-        context?: { artefactId: string; newLabel: string | null }
-    ): void {
+    /**
+     * Emit a binder rename into the script. Renames are not traced: the merge
+     * and label data-change steps are enough to derive them again on replay.
+     */
+    public recordRename(oldFieldName: string, newFieldName: string, hostActiveName: string): void {
         const stmt = this.statementFor(hostActiveName);
         if (!stmt) {
             return;
         }
+        this.flushPendingData();
         this.revertProof(stmt);
-        if (oldFieldName !== newFieldName) {
-            stmt.bodyLines.push(`rename ${oldFieldName} into ${newFieldName}.`);
-        }
-        this.recordTraceStep({
-            kind: "rename",
-            hostActiveName,
-            oldFieldName,
-            newFieldName,
-            ...(context ? { artefactId: context.artefactId, newLabel: context.newLabel } : {})
-        });
+        this.emitRename(stmt, oldFieldName, newFieldName);
     }
 
     /**
      * Record a merge of two artefacts. The merge itself changes exported names;
-     * the caller follows it with the usual `recordRename` steps, so the trace
-     * only needs the two artefact ids to rebuild the state.
+     * replay recomputes the resulting renames from the before/after field names.
      */
     public recordMerge(firstId: string, secondId: string, hostActiveName: string): void {
         const stmt = this.statementFor(hostActiveName);
         if (!stmt) {
             return;
         }
+        this.flushPendingData();
         this.recordTraceStep({
             kind: "merge",
             hostActiveName,
@@ -641,6 +723,7 @@ export class RocqRecorder {
         if (!stmt) {
             return;
         }
+        this.flushPendingData();
         this.revertProof(stmt);
 
         const hostNames = drawingExportNames(hostDrawing, hostActiveName, sortStore);
@@ -698,6 +781,7 @@ export class RocqRecorder {
         if (!stmt) {
             return false;
         }
+        this.flushPendingData();
         if (stmt.proved) {
             return false;
         }
@@ -796,6 +880,9 @@ export class RocqRecorder {
         if (!this.active) {
             throw new Error("Consistency Check Failed: Rocq recording is not active.");
         }
+        // Ordinary data edits after the last proof step are dropped below, but a
+        // label change can invalidate the proof and must still be applied.
+        this.flushPendingData({ labelsOnly: true });
         this.active = false;
 
         const byLemmaName = new Map<string, RecordedStatement>();
@@ -882,6 +969,7 @@ export class RocqRecorder {
         // Data edited after the last proof step cannot affect the script and
         // has no later step to belong to, so drop the trailing batch.
         this.pendingData.clear();
+        this.pendingLabels.clear();
         const trace: ProofTrace = {
             version: PROOF_TRACE_VERSION,
             drawingName: this.traceDrawingName ?? this.mainName ?? "",
@@ -895,6 +983,7 @@ export class RocqRecorder {
         this.traceDrawingName = null;
         this.traceSteps = [];
         this.pendingData.clear();
+        this.pendingLabels.clear();
         return { script: scriptText, trace };
     }
 }

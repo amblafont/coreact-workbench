@@ -923,7 +923,7 @@ describe('merge recording', () => {
 
         const { script, trace } = rocqRecorder.stopWithProofTrace();
         expect(script).toContain('rename g into f__g.');
-        expect(trace.steps.map(step => step.kind)).toEqual(['merge', 'rename']);
+        expect(trace.steps.map(step => step.kind)).toEqual(['merge']);
         expect(trace.steps[0]).toMatchObject({ kind: 'merge', firstId: first.id, secondId: second.id });
     });
 
@@ -1092,7 +1092,7 @@ describe('data change recording', () => {
         rocqRecorder.recordRename('before', 'after', 'Statement');
 
         const { trace } = rocqRecorder.stopWithProofTrace();
-        expect(trace.steps.map(step => step.kind)).toEqual(['dataChange', 'rename']);
+        expect(trace.steps.map(step => step.kind)).toEqual(['dataChange']);
         const dataStep = trace.steps[0];
         if (dataStep.kind !== 'dataChange') throw new Error('Expected a data change step.');
         expect(dataStep.changes[first.id]).toMatchObject({ position: [30, 40] });
@@ -1100,13 +1100,32 @@ describe('data change recording', () => {
         expect(dataStep.changes[second.id]).toMatchObject({ position: [100, 200] });
     });
 
-    it('keeps root label edits as rename steps', () => {
+    it('records root label edits as data changes with a derived rename', () => {
         const { first } = startRecording();
 
         setInspectedLabel(first, 'alpha');
 
-        const { trace } = rocqRecorder.stopWithProofTrace();
-        expect(trace.steps.map(step => step.kind)).toEqual(['rename']);
+        const { script, trace } = rocqRecorder.stopWithProofTrace();
+        expect(trace.steps.map(step => step.kind)).toEqual(['dataChange']);
+        const dataStep = trace.steps[0];
+        if (dataStep.kind !== 'dataChange') throw new Error('Expected a data change step.');
+        expect(dataStep.changes[first.id]).toMatchObject({ label: 'alpha' });
+        expect(script).toContain('rename ');
+    });
+
+    it('coalesces repeated root label edits into one data change and one rename', () => {
+        const { first } = startRecording();
+
+        setInspectedLabel(first, 'alpha');
+        setInspectedLabel(first, 'beta');
+
+        const { script, trace } = rocqRecorder.stopWithProofTrace();
+        expect(trace.steps.map(step => step.kind)).toEqual(['dataChange']);
+        const dataStep = trace.steps[0];
+        if (dataStep.kind !== 'dataChange') throw new Error('Expected a data change step.');
+        expect(dataStep.changes[first.id]).toMatchObject({ label: 'beta' });
+        expect(script.match(/rename /g)).toHaveLength(1);
+        expect(script).toContain('into beta.');
     });
 
     it('records non-root label edits as data changes', () => {
@@ -1116,7 +1135,7 @@ describe('data change recording', () => {
         rocqRecorder.recordRename('before', 'after', 'Statement');
 
         const { trace } = rocqRecorder.stopWithProofTrace();
-        expect(trace.steps.map(step => step.kind)).toEqual(['dataChange', 'rename']);
+        expect(trace.steps.map(step => step.kind)).toEqual(['dataChange']);
         const dataStep = trace.steps[0];
         if (dataStep.kind !== 'dataChange') throw new Error('Expected a data change step.');
         expect(dataStep.changes[conclusion.id]).toMatchObject({ label: 'gamma' });

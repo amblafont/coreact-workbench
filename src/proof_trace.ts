@@ -6,7 +6,7 @@
  * drawing snapshots: replay rebuilds the proof state from the archive (the
  * rule is the start-of-recording snapshot) and re-applies each move.
  */
-export const PROOF_TRACE_VERSION = 1;
+export const PROOF_TRACE_VERSION = 2;
 
 /** A derived premise drawing created by a second-order rule application. */
 export interface DerivedDrawingTraceStep {
@@ -30,19 +30,6 @@ export interface RuleApplyTraceStep {
      * non-empty array identifies a second-order application.
      */
     derived: DerivedDrawingTraceStep[];
-}
-
-/**
- * A rename (and, for a direct label edit, the label that caused it). The label
- * is needed on replay because later rule applications substitute `$label`.
- */
-export interface RenameTraceStep {
-    kind: "rename";
-    hostActiveName: string;
-    oldFieldName: string;
-    newFieldName: string;
-    artefactId?: string;
-    newLabel?: string | null;
 }
 
 /** An artefact duplication. */
@@ -87,7 +74,6 @@ export interface ProveTraceStep {
 
 export type ProofTraceStep =
     | RuleApplyTraceStep
-    | RenameTraceStep
     | DuplicateTraceStep
     | MergeTraceStep
     | DataChangeTraceStep
@@ -195,12 +181,6 @@ function isProofTraceStep(value: unknown): value is ProofTraceStep {
                 isStringMap(value.matched) &&
                 isStringMap(value.created) &&
                 isDerivedDrawingTraceArray(value.derived);
-        case "rename":
-            return typeof value.hostActiveName === "string" &&
-                typeof value.oldFieldName === "string" &&
-                typeof value.newFieldName === "string" &&
-                (value.artefactId === undefined || typeof value.artefactId === "string") &&
-                (value.newLabel === undefined || value.newLabel === null || typeof value.newLabel === "string");
         case "duplicate":
             return typeof value.hostActiveName === "string" &&
                 typeof value.originalId === "string" &&

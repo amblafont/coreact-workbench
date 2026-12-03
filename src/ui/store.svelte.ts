@@ -36,8 +36,14 @@ import {
     type HrxImportPlan
 } from '../hrx/load';
 import { exportHrx } from '../hrx/export';
-import { exportDrawingsToRocq, drawingExportNames, ruleTypeInfo, newExportRegistry, NameRegistry } from '../rocq_export';
-import type { DrawingExportNames } from '../rocq_export';
+import {
+    exportDrawingsToRocq,
+    drawingExportNames,
+    fieldNameSnapshot,
+    planFieldRenames,
+    ruleTypeInfo,
+    newExportRegistry
+} from '../rocq_export';
 import type { ProofTrace } from '../proof_trace';
 
 // ---------------------------------------------------------------------------
@@ -663,11 +669,6 @@ export function selectMergeArtefact(artefact: Artefact): void {
 
 }
 
-export interface FieldRename {
-    from: string;
-    to: string;
-}
-
 // The layers whose artefacts are binders of the recorded lemma type: the root
 // layer and the statement's conclusion layer. Premise layers are inlined as
 // `assert`s instead, so their artefacts have no binder to rename.
@@ -695,58 +696,6 @@ export function canMergeArtefacts(a: Artefact, b: Artefact): boolean {
     return true;
 }
 
-// The `rename` steps that bring a recorded proof back in sync with the exported
-// names of a drawing whose artefacts changed. Every field name in the proof is a
-// binder the script already holds, so a rename is only legal once its target is
-// free: the removed artefact's name is gone from the export registry but still
-// taken in the script, hence the move aside before the renames that want it.
-function planFieldRenames(before: DrawingExportNames, after: DrawingExportNames, removedId: string): FieldRename[] {
-    const occupied = new Set<string>(before.fieldNames.values());
-    for (const names of before.equalityFieldNames.values()) {
-        for (const name of names) {
-            occupied.add(name);
-        }
-    }
-
-    const pending: FieldRename[] = [];
-    for (const [id, to] of after.fieldNames) {
-        const from = before.fieldNames.get(id);
-        if (from && from !== to) {
-            pending.push({ from, to });
-        }
-    }
-
-    const renames: FieldRename[] = [];
-    const removedName = before.fieldNames.get(removedId);
-    if (removedName && pending.some(rename => rename.to === removedName)) {
-        const aside = new NameRegistry(occupied).unique('Hmerged');
-        renames.push({ from: removedName, to: aside });
-        occupied.delete(removedName);
-        occupied.add(aside);
-    }
-
-    // Every emitted rename frees its source, so emitting only the renames whose
-    // target is already free drains the queue; anything left would need a name
-    // that never frees up and is left unrecorded.
-    for (let progress = true; progress;) {
-        progress = false;
-        for (let i = 0; i < pending.length; i++) {
-            const rename = pending[i];
-            if (occupied.has(rename.to)) {
-                continue;
-            }
-            renames.push(rename);
-            occupied.delete(rename.from);
-            occupied.add(rename.to);
-            pending.splice(i, 1);
-            progress = true;
-            break;
-        }
-    }
-
-    return renames;
-}
-
 export function performMerge(): void {
     const first = ui.mergeFirstArtefact;
     const second = ui.mergeSecondArtefact;
@@ -754,14 +703,15 @@ export function performMerge(): void {
     try {
         const activeName = ui.activeDrawingName ?? 'Unsaved Drawing';
         const before = isRecordedMerge(first, second)
-            ? drawingExportNames(drawing, activeName, sortStore)
+            ? fieldNameSnapshot(drawingExportNames(drawing, activeName, sortStore))
             : null;
         const mergedResult = drawing.mergeArtefacts(first, second);
         if (before) {
             runRecorderStep(recorder => {
                 recorder.recordMerge(first.id, second.id, activeName);
             });
-            const renames = planFieldRenames(before, drawingExportNames(drawing, activeName, sortStore), first.id);
+            const after = fieldNameSnapshot(drawingExportNames(drawing, activeName, sortStore));
+            const renames = planFieldRenames(before, after, first.id);
             if (renames.length > 0) {
                 runRecorderStep(recorder => {
                     for (const rename of renames) {
@@ -1107,9 +1057,13 @@ function dataValuesEqual(a: DataAttributeValue | null, b: DataAttributeValue | n
 }
 
 export function setArtefactDataField(art: Artefact, name: string, value: DataAttributeValue): void {
+    if (name === 'label') {
+        setInspectedLabel(art, typeof value === 'string' ? value : '');
+        return;
+    }
     const hadValue = Object.prototype.hasOwnProperty.call(art.data, name);
     const oldValue = hadValue ? art.data[name] as DataAttributeValue : null;
-    const newValue = name === 'label' && value === '' ? null : value;
+    const newValue = value;
     if (newValue === null) {
         delete art.data[name];
     } else {
@@ -1132,32 +1086,24 @@ export function setInspectedLabel(art: Artefact, rawLabel: string): void {
         ? art.data.label as DataAttributeValue
         : null;
     const newLabel = target === '' ? null : target;
-    let oldFieldName: string | null = null;
-    if (activeRecorders().length > 0 && isRootLayer) {
-        const oldExport = drawingExportNames(drawing, activeName, sortStore);
-        oldFieldName = oldExport.fieldNames.get(art.id) ?? null;
-    }
+    const recording = activeRecorders().length > 0;
+    const before = recording && isRootLayer
+        ? fieldNameSnapshot(drawingExportNames(drawing, activeName, sortStore))
+        : null;
     if (newLabel === null) {
         delete art.data.label;
     } else {
         art.data.label = newLabel;
     }
-    let recordedRename = false;
-    if (activeRecorders().length > 0 && isRootLayer && oldFieldName !== null) {
-        const newExport = drawingExportNames(drawing, activeName, sortStore);
-        const newFieldName = newExport.fieldNames.get(art.id);
-        // Record even when the exported name did not change: the label itself
-        // can affect later `$label` substitution in applied rules.
-        if (newFieldName && (newFieldName !== oldFieldName || newLabel !== oldLabel)) {
-            const from = oldFieldName;
-            const to = newFieldName;
-            runRecorderStep(recorder => {
-                recorder.recordRename(from, to, activeName, { artefactId: art.id, newLabel });
-            });
-            recordedRename = true;
-        }
+    if (!recording) {
+        return;
     }
-    if (activeRecorders().length > 0 && !recordedRename && !dataValuesEqual(oldLabelValue, newLabel)) {
+    if (before) {
+        const after = fieldNameSnapshot(drawingExportNames(drawing, activeName, sortStore));
+        runRecorderStep(recorder => {
+            recorder.recordLabelChange(activeName, art.id, oldLabel, newLabel, before, after);
+        });
+    } else if (!dataValuesEqual(oldLabelValue, newLabel)) {
         runRecorderStep(recorder => {
             recorder.recordDataChange(activeName, art.id, 'label', newLabel);
         });

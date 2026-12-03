@@ -10,6 +10,7 @@ import {
 import { RocqRecorder } from './rocq_recording.svelte.ts';
 import { PROOF_TRACE_VERSION, isProofTrace, parseProofTrace, proofTracesEqual } from './proof_trace';
 import type { ProofTrace } from './proof_trace';
+import { drawingExportNames, fieldNameSnapshot } from './rocq_export';
 import { replayRocqProofTrace } from './proof_trace_replay';
 import { makeEdge, makeVertex, newSortStore } from './demo/helpers';
 
@@ -211,12 +212,20 @@ describe('proof trace', () => {
         let secondVertexId = '';
         const { sortStore, store, snapshot, script, trace } = recordedEqualityProof((host, recorder) => {
             const vertices = host.getArtefacts().filter(art => art.sortName === 'Vertex');
-            firstVertexId = vertices[0].id;
-            secondVertexId = vertices[1].id;
+            const firstVertex = vertices[0];
+            const secondVertex = vertices[1];
+            firstVertexId = firstVertex.id;
+            secondVertexId = secondVertex.id;
+            const before = fieldNameSnapshot(drawingExportNames(host, 'Main', host.sortStore));
+            const firstOldLabel = typeof firstVertex.data.label === 'string' ? firstVertex.data.label : null;
+            const secondOldLabel = typeof secondVertex.data.label === 'string' ? secondVertex.data.label : null;
             recorder.recordDataChange('Main', firstVertexId, 'position', [1, 2]);
             recorder.recordDataChange('Main', firstVertexId, 'position', [3, 4]);
-            recorder.recordDataChange('Main', firstVertexId, 'label', null);
-            recorder.recordDataChange('Main', secondVertexId, 'label', 'beta');
+            delete firstVertex.data.label;
+            secondVertex.data.label = 'beta';
+            const after = fieldNameSnapshot(drawingExportNames(host, 'Main', host.sortStore));
+            recorder.recordLabelChange('Main', firstVertexId, firstOldLabel, null, before, after);
+            recorder.recordLabelChange('Main', secondVertexId, secondOldLabel, 'beta', before, after);
         });
 
         expect(trace.steps.map(step => step.kind)).toEqual(['ruleApply', 'dataChange', 'prove']);
@@ -256,12 +265,10 @@ describe('proof trace', () => {
 
         expect(trace.steps.map(step => step.kind)).toEqual([
             'dataChange',
-            'rename',
-            'dataChange',
-            'rename'
+            'dataChange'
         ]);
         const firstBatch = trace.steps[0];
-        const secondBatch = trace.steps[2];
+        const secondBatch = trace.steps[1];
         if (firstBatch.kind !== 'dataChange' || secondBatch.kind !== 'dataChange') {
             throw new Error('Expected two data change steps.');
         }
