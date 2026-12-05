@@ -120,12 +120,20 @@ export function runRecorderStep(run: (recorder: RocqRecorder) => void): void {
 // write ui.* directly and track the exact signals they touch)
 // ---------------------------------------------------------------------------
 
+export interface DraftDependantsOption {
+    artefact: Artefact;
+    depKeys: string[];
+    selected: boolean;
+}
+
 export interface DraftArtefact {
     sortName: string;
     dependencies: Record<string, Artefact>;
     data: Record<string, DataAttributeValue>;
     layerId: string;
     duplicateOf?: Artefact;
+    /** Dependants (reverse deps) offered when duplicating; none selected by default. */
+    duplicateDependants?: DraftDependantsOption[];
 }
 
 export type PositionPicker =
@@ -533,12 +541,17 @@ export function startDuplicateArtefact(art: Artefact): void {
 
     const copiedData: Record<string, DataAttributeValue> = JSON.parse(JSON.stringify(art.data));
 
+    const duplicateDependants = drawing.getDirectDependants(art)
+        .filter(d => d.artefact.sortName !== 'Equality' && !(d.artefact instanceof EqualityArtefact))
+        .map(d => ({ artefact: d.artefact, depKeys: d.depKeys, selected: false }));
+
     const draft: DraftArtefact = {
         sortName: art.sortName,
         dependencies: {},
         data: copiedData,
         layerId: art.layerId,
-        duplicateOf: art
+        duplicateOf: art,
+        duplicateDependants
     };
     ui.draftArtefact = draft;
 
@@ -559,6 +572,40 @@ export function cancelDraft(): void {
 
 }
 
+export function selectedDuplicateDependants(draft: DraftArtefact): Artefact[] {
+    return (draft.duplicateDependants ?? []).filter(d => d.selected).map(d => d.artefact);
+}
+
+export function setDuplicateDependantSelected(artefact: Artefact, selected: boolean): void {
+    const draft = ui.draftArtefact;
+    if (!draft?.duplicateDependants) return;
+    ui.draftArtefact = {
+        ...draft,
+        duplicateDependants: draft.duplicateDependants.map(d =>
+            d.artefact === artefact ? { ...d, selected } : d
+        )
+    };
+}
+
+export function includeTransitiveDuplicateDependants(): void {
+    const draft = ui.draftArtefact;
+    if (!draft?.duplicateOf || !draft.duplicateDependants) return;
+    const selected = draft.duplicateDependants.filter(d => d.selected).map(d => d.artefact);
+    if (selected.length === 0) return;
+    const transitive = drawing.getTransitiveDependants([draft.duplicateOf, ...selected]);
+    const existing = new Set(draft.duplicateDependants.map(d => d.artefact));
+    const additions = transitive
+        .filter(a => !existing.has(a) && a.sortName !== 'Equality' && !(a instanceof EqualityArtefact))
+        .map(a => {
+            const depKeys = Object.entries(a.dependencies)
+                .filter(([, dep]) => dep === draft.duplicateOf || selected.includes(dep) || transitive.includes(dep))
+                .map(([k]) => k);
+            return { artefact: a, depKeys, selected: false };
+        });
+    if (additions.length === 0) return;
+    ui.draftArtefact = { ...draft, duplicateDependants: [...draft.duplicateDependants, ...additions] };
+}
+
 export function createDraftArtefact(): Artefact | null {
     const draft = ui.draftArtefact;
     if (!draft) return null;
@@ -566,11 +613,14 @@ export function createDraftArtefact(): Artefact | null {
         const finalDeps: Record<string, Artefact> = { ...draft.dependencies };
         let created: Artefact;
         if (draft.duplicateOf) {
-            const dupResult = drawing.duplicateArtefact(draft.duplicateOf, finalDeps, draft.data, draft.layerId);
-            created = dupResult.artefact;
+            const alsoDuplicate = selectedDuplicateDependants(draft);
+            const dupResult = drawing.duplicateArtefacts(draft.duplicateOf, finalDeps, draft.data, draft.layerId, alsoDuplicate);
+            created = dupResult.created[0].artefact;
             const activeName = ui.activeDrawingName ?? 'Unsaved Drawing';
             runRecorderStep(recorder => {
-                recorder.recordDuplicate(drawing, draft.duplicateOf!, created, activeName, sortStore);
+                for (const item of dupResult.created) {
+                    recorder.recordDuplicate(drawing, item.original, item.artefact, activeName, sortStore);
+                }
             });
         } else {
             created = drawing.newArtefact(draft.sortName, finalDeps, draft.data, draft.layerId);

@@ -24,7 +24,9 @@
         equalityChildren,
         isRecordedMerge,
         canMergeArtefacts,
-        pushToast
+        pushToast,
+        setDuplicateDependantSelected,
+        includeTransitiveDuplicateDependants
     } from './store.svelte.ts';
 
     // --- Merge view helpers ---
@@ -320,6 +322,36 @@
                 onPickPosition={(attrName) => toggleDraftPicker(attrName)}
                 isDepReady={makeIsDepReady(draft.dependencies, draft.sortName)}
             />
+
+            {#if draft.duplicateOf && draft.duplicateDependants && draft.duplicateDependants.length > 0}
+                <h4 style="margin: 15px 0 5px 0; font-size: 0.95rem; color: #444;">Also duplicate artefacts that use this</h4>
+                <p style="color: #666; font-size: 0.8rem; margin: 0 0 8px 0;">
+                    Optional. Selected dependants are copied and rewired to the new artefact.
+                </p>
+                {#each draft.duplicateDependants as dep (dep.artefact.id)}
+                    <label class="duplicate-dep-option">
+                        <input
+                            type="checkbox"
+                            checked={dep.selected}
+                            onchange={(e) => setDuplicateDependantSelected(dep.artefact, (e.currentTarget as HTMLInputElement).checked)}
+                        />
+                        <span>
+                            <strong>{dep.artefact.data.label || dep.artefact.sortName}</strong>
+                            <span style="color:#666;"> ({dep.artefact.sortName})</span>
+                            <span style="color:#888; font-size: 0.78rem;"> — uses {dep.depKeys.join(', ')}</span>
+                        </span>
+                    </label>
+                {/each}
+                <button
+                    type="button"
+                    class="pick-dep-btn"
+                    style="margin-top: 6px;"
+                    onclick={includeTransitiveDuplicateDependants}
+                    title="Add dependants of the selected artefacts to this list"
+                >
+                    + Include transitive dependants
+                </button>
+            {/if}
 
             <div class="action-btns">
                 <button type="button" class="btn btn-cancel" onclick={cancelDraft}>Cancel</button>

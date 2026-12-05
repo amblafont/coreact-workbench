@@ -1180,6 +1180,19 @@ body {
     flex: 1;
     width: 0;
 }
+.duplicate-dep-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 3px 0;
+    font-size: 0.82rem;
+    color: #333;
+    cursor: pointer;
+}
+.duplicate-dep-option input[type="checkbox"] {
+    margin: 2px 0 0 0;
+    flex: none;
+}
 .pick-btn, .pick-dep-btn {
     padding: 4px 8px;
     border: 1px solid #ccc;

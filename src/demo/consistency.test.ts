@@ -452,6 +452,60 @@ describe('artefact duplicate', () => {
             drawing2.duplicateArtefact(v, {}, { position: [0, 0] }, 'root');
         }).toThrowError(/Consistency Check Failed: Cannot duplicate an artefact that does not exist/);
     });
+
+    it('can duplicate an artefact together with selected dependants, remapping dependencies', () => {
+        const drawing = makeDrawing();
+
+        const v1 = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
+        const v2 = drawing.newArtefact('Vertex', {}, { position: [100, 0], label: 'v2' }, 'root');
+        const v3 = drawing.newArtefact('Vertex', {}, { position: [50, 100], label: 'v3' }, 'root');
+        const e = drawing.newArtefact('Edge', { source: v1, target: v2 }, { width: 2, bend: 0, label: 'e' }, 'root');
+        const e2 = drawing.newArtefact('Edge', { source: v2, target: v3 }, { width: 2, bend: 0, label: 'e2' }, 'root');
+        const e3 = drawing.newArtefact('Edge', { source: v1, target: v3 }, { width: 2, bend: 0, label: 'e3' }, 'root');
+        const mono = drawing.newArtefact('isMono', { arrow: e }, { label: 'mono' }, 'root');
+        const tri = drawing.newArtefact('Triangle', { '1': e, '2': e2, 'o': e3 }, { bend: 0, label: 'tri' }, 'root');
+
+        const deps = drawing.getDirectDependants(e);
+        expect(deps.map(d => d.artefact.sortName).sort()).toEqual(['Triangle', 'isMono']);
+
+        const result = drawing.duplicateArtefacts(e, { source: v1, target: v2 }, { width: 2, bend: 0, label: 'e_copy' }, 'root', [mono, tri]);
+        expect(result.created).toHaveLength(3);
+
+        const eCopy = result.created[0].artefact;
+        const monoCopy = result.created.find(r => r.original === mono)!.artefact;
+        const triCopy = result.created.find(r => r.original === tri)!.artefact;
+
+        expect(monoCopy.sortName).toBe('isMono');
+        expect(monoCopy.dependencies.arrow).toBe(eCopy);
+        expect(triCopy.sortName).toBe('Triangle');
+        expect(triCopy.dependencies['1']).toBe(eCopy);
+        expect(triCopy.dependencies['2']).toBe(e2);
+        expect(triCopy.dependencies['o']).toBe(e3);
+
+        // Original dependants still point at original edge.
+        expect(mono.dependencies.arrow).toBe(e);
+        expect(tri.dependencies['1']).toBe(e);
+
+        // Equalities were created for each duplicated artefact.
+        expect(drawing.areProvablyEqual(e, eCopy)).toBe(true);
+        expect(drawing.areProvablyEqual(mono, monoCopy)).toBe(true);
+        expect(drawing.areProvablyEqual(tri, triCopy)).toBe(true);
+    });
+
+    it('does not duplicate unselected dependants', () => {
+        const drawing = makeDrawing();
+
+        const v1 = drawing.newArtefact('Vertex', {}, { position: [0, 0] }, 'root');
+        const v2 = drawing.newArtefact('Vertex', {}, { position: [100, 0] }, 'root');
+        const e = drawing.newArtefact('Edge', { source: v1, target: v2 }, { width: 2, bend: 0 }, 'root');
+        drawing.newArtefact('isMono', { arrow: e }, {}, 'root');
+
+        const before = drawing.getArtefacts().length;
+        const result = drawing.duplicateArtefacts(e, { source: v1, target: v2 }, { width: 2, bend: 0, label: 'e2' }, 'root', []);
+        expect(result.created).toHaveLength(1);
+        // only edge copy + equality added
+        expect(drawing.getArtefacts().length).toBe(before + 2);
+    });
 });
 
 describe('layer provability', () => {

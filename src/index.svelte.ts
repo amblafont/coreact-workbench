@@ -1498,12 +1498,86 @@ export class Drawing {
         return artefact;
     }
 
+    /**
+     * Direct dependants: artefacts that reference `art` in any dependency slot.
+     * Returns the dependant and the dep keys through which it references `art`.
+     * Equality artefacts are included in the scan (they may reference artefacts),
+     * but callers can filter them out; they cannot be duplicated.
+     */
+    public getDirectDependants(art: Artefact): { artefact: Artefact; depKeys: string[] }[] {
+        const result: { artefact: Artefact; depKeys: string[] }[] = [];
+        for (const other of this.artefacts) {
+            if (other === art) continue;
+            const depKeys: string[] = [];
+            for (const [depKey, dep] of Object.entries(other.dependencies)) {
+                if (dep === art) depKeys.push(depKey);
+            }
+            if (depKeys.length > 0) {
+                result.push({ artefact: other, depKeys });
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Transitive closure of direct dependants starting from `roots`.
+     * The returned list is in drawing order and does not include the roots.
+     */
+    public getTransitiveDependants(roots: Artefact[]): Artefact[] {
+        const rootSet = new Set(roots);
+        const seen = new Set<Artefact>();
+        const queue = [...roots];
+        while (queue.length > 0) {
+            const current = queue.shift()!;
+            for (const { artefact } of this.getDirectDependants(current)) {
+                if (rootSet.has(artefact) || seen.has(artefact)) continue;
+                seen.add(artefact);
+                queue.push(artefact);
+            }
+        }
+        return this.artefacts.filter(a => seen.has(a));
+    }
+
     public duplicateArtefact(
         original: Artefact,
         dependencies: Record<string, Artefact>,
         data: Record<string, any>,
         layerId?: string
     ): { artefact: Artefact; equality: EqualityArtefact } {
+        const result = this.duplicateArtefacts(original, dependencies, data, layerId, []);
+        return { artefact: result.created[0].artefact, equality: result.created[0].equality };
+    }
+
+    /**
+     * Duplicate `original` and optionally a selected set of dependants ("overdependances").
+     *
+     * Dependants are copied in dependency order (a dependant is copied after any
+     * artefact it depends on that is also being copied). Dependencies are remapped:
+     * - original -> primary copy
+     * - an artefact in the copied set -> its copy
+     * - otherwise -> the original dependency (unchanged)
+     *
+     * For the primary artefact, provided dependencies must be provably equal to the
+     * original's dependencies (same rule as `duplicateArtefact`). For copied dependants,
+     * remapped dependencies are used as-is.
+     */
+    public duplicateArtefacts(
+        original: Artefact,
+        dependencies: Record<string, Artefact>,
+        data: Record<string, any>,
+        layerId?: string,
+        alsoDuplicate: Artefact[] = []
+    ): { created: Array<{ original: Artefact; artefact: Artefact; equality: EqualityArtefact }> } {
+        return this.validatedMutation(() => this._duplicateArtefactsImpl(original, dependencies, data, layerId, alsoDuplicate));
+    }
+
+    private _duplicateArtefactsImpl(
+        original: Artefact,
+        dependencies: Record<string, Artefact>,
+        data: Record<string, any>,
+        layerId?: string,
+        alsoDuplicate: Artefact[] = []
+    ): { created: Array<{ original: Artefact; artefact: Artefact; equality: EqualityArtefact }> } {
         if (!this.artefacts.includes(original)) {
             throw new Error("Consistency Check Failed: Cannot duplicate an artefact that does not exist in the drawing.");
         }
@@ -1521,6 +1595,7 @@ export class Drawing {
             throw new Error(`Consistency Check Failed: Sort '${original.sortName}' is not defined.`);
         }
 
+        // Validate primary dependencies (same semantics as before).
         for (const [depKey] of Object.entries(sortDef.dependencies)) {
             const origDep = original.dependencies[depKey];
             const newDep = dependencies[depKey];
@@ -1535,10 +1610,68 @@ export class Drawing {
             }
         }
 
-        const created = this.newArtefact(original.sortName, dependencies, data, targetLayerId);
-        const equality = this.newEqualityArtefact([original, created], targetLayerId);
+        // Validate/normalize the also-duplicate set.
+        const uniqueAlso: Artefact[] = [];
+        const seen = new Set<Artefact>();
+        for (const art of alsoDuplicate) {
+            if (art === original) continue;
+            if (seen.has(art)) continue;
+            if (!this.artefacts.includes(art)) {
+                throw new Error("Consistency Check Failed: Cannot duplicate an artefact that does not exist in the drawing.");
+            }
+            if (art.sortName === "Equality" || art instanceof EqualityArtefact) {
+                throw new Error("Consistency Check Failed: Cannot duplicate an equality artefact.");
+            }
+            seen.add(art);
+            uniqueAlso.push(art);
+        }
 
-        return { artefact: created, equality };
+        // Ensure selected dependants actually depend (directly or transitively) on
+        // the duplicated set; otherwise copying them would be surprising. We only
+        // require that they are within the transitive dependant closure of original.
+        const allowed = new Set<Artefact>(this.getTransitiveDependants([original]));
+        for (const art of uniqueAlso) {
+            if (!allowed.has(art)) {
+                throw new Error(`Consistency Check Failed: Artefact '${art.data.label || art.sortName}' does not depend on the duplicated artefact.`);
+            }
+        }
+
+        // Order dependants so dependencies inside the copied set come first.
+        const pending = [...uniqueAlso];
+        const ordered: Artefact[] = [];
+        const orderedSet = new Set<Artefact>();
+        while (pending.length > 0) {
+            const nextIndex = pending.findIndex(art =>
+                Object.values(art.dependencies).every(dep => dep === original || !seen.has(dep) || orderedSet.has(dep))
+            );
+            if (nextIndex === -1) {
+                throw new Error("Consistency Check Failed: Cyclic dependencies among artefacts selected for duplication.");
+            }
+            const [next] = pending.splice(nextIndex, 1);
+            ordered.push(next);
+            orderedSet.add(next);
+        }
+
+        const copies = new Map<Artefact, Artefact>();
+        const created: Array<{ original: Artefact; artefact: Artefact; equality: EqualityArtefact }> = [];
+
+        const primary = this.newArtefact(original.sortName, dependencies, JSON.parse(JSON.stringify(data)), targetLayerId);
+        const primaryEquality = this.newEqualityArtefact([original, primary], targetLayerId);
+        copies.set(original, primary);
+        created.push({ original, artefact: primary, equality: primaryEquality });
+
+        for (const art of ordered) {
+            const remappedDeps: Record<string, Artefact> = {};
+            for (const [depKey, dep] of Object.entries(art.dependencies)) {
+                remappedDeps[depKey] = copies.get(dep) ?? dep;
+            }
+            const copy = this.newArtefact(art.sortName, remappedDeps, JSON.parse(JSON.stringify(art.data)), art.layerId);
+            const equality = this.newEqualityArtefact([art, copy], art.layerId);
+            copies.set(art, copy);
+            created.push({ original: art, artefact: copy, equality });
+        }
+
+        return { created };
     }
 
     draw(context: D3Context): void {
