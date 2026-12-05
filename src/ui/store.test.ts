@@ -8,6 +8,8 @@ import { getDrawing, drawingStore, ui, sortStore, rocqRecorder, syncProvedStatus
     closeCodeExport,
     setActiveDrawing, pendingProofCount, toggleAutoApplyEqualityRules, computeRuleApplications,
     startMergeMode, selectMergeArtefact, performMerge, unmarkInvalidRules,
+    startEqualityMerge, cancelEqualityMerge, toggleEqualityMergeChild, setEqualityMergeSurvivor,
+    performEqualityMerge, equalityMergeValidation,
     setArtefactLayer, setRuleGroupExpanded, RULE_APPLICATION_GROUP_THRESHOLD, RULE_APPLICATION_PREVIEW_LIMIT,
     toggleRuleFilterPicking, toggleRuleFilterArtefact, clearRuleFilterArtefacts, selectedRuleFilterArtefacts,
     setArtefactDataField, setInspectedLabel
@@ -605,6 +607,142 @@ describe('equality extend picking', () => {
     });
 });
 
+describe('equality merge', () => {
+    beforeEach(() => {
+        registerDefaultSorts(sortStore);
+        getDrawing().clear(true);
+        drawingStore.clear();
+        ui.activeDrawingName = null;
+        ui.toasts = [];
+        resetInteractionState();
+    });
+
+    afterEach(() => {
+        resetInteractionState();
+        ui.toasts = [];
+    });
+
+    function makeVertices(...labels: string[]): ReturnType<Drawing['newArtefact']>[] {
+        return labels.map(label => getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label }, 'root'));
+    }
+
+    it('opens a selection for two dependencies and merges into the chosen survivor', () => {
+        const [v0, v1] = makeVertices('v0', 'v1');
+        const eq = getDrawing().newEqualityArtefact([v0, v1], 'root');
+
+        startEqualityMerge(eq);
+
+        expect(ui.equalityMergeTarget).toBe(eq);
+        expect(equalityMergeValidation(eq).selected.map(a => a.data.label)).toEqual(['v0', 'v1']);
+        expect(ui.equalityMergeSurvivor).toBe(v0.id);
+        expect(equalityMergeValidation(eq).error).toBeNull();
+
+        setEqualityMergeSurvivor(v1);
+        expect(equalityMergeValidation(eq).survivor).toBe(v1);
+
+        performEqualityMerge();
+
+        expect(getDrawing().getArtefacts()).not.toContain(v0);
+        expect(getDrawing().getArtefacts()).toContain(v1);
+        expect(v1.data.label).toBe('v0, v1');
+        expect(getDrawing().getArtefacts().some(a => a.sortName === 'Equality')).toBe(false);
+        expect(ui.equalityMergeTarget).toBeNull();
+        expect(ui.inspectedArtefact).toBe(v1);
+    });
+
+    it('leaves unchecked dependencies in the equality when merging a subset', () => {
+        const [v0, v1, v2] = makeVertices('v0', 'v1', 'v2');
+        const eq = getDrawing().newEqualityArtefact([v0, v1, v2], 'root');
+
+        startEqualityMerge(eq);
+        toggleEqualityMergeChild(v2);
+
+        expect(equalityMergeValidation(eq).selected.map(a => a.data.label)).toEqual(['v0', 'v1']);
+        performEqualityMerge();
+
+        expect(getDrawing().getArtefacts()).not.toContain(v1);
+        expect(getDrawing().getArtefacts()).toContain(v2);
+        expect(equalityChildren(eq).map(a => a.data.label).sort()).toEqual(['v1, v0', 'v2']);
+        expect(ui.inspectedArtefact).toBe(v0);
+    });
+
+    it('falls back to the first checked dependency when the survivor is unchecked', () => {
+        const [v0, v1, v2] = makeVertices('v0', 'v1', 'v2');
+        const eq = getDrawing().newEqualityArtefact([v0, v1, v2], 'root');
+
+        startEqualityMerge(eq);
+        expect(ui.equalityMergeSurvivor).toBe(v0.id);
+
+        toggleEqualityMergeChild(v0);
+
+        expect(ui.equalityMergeSelection.has(v0.id)).toBe(false);
+        expect(ui.equalityMergeSurvivor).toBe(v1.id);
+    });
+
+    it('reports incompatible dependencies instead of merging them', () => {
+        const v0 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
+        const v0Alt = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v0Alt' }, 'root');
+        const v1 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
+        getDrawing().newEqualityArtefact([v0, v0Alt], 'root');
+        const e0 = getDrawing().newArtefact('Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e0' }, 'root');
+        const e0Alt = getDrawing().newArtefact('Edge', { source: v0Alt, target: v1 }, { width: 2, bend: 0, label: 'e0Alt' }, 'root');
+        const eq = getDrawing().newEqualityArtefact([e0, e0Alt], 'root');
+
+        startEqualityMerge(eq);
+
+        const validation = equalityMergeValidation(eq);
+        expect(validation.error).toContain('dependencies differ');
+        expect(validation.incompatible.has(e0Alt.id)).toBe(true);
+
+        performEqualityMerge();
+
+        expect(getDrawing().getArtefacts()).toContain(e0);
+        expect(getDrawing().getArtefacts()).toContain(e0Alt);
+        expect(ui.toasts[ui.toasts.length - 1]?.kind).toBe('error');
+        expect(ui.equalityMergeTarget).toBe(eq);
+    });
+
+    it('refuses to merge with fewer than two checked dependencies', () => {
+        const [v0, v1] = makeVertices('v0', 'v1');
+        const eq = getDrawing().newEqualityArtefact([v0, v1], 'root');
+
+        startEqualityMerge(eq);
+        toggleEqualityMergeChild(v1);
+
+        expect(equalityMergeValidation(eq).error).toContain('at least two');
+        performEqualityMerge();
+
+        expect(getDrawing().getArtefacts()).toContain(v0);
+        expect(getDrawing().getArtefacts()).toContain(v1);
+        expect(ui.equalityMergeTarget).toBe(eq);
+    });
+
+    it('cancels without changing the drawing', () => {
+        const [v0, v1] = makeVertices('v0', 'v1');
+        const eq = getDrawing().newEqualityArtefact([v0, v1], 'root');
+
+        startEqualityMerge(eq);
+        cancelEqualityMerge();
+
+        expect(ui.equalityMergeTarget).toBeNull();
+        expect(ui.equalityMergeSelection.size).toBe(0);
+        expect(ui.equalityMergeSurvivor).toBeNull();
+        expect(getDrawing().getArtefacts()).toEqual(expect.arrayContaining([v0, v1, eq]));
+    });
+
+    it('resetInteractionState clears the equality merge selection', () => {
+        const [v0, v1] = makeVertices('v0', 'v1');
+        const eq = getDrawing().newEqualityArtefact([v0, v1], 'root');
+
+        startEqualityMerge(eq);
+        resetInteractionState();
+
+        expect(ui.equalityMergeTarget).toBeNull();
+        expect(ui.equalityMergeSelection.size).toBe(0);
+        expect(ui.equalityMergeSurvivor).toBeNull();
+    });
+});
+
 describe('rocq recording proof attachment', () => {
     beforeEach(() => {
         registerDefaultSorts(sortStore);
@@ -1022,6 +1160,31 @@ describe('merge recording', () => {
         expect(script).not.toContain('rename');
         expect(ui.inspectedArtefact).toBe(second);
         expect(edge.data.label).toBe('e');
+    });
+
+    it('records one merge step per dependency merged from an equality', () => {
+        const stmt = getDrawing();
+        const a = makeVertex(stmt, 'a');
+        const b = makeVertex(stmt, 'b');
+        const first = makeEdge(stmt, 'f', a, b);
+        const second = makeEdge(stmt, 'g', a, b);
+        const survivor = makeEdge(stmt, 'h', a, b);
+        const eq = stmt.newEqualityArtefact([first, second, survivor], 'root');
+        startRecording(stmt);
+
+        startEqualityMerge(eq);
+        setEqualityMergeSurvivor(survivor);
+        performEqualityMerge();
+
+        expect(ui.toasts).toEqual([]);
+        expect(stmt.getArtefacts()).toContain(survivor);
+        expect(stmt.getArtefacts()).not.toContain(first);
+        expect(stmt.getArtefacts()).not.toContain(second);
+
+        const { trace } = rocqRecorder.stopWithProofTrace();
+        expect(trace.steps.map(step => step.kind)).toEqual(['merge', 'merge']);
+        expect(trace.steps[0]).toMatchObject({ kind: 'merge', firstId: first.id, secondId: survivor.id });
+        expect(trace.steps[1]).toMatchObject({ kind: 'merge', firstId: second.id, secondId: survivor.id });
     });
 
     it('records nothing when no recording is running', () => {

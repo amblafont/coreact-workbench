@@ -6,6 +6,7 @@ import {
     Drawing,
     DrawingStore,
     Artefact,
+    EqualityArtefact,
     findFirstOrderRuleApplications,
     findSecondOrderRuleApplications,
     applyFirstOrderRule,
@@ -152,6 +153,9 @@ export const ui = $state({
     mergeSecondArtefact: null as Artefact | null,
     mergePickingFor: null as 'first' | 'second' | null,
     mergeHoverArtefact: null as Artefact | null,
+    equalityMergeTarget: null as Artefact | null,
+    equalityMergeSelection: new SvelteSet<string>(),
+    equalityMergeSurvivor: null as string | null,
     menuHoverArtefact: null as Artefact | null,
     ruleHoverArtefacts: null as Set<Artefact> | null,
     exportSelection: new SvelteSet<string>(),
@@ -451,6 +455,7 @@ export function startDraftForSort(sortDef: SortDefinition): void {
     ui.equalityExtendTarget = null;
     ui.ruleFilterPicking = false;
     cancelMergeMode();
+    cancelEqualityMerge();
 
     const initialData: Record<string, DataAttributeValue> = {};
     for (const [attrName, attrType] of Object.entries(sortDef.attributes)) {
@@ -523,6 +528,7 @@ export function startDuplicateArtefact(art: Artefact): void {
     ui.inspectedArtefact = null;
     ui.ruleFilterPicking = false;
     cancelMergeMode();
+    cancelEqualityMerge();
     stopPositionPicker();
 
     const copiedData: Record<string, DataAttributeValue> = JSON.parse(JSON.stringify(art.data));
@@ -620,6 +626,7 @@ export function startMergeMode(preselectFirst: Artefact | null = null): void {
     ui.equalityExtendTarget = null;
     ui.ruleFilterPicking = false;
     ui.mergeHoverArtefact = null;
+    cancelEqualityMerge();
     stopPositionPicker();
 
     ui.mergeMode = true;
@@ -696,30 +703,35 @@ export function canMergeArtefacts(a: Artefact, b: Artefact): boolean {
     return true;
 }
 
+function mergeArtefactsWithRecording(first: Artefact, second: Artefact): Artefact {
+    const activeName = ui.activeDrawingName ?? 'Unsaved Drawing';
+    const before = isRecordedMerge(first, second)
+        ? fieldNameSnapshot(drawingExportNames(drawing, activeName, sortStore))
+        : null;
+    const mergedResult = drawing.mergeArtefacts(first, second);
+    if (before) {
+        runRecorderStep(recorder => {
+            recorder.recordMerge(first.id, second.id, activeName);
+        });
+        const after = fieldNameSnapshot(drawingExportNames(drawing, activeName, sortStore));
+        const renames = planFieldRenames(before, after, first.id);
+        if (renames.length > 0) {
+            runRecorderStep(recorder => {
+                for (const rename of renames) {
+                    recorder.recordRename(rename.from, rename.to, activeName);
+                }
+            });
+        }
+    }
+    return mergedResult;
+}
+
 export function performMerge(): void {
     const first = ui.mergeFirstArtefact;
     const second = ui.mergeSecondArtefact;
     if (!first || !second || !canMergeArtefacts(first, second)) return;
     try {
-        const activeName = ui.activeDrawingName ?? 'Unsaved Drawing';
-        const before = isRecordedMerge(first, second)
-            ? fieldNameSnapshot(drawingExportNames(drawing, activeName, sortStore))
-            : null;
-        const mergedResult = drawing.mergeArtefacts(first, second);
-        if (before) {
-            runRecorderStep(recorder => {
-                recorder.recordMerge(first.id, second.id, activeName);
-            });
-            const after = fieldNameSnapshot(drawingExportNames(drawing, activeName, sortStore));
-            const renames = planFieldRenames(before, after, first.id);
-            if (renames.length > 0) {
-                runRecorderStep(recorder => {
-                    for (const rename of renames) {
-                        recorder.recordRename(rename.from, rename.to, activeName);
-                    }
-                });
-            }
-        }
+        const mergedResult = mergeArtefactsWithRecording(first, second);
         ui.mergeMode = false;
         ui.mergeFirstArtefact = null;
         ui.mergeSecondArtefact = null;
@@ -727,6 +739,142 @@ export function performMerge(): void {
         ui.mergeHoverArtefact = null;
         ui.inspectedArtefact = mergedResult;
 
+    } catch (err) {
+        pushToast('error', (err as Error).message);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Equality merge helpers
+// ---------------------------------------------------------------------------
+
+export interface EqualityMergeValidation {
+    children: Artefact[];
+    selected: Artefact[];
+    survivor: Artefact | null;
+    incompatible: Set<string>;
+    error: string | null;
+}
+
+function artefactLabelForError(art: Artefact): string {
+    const label = typeof art.data.label === 'string' ? art.data.label.trim() : '';
+    return label || art.sortName;
+}
+
+function mergeLayerError(removed: Artefact, survivor: Artefact): string | null {
+    for (const art of drawing.getArtefacts()) {
+        if (art === removed || art === survivor) continue;
+        if (!Object.values(art.dependencies).includes(removed)) continue;
+        const allowed = drawing.getAncestors(art.layerId);
+        if (!allowed.has(survivor.layerId)) {
+            const survivorLayerName = drawing.getLayer(survivor.layerId)?.name || survivor.layerId;
+            const artLayerName = drawing.getLayer(art.layerId)?.name || art.layerId;
+            return `Cannot merge '${artefactLabelForError(removed)}' into '${artefactLabelForError(survivor)}': '${artefactLabelForError(art)}' (in layer '${artLayerName}') depends on it, but target layer '${survivorLayerName}' is not in its lower ancestor layers.`;
+        }
+    }
+    return null;
+}
+
+function equalityMergeProblem(child: Artefact, survivor: Artefact): string | null {
+    if (!drawing.areDependenciesEqual(child, survivor)) {
+        return `Cannot merge '${artefactLabelForError(child)}' into '${artefactLabelForError(survivor)}': their dependencies differ.`;
+    }
+    if (isRecordedMerge(child, survivor) && !drawing.areProvablyEqual(child, survivor)) {
+        return `Cannot merge '${artefactLabelForError(child)}' into '${artefactLabelForError(survivor)}' during proof recording: they are not provably equal.`;
+    }
+    return mergeLayerError(child, survivor);
+}
+
+export function equalityMergeValidation(eq: Artefact | null = ui.equalityMergeTarget): EqualityMergeValidation {
+    const children = eq && (eq.sortName === 'Equality' || eq instanceof EqualityArtefact)
+        ? equalityChildren(eq)
+        : [];
+    const selected = children.filter(c => ui.equalityMergeSelection.has(c.id));
+    const survivor = children.find(c => c.id === ui.equalityMergeSurvivor && ui.equalityMergeSelection.has(c.id)) ?? null;
+    const incompatible = new Set<string>();
+    let error: string | null = null;
+
+    if (selected.length < 2) {
+        error = 'Select at least two dependencies to merge.';
+    } else if (!survivor) {
+        error = 'Choose which dependency to keep.';
+    } else {
+        for (const child of selected) {
+            if (child === survivor) continue;
+            const problem = equalityMergeProblem(child, survivor);
+            if (problem) {
+                incompatible.add(child.id);
+                error ??= problem;
+            }
+        }
+    }
+
+    return { children, selected, survivor, incompatible, error };
+}
+
+export function startEqualityMerge(eq: Artefact): void {
+    if (eq.sortName !== 'Equality') return;
+    if (!drawing.getArtefacts().includes(eq)) return;
+    const children = equalityChildren(eq);
+    if (children.length < 2) {
+        pushToast('error', 'An equality artefact needs at least two dependencies to merge.');
+        return;
+    }
+
+    cancelMergeMode();
+    ui.draftArtefact = null;
+    ui.dependencyPickingFor = null;
+    ui.equalityExtendTarget = null;
+    ui.ruleFilterPicking = false;
+    stopPositionPicker();
+
+    ui.equalityMergeTarget = eq;
+    ui.equalityMergeSelection = new SvelteSet(children.map(c => c.id));
+    ui.equalityMergeSurvivor = children[0].id;
+}
+
+export function cancelEqualityMerge(): void {
+    ui.equalityMergeTarget = null;
+    ui.equalityMergeSelection = new SvelteSet();
+    ui.equalityMergeSurvivor = null;
+}
+
+export function toggleEqualityMergeChild(child: Artefact): void {
+    const eq = ui.equalityMergeTarget;
+    if (!eq) return;
+    if (ui.equalityMergeSelection.has(child.id)) {
+        ui.equalityMergeSelection.delete(child.id);
+    } else {
+        ui.equalityMergeSelection.add(child.id);
+    }
+    if (!ui.equalityMergeSurvivor || !ui.equalityMergeSelection.has(ui.equalityMergeSurvivor)) {
+        const selected = equalityChildren(eq).filter(c => ui.equalityMergeSelection.has(c.id));
+        ui.equalityMergeSurvivor = selected.length > 0 ? selected[0].id : null;
+    }
+}
+
+export function setEqualityMergeSurvivor(child: Artefact): void {
+    if (!ui.equalityMergeSelection.has(child.id)) return;
+    ui.equalityMergeSurvivor = child.id;
+}
+
+export function performEqualityMerge(): void {
+    const eq = ui.equalityMergeTarget;
+    if (!eq) return;
+    const validation = equalityMergeValidation(eq);
+    if (validation.error || !validation.survivor) {
+        pushToast('error', validation.error ?? 'Choose which dependency to keep.');
+        return;
+    }
+
+    const survivor = validation.survivor;
+    try {
+        for (const child of validation.selected) {
+            if (child === survivor) continue;
+            mergeArtefactsWithRecording(child, survivor);
+        }
+        cancelEqualityMerge();
+        ui.inspectedArtefact = drawing.getArtefactById(survivor.id) ?? survivor;
     } catch (err) {
         pushToast('error', (err as Error).message);
     }
@@ -830,6 +978,9 @@ export function resetInteractionState(): void {
     ui.mergeSecondArtefact = null;
     ui.mergePickingFor = null;
     ui.mergeHoverArtefact = null;
+    ui.equalityMergeTarget = null;
+    ui.equalityMergeSelection = new SvelteSet();
+    ui.equalityMergeSurvivor = null;
     ui.menuHoverArtefact = null;
     ui.ruleHoverArtefacts = null;
     stopPositionPicker();
@@ -1192,6 +1343,7 @@ export function toggleEqualityExtend(eq: Artefact): void {
         ui.equalityExtendTarget = null;
         return;
     }
+    cancelEqualityMerge();
     ui.equalityExtendTarget = eq;
     ui.ruleFilterPicking = false;
     ui.dependencyPickingFor = null;
@@ -1239,6 +1391,19 @@ function pruneStaleArtefactRefs(): void {
     const extendTarget = ui.equalityExtendTarget;
     if (extendTarget && !drawing.getArtefactById(extendTarget.id)) {
         ui.equalityExtendTarget = null;
+    }
+    const equalityMergeTarget = ui.equalityMergeTarget;
+    if (equalityMergeTarget && !drawing.getArtefactById(equalityMergeTarget.id)) {
+        cancelEqualityMerge();
+    } else if (equalityMergeTarget) {
+        const childIds = new Set(equalityChildren(equalityMergeTarget).map(c => c.id));
+        for (const id of [...ui.equalityMergeSelection]) {
+            if (!childIds.has(id)) ui.equalityMergeSelection.delete(id);
+        }
+        if (ui.equalityMergeSurvivor && !ui.equalityMergeSelection.has(ui.equalityMergeSurvivor)) {
+            const firstSelected = equalityChildren(equalityMergeTarget).find(c => ui.equalityMergeSelection.has(c.id));
+            ui.equalityMergeSurvivor = firstSelected?.id ?? null;
+        }
     }
     const picker = ui.positionPicker;
     if (picker?.kind === 'artefact' && !drawing.getArtefactById(picker.id)) {

@@ -660,6 +660,77 @@ body {
     opacity: 0;
     pointer-events: none;
 }
+
+/* Inline equality merge selection, opened from the equality node's merge button. */
+.eq-merge-panel {
+    margin: 4px 0 6px 20px;
+    padding: 8px;
+    border: 1px solid #d7bde2;
+    border-radius: 4px;
+    background-color: #f9f4fc;
+    font-size: 0.8rem;
+}
+.eq-merge-title {
+    font-weight: bold;
+    color: #6c3483;
+}
+.eq-merge-hint {
+    margin: 2px 0 6px;
+    color: #777;
+    font-size: 0.75rem;
+}
+.eq-merge-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 0;
+}
+.eq-merge-label {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.eq-merge-label.incompatible {
+    color: #c0392b;
+    text-decoration: line-through;
+}
+.eq-merge-keep {
+    color: #666;
+    font-size: 0.72rem;
+    cursor: pointer;
+}
+.eq-merge-error {
+    margin-top: 5px;
+    color: #c0392b;
+    font-size: 0.75rem;
+}
+.eq-merge-actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 7px;
+}
+.eq-merge-actions button {
+    flex: 1;
+    border: none;
+    border-radius: 3px;
+    padding: 4px 8px;
+    cursor: pointer;
+    font-size: 0.78rem;
+}
+.eq-merge-cancel {
+    background-color: #e5e7e9;
+    color: #333;
+}
+.eq-merge-confirm {
+    background-color: #8e44ad;
+    color: white;
+}
+.eq-merge-confirm:disabled {
+    background-color: #d2b4de;
+    cursor: not-allowed;
+}
 .drawing-row:hover .move-btn:not(.disabled) {
     opacity: 1;
 }
