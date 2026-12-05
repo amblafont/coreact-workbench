@@ -5,7 +5,8 @@ import {
     applyFirstOrderRule,
     applySecondOrderRule,
     findFirstOrderRuleApplications,
-    findSecondOrderRuleApplications
+    findSecondOrderRuleApplications,
+    getFirstOrderStatementChildLayer
 } from './index.svelte.ts';
 import { RocqRecorder } from './rocq_recording.svelte.ts';
 import { PROOF_TRACE_VERSION, isProofTrace, parseProofTrace, proofTracesEqual } from './proof_trace';
@@ -76,6 +77,73 @@ describe('proof trace', () => {
         expect(replay.stepCount).toBe(2);
         expect(replay.script).toBe(script);
         expect(replay.expectedScript).toBe(script);
+        expect(replay.matchesRecorded).toBe(true);
+    });
+
+    it('keeps subgoal intros stable when a binder is renamed before the subgoal is proved', () => {
+        const sortStore = newSortStore();
+        const store = new DrawingStore();
+
+        const host = new Drawing(sortStore);
+        makeVertex(host, 'a');
+        makeVertex(host, 'b');
+        store.addDrawing('Main', host);
+
+        const rule = new Drawing(sortStore);
+        const rx = makeVertex(rule, 'x');
+        const ry = makeVertex(rule, 'y');
+        rule.addLayer('premise-1', 'Premise', 'root');
+        makeEdge(rule, 'pe', rx, ry, 'premise-1');
+        rule.addLayer('premise-1-child', 'Premise Child', 'premise-1');
+        makeEdge(rule, 'pce', rx, ry, 'premise-1-child');
+        rule.addLayer('conclusion', 'Conclusion', 'root');
+        makeEdge(rule, 'ce', rx, ry, 'conclusion');
+        rule.setIsRule(true);
+        store.addDrawing('SecondOrderRule', rule);
+
+        const recorder = new RocqRecorder();
+        recorder.start(host, 'Main', sortStore);
+        const snapshot = recorder.takeSnapshot()!;
+
+        const apps = findSecondOrderRuleApplications(rule, host);
+        expect(apps.length).toBeGreaterThan(0);
+        const result = applySecondOrderRule(rule, host, apps[0], { hostName: 'Main', ruleName: 'SecondOrderRule' });
+        const sub = result.derivedRules[0];
+        store.addDrawing(sub.name, sub.drawing);
+        recorder.recordRuleApply(
+            rule,
+            'SecondOrderRule',
+            apps[0],
+            host,
+            { artefacts: result.hostArtefacts, created: result.hostCreated, derivedNames: result.derivedRules.map(d => d.name), derived: result.derivedRules },
+            'Main',
+            sortStore
+        );
+
+        const premiseEdge = sub.drawing.getArtefacts().find(art => art.data.label === 'pe')!;
+        const before = fieldNameSnapshot(drawingExportNames(sub.drawing, sub.name, sortStore));
+        premiseEdge.data.label = 'pf';
+        const after = fieldNameSnapshot(drawingExportNames(sub.drawing, sub.name, sortStore));
+        recorder.recordLabelChange(sub.name, premiseEdge.id, 'pe', 'pf', before, after);
+
+        const childLayer = getFirstOrderStatementChildLayer(sub.drawing);
+        expect(childLayer).not.toBeNull();
+        const prove = sub.drawing.checkLayerProvable(childLayer!.id);
+        expect(prove.provable).toBe(true);
+        recorder.recordProveSuccess(sub.drawing, childLayer!.id, prove.match ?? null, sub.name);
+        recorder.recordProveSuccess(host, null, null, 'Main');
+        const { script, trace } = recorder.stopWithProofTrace();
+
+        expect(script).toContain('intros_sigma_named pe.');
+        expect(script).toContain('rename pe into pf.');
+        expect(script).not.toContain('intros_sigma_named pf.');
+
+        snapshot.setRocqProof(script);
+        snapshot.setProofTrace(trace);
+        store.addDrawing('Main proof', snapshot);
+
+        const replay = replayRocqProofTrace(trace, store, sortStore);
+        expect(replay.script).toBe(script);
         expect(replay.matchesRecorded).toBe(true);
     });
 

@@ -68,25 +68,14 @@ function renderPremiseLemmaType(
     return renderForallChain(mapElementsToHost(rootElements, rootNameToHost), premiseType);
 }
 
-interface IntroSpec {
-    names: string[];
-    // Artefact IDs backing each name, used to refresh names after a subgoal
-    // drawing is edited. `null` means the name is stable (`_` for an equality).
-    artefactIds: Array<string | null>;
-}
-
 // Names to pass to `intros_sigma_named` for the forall binders of a goal.
 // Sigma binders are introduced later by `destruct_sigma`, so they are not part
 // of this list. Equalities are introduced as `_` and removed by `subst_all ()`.
-function computeIntroSpec(
+function computeIntroNames(
     binders: LayerElement[],
     mapElement: (el: LayerElement) => LayerElement = el => el
-): IntroSpec {
-    const elements = binders.map(mapElement);
-    return {
-        names: elements.map(el => el.kind === "equation" ? "_" : el.name),
-        artefactIds: elements.map(el => el.kind === "equation" ? null : el.artefactId ?? null)
-    };
+): string[] {
+    return binders.map(mapElement).map(el => el.kind === "equation" ? "_" : el.name);
 }
 
 function renderIntroLine(names: string[]): string {
@@ -117,7 +106,6 @@ class RecordedStatement {
     readonly lemmaType: string;
     readonly isMain: boolean;
     introNames = $state<string[]>([]);
-    introArtefactIds = $state<Array<string | null>>([]);
     bodyLines = $state<string[]>([]);
     proved = $state(false);
     conclusionLayerId = $state<string | null>(null);
@@ -129,7 +117,7 @@ class RecordedStatement {
         drawingName: string;
         lemmaName: string;
         lemmaType: string;
-        intro: IntroSpec;
+        introNames: string[];
         isMain: boolean;
         conclusionLayerId: string | null;
         ruleInfo: RuleTypeInfo | null;
@@ -140,13 +128,12 @@ class RecordedStatement {
         this.isMain = init.isMain;
         this.conclusionLayerId = init.conclusionLayerId;
         this.ruleInfo = init.ruleInfo;
-        this.setIntro(init.intro);
+        this.setIntro(init.introNames);
     }
 
-    setIntro(intro: IntroSpec): void {
-        this.introNames = intro.names;
-        this.introArtefactIds = intro.artefactIds;
-        const line = renderIntroLine(intro.names);
+    setIntro(names: string[]): void {
+        this.introNames = names;
+        const line = renderIntroLine(names);
         if (this.bodyLines.length === 0) {
             this.bodyLines.push(line);
         } else {
@@ -219,7 +206,7 @@ export class RocqRecorder {
             drawingName: activeDrawingName,
             lemmaName,
             lemmaType: info.type,
-            intro: computeIntroSpec(info.rootElements),
+            introNames: computeIntroNames(info.rootElements),
             isMain: true,
             conclusionLayerId: info.conclusionLayerId,
             ruleInfo: info
@@ -427,7 +414,7 @@ export class RocqRecorder {
         stmt.proofClosedAt = null;
     }
 
-    private registerSubgoal(drawingName: string, lemmaName: string, lemmaType: string, intro: IntroSpec): void {
+    private registerSubgoal(drawingName: string, lemmaName: string, lemmaType: string, introNames: string[]): void {
         if ([...this.statements.values()].some(s => s.lemmaName === lemmaName)) {
             return;
         }
@@ -435,7 +422,7 @@ export class RocqRecorder {
             drawingName,
             lemmaName,
             lemmaType,
-            intro,
+            introNames,
             isMain: false,
             conclusionLayerId: null,
             ruleInfo: null
@@ -626,7 +613,7 @@ export class RocqRecorder {
             const derivedExport = derivedDrawing?.created
                 ? drawingExportNames(derivedDrawing.drawing, derivedDrawingName, sortStore)
                 : null;
-            const intro = computeIntroSpec(premise.premiseElements, el => {
+            const introNames = computeIntroNames(premise.premiseElements, el => {
                 if (!derivedExport || !derivedDrawing?.created || el.kind === "equation") {
                     return el;
                 }
@@ -639,7 +626,7 @@ export class RocqRecorder {
                 return derivedName ? { ...el, name: derivedName, artefactId: derivedArt.id } : el;
             });
 
-            this.registerSubgoal(derivedDrawingName, lemmaName, lemmaType, intro);
+            this.registerSubgoal(derivedDrawingName, lemmaName, lemmaType, introNames);
             premiseSubgoals.push({ lemmaName });
         }
 
@@ -813,16 +800,12 @@ export class RocqRecorder {
             stmt.conclusionLayerId = info.conclusionLayerId;
         }
 
-        // A subgoal drawing can be edited before it is proved. Refresh the
-        // named intros from its current field names so the closing `exact ...`
-        // uses the same names that were introduced.
-        if (!stmt.isMain && stmt.introArtefactIds.length > 0 && stmt.introNames.length === stmt.introArtefactIds.length) {
-            const fieldNames = drawingExportNames(hostDrawing, hostActiveName, this.sortStore!).fieldNames;
-            stmt.setIntro({
-                names: stmt.introArtefactIds.map((id, i) => id === null ? stmt.introNames[i] : fieldNames.get(id) ?? stmt.introNames[i]),
-                artefactIds: stmt.introArtefactIds
-            });
-        }
+        // Do not refresh the intro names here. The proof body was recorded with
+        // the names in effect at each step, and later field-name changes already
+        // emitted explicit `rename` lines. Rewriting the intro to the final
+        // names would leave earlier body lines referring to the pre-rename
+        // binders. The closing `exact` below uses the current names, which are
+        // consistent with those renames.
 
         if (stmt.conclusionLayerId === null) {
             stmt.bodyLines.push("exact I.");
