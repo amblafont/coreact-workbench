@@ -14,6 +14,8 @@
         persistPanelWidths,
         unmarkInvalidRules,
         toggleProofRecording,
+        canUndoProofStep,
+        undoProofStep,
         pendingProofCount
     } from './store.svelte.ts';
 
@@ -86,13 +88,24 @@
                     ></button>
                     <h2>Applicable Rules</h2>
                 </div>
-                <button
-                    class="layer-btn rocq-rec-btn"
-                    title="Start or stop proof recording for the active drawing"
-                    onclick={toggleProofRecording}
-                >
-                    {ui.recordingActive ? (pendingProofCount() > 0 ? `Stop Proof (${pendingProofCount()} pending)` : 'Stop Proof') : 'Start Proof'}
-                </button>
+                <div class="proof-controls">
+                    <button
+                        class="layer-btn proof-undo-btn"
+                        title="Undo the last proof step"
+                        aria-label="Undo the last proof step"
+                        disabled={!ui.recordingActive || !canUndoProofStep()}
+                        onclick={() => { undoProofStep(); }}
+                    >
+                        ↶
+                    </button>
+                    <button
+                        class="layer-btn rocq-rec-btn"
+                        title="Start or stop proof recording for the active drawing"
+                        onclick={toggleProofRecording}
+                    >
+                        {ui.recordingActive ? (pendingProofCount() > 0 ? `Stop Proof (${pendingProofCount()} pending)` : 'Stop Proof') : 'Start Proof'}
+                    </button>
+                </div>
             </div>
             {#if !ui.rulesPanelCollapsed}
                 <div id="rules-content">

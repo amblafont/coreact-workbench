@@ -100,6 +100,68 @@ interface PendingLabelBatch {
     labels: Map<string, { oldLabel: string | null; newLabel: string | null }>;
 }
 
+function cloneFieldNameSnapshot(snapshot: FieldNameSnapshot): FieldNameSnapshot {
+    return {
+        fieldNames: new Map(snapshot.fieldNames),
+        equalityFieldNames: new Map([...snapshot.equalityFieldNames].map(([id, names]) => [id, [...names]]))
+    };
+}
+
+function clonePendingData(pending: Map<string, DataChangeTraceStep["changes"]>): Map<string, DataChangeTraceStep["changes"]> {
+    const out = new Map<string, DataChangeTraceStep["changes"]>();
+    for (const [host, changes] of pending) {
+        const copiedChanges: DataChangeTraceStep["changes"] = Object.create(null);
+        for (const [artefactId, fields] of Object.entries(changes)) {
+            const copiedFields: Record<string, DataChangeTraceStep["changes"][string][string]> = Object.create(null);
+            for (const [field, value] of Object.entries(fields)) {
+                copiedFields[field] = Array.isArray(value) ? [...value] as [number, number] : value;
+            }
+            copiedChanges[artefactId] = copiedFields;
+        }
+        out.set(host, copiedChanges);
+    }
+    return out;
+}
+
+function clonePendingLabels(pending: Map<string, PendingLabelBatch>): Map<string, PendingLabelBatch> {
+    const out = new Map<string, PendingLabelBatch>();
+    for (const [host, batch] of pending) {
+        out.set(host, {
+            before: cloneFieldNameSnapshot(batch.before),
+            after: cloneFieldNameSnapshot(batch.after),
+            labels: new Map([...batch.labels].map(([id, labels]) => [id, { ...labels }]))
+        });
+    }
+    return out;
+}
+
+interface RecordedStatementUndoState {
+    drawingName: string;
+    lemmaName: string;
+    lemmaType: string;
+    isMain: boolean;
+    introNames: string[];
+    bodyLines: string[];
+    proved: boolean;
+    conclusionLayerId: string | null;
+    ruleInfo: RuleTypeInfo | null;
+    inlineSubgoals: InlineSubgoal[];
+    proofClosedAt: number | null;
+}
+
+export interface RocqRecorderUndoState {
+    active: boolean;
+    mainName: string | null;
+    sortStore: SortStore | null;
+    snapshot: Drawing | null;
+    traceDrawingName: string | null;
+    traceSteps: ProofTraceStep[];
+    usedRuleNames: string[];
+    pendingData: Map<string, DataChangeTraceStep["changes"]>;
+    pendingLabels: Map<string, PendingLabelBatch>;
+    statements: Array<[string, RecordedStatementUndoState]>;
+}
+
 class RecordedStatement {
     readonly drawingName: string;
     readonly lemmaName: string;
@@ -178,6 +240,62 @@ export class RocqRecorder {
         const snapshot = this.snapshot;
         this.snapshot = null;
         return snapshot;
+    }
+
+    public captureUndoState(): RocqRecorderUndoState {
+        return {
+            active: this.active,
+            mainName: this.mainName,
+            sortStore: this.sortStore,
+            snapshot: this.snapshot,
+            traceDrawingName: this.traceDrawingName,
+            traceSteps: JSON.parse(JSON.stringify(this.traceSteps)),
+            usedRuleNames: [...this.usedRuleNames],
+            pendingData: clonePendingData(this.pendingData),
+            pendingLabels: clonePendingLabels(this.pendingLabels),
+            statements: Array.from(this.statements.entries()).map(([key, stmt]) => [key, {
+                drawingName: stmt.drawingName,
+                lemmaName: stmt.lemmaName,
+                lemmaType: stmt.lemmaType,
+                isMain: stmt.isMain,
+                introNames: [...stmt.introNames],
+                bodyLines: [...stmt.bodyLines],
+                proved: stmt.proved,
+                conclusionLayerId: stmt.conclusionLayerId,
+                ruleInfo: stmt.ruleInfo,
+                inlineSubgoals: stmt.inlineSubgoals.map(s => ({ ...s })),
+                proofClosedAt: stmt.proofClosedAt
+            }])
+        };
+    }
+
+    public restoreUndoState(state: RocqRecorderUndoState): void {
+        this.active = state.active;
+        this.mainName = state.mainName;
+        this.sortStore = state.sortStore;
+        this.snapshot = state.snapshot;
+        this.traceDrawingName = state.traceDrawingName;
+        this.traceSteps = JSON.parse(JSON.stringify(state.traceSteps));
+        this.usedRuleNames = new Set(state.usedRuleNames);
+        this.pendingData = clonePendingData(state.pendingData);
+        this.pendingLabels = clonePendingLabels(state.pendingLabels);
+        this.statements.clear();
+        for (const [key, s] of state.statements) {
+            const stmt = new RecordedStatement({
+                drawingName: s.drawingName,
+                lemmaName: s.lemmaName,
+                lemmaType: s.lemmaType,
+                introNames: [...s.introNames],
+                isMain: s.isMain,
+                conclusionLayerId: s.conclusionLayerId,
+                ruleInfo: s.ruleInfo
+            });
+            stmt.bodyLines = [...s.bodyLines];
+            stmt.proved = s.proved;
+            stmt.inlineSubgoals = s.inlineSubgoals.map(g => ({ ...g }));
+            stmt.proofClosedAt = s.proofClosedAt;
+            this.statements.set(key, stmt);
+        }
     }
 
     public start(drawing: Drawing, activeDrawingName: string, sortStore: SortStore): void {

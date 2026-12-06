@@ -21,6 +21,8 @@ import {
     type SortDefinition,
     type Layer,
     type DrawingStoreEntry,
+    type SavedDrawing,
+    type DrawingStoreSnapshotEntry,
     type RuleApplication,
     type MatchOptions,
     type DataAttributeValue,
@@ -30,6 +32,7 @@ import {
     getRelativePositionMeta
 } from '../index.svelte.ts';
 import { RocqRecorder } from '../rocq_recording.svelte.ts';
+import type { RocqRecorderUndoState } from '../rocq_recording.svelte.ts';
 import {
     analyseHrxArchive,
     applyHrxImportPlan,
@@ -113,6 +116,184 @@ export function runRecorderStep(run: (recorder: RocqRecorder) => void): void {
             pushToast('error', `${recorderName(recorder)} recording failed: ${(err as Error).message}`);
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Proof-step undo
+//
+// While a recording is active, every proof-affecting action takes a checkpoint
+// of the whole drawing store and of each recorder before it runs. Undo pops the
+// newest checkpoint and rewinds both. Only the last few actions are kept, so a
+// recording session cannot grow its memory without bound.
+// ---------------------------------------------------------------------------
+
+const PROOF_UNDO_LIMIT = 5;
+
+interface ProofUndoUiState {
+    inspectedArtefactId: string | null;
+    focusedLayerId: string | null;
+}
+
+interface ProofUndoCheckpoint {
+    activeDrawingName: string | null;
+    /** Serialized active drawing when it is not part of the drawing store. */
+    activeDrawingSaved: SavedDrawing | null;
+    drawings: DrawingStoreSnapshotEntry[];
+    uiState: ProofUndoUiState;
+    recorderStates: Array<{ recorder: RocqRecorder; state: RocqRecorderUndoState }>;
+    /**
+     * Identifies a run of consecutive edits that should undo as one action
+     * (e.g. dragging a slider). `null` means the checkpoint is not mergeable.
+     */
+    coalesceKey: string | null;
+}
+
+let proofUndoStack = $state.raw<ProofUndoCheckpoint[]>([]);
+let proofUndoDepth = 0;
+let proofUndoGeneration = 0;
+
+function captureProofUndoCheckpoint(coalesceKey: string | null): ProofUndoCheckpoint {
+    const activeName = ui.activeDrawingName;
+    const activeEntry = activeName ? drawingStore.getDrawing(activeName) : undefined;
+    return {
+        activeDrawingName: activeName,
+        activeDrawingSaved: activeEntry
+            ? null
+            : DrawingStore.drawingToSavedDrawing(activeName ?? 'Unsaved Drawing', drawing),
+        drawings: drawingStore.snapshotDrawings(),
+        uiState: {
+            inspectedArtefactId: ui.inspectedArtefact?.id ?? null,
+            focusedLayerId: ui.focusedLayerId
+        },
+        recorderStates: activeRecorders().map(recorder => ({
+            recorder,
+            state: recorder.captureUndoState()
+        })),
+        coalesceKey
+    };
+}
+
+export function clearProofUndoHistory(): void {
+    proofUndoGeneration++;
+    if (proofUndoStack.length > 0) {
+        proofUndoStack = [];
+    }
+}
+
+/**
+ * Run `action` as one undoable proof step when a recording is active. Nested
+ * calls join the enclosing step, so an operation that triggers automatic rule
+ * applications or subgoal navigation still undoes in a single click.
+ */
+function withProofUndo<T>(
+    action: () => T,
+    options: { coalesceKey?: string; keep?: (result: T) => boolean } = {}
+): T {
+    if (proofUndoDepth > 0 || activeRecorders().length === 0) {
+        return action();
+    }
+
+    const coalesceKey = options.coalesceKey ?? null;
+    const top = proofUndoStack[proofUndoStack.length - 1];
+    const coalesces = coalesceKey !== null && top?.coalesceKey === coalesceKey;
+    const generation = proofUndoGeneration;
+    const checkpoint = coalesces ? null : captureProofUndoCheckpoint(coalesceKey);
+
+    proofUndoDepth++;
+    let result: T;
+    try {
+        result = action();
+    } finally {
+        proofUndoDepth--;
+    }
+
+    // An action that stopped the recording (e.g. the final goal closed) has
+    // already split the drawing; its checkpoint is no longer meaningful.
+    if (generation !== proofUndoGeneration || activeRecorders().length === 0) {
+        return result;
+    }
+    if (checkpoint && (options.keep ? options.keep(result) : true)) {
+        const next = [...proofUndoStack, checkpoint];
+        proofUndoStack = next.length > PROOF_UNDO_LIMIT
+            ? next.slice(next.length - PROOF_UNDO_LIMIT)
+            : next;
+    }
+    return result;
+}
+
+export function canUndoProofStep(): boolean {
+    return activeRecorders().length > 0 && proofUndoStack.length > 0;
+}
+
+export function undoProofStep(): boolean {
+    if (activeRecorders().length === 0) {
+        return false;
+    }
+    const checkpoint = proofUndoStack[proofUndoStack.length - 1];
+    if (!checkpoint) {
+        return false;
+    }
+    const remaining = proofUndoStack.slice(0, -1);
+    // A later edit of the same field must not coalesce with a checkpoint that
+    // predates this undo, or the undo would jump across the undone action.
+    const newTop = remaining[remaining.length - 1];
+    if (newTop && newTop.coalesceKey !== null) {
+        remaining[remaining.length - 1] = { ...newTop, coalesceKey: null };
+    }
+    proofUndoStack = remaining;
+
+    try {
+        drawingStore.restoreDrawingsSnapshot(checkpoint.drawings, sortStore);
+
+        const restoredEntry = checkpoint.activeDrawingName
+            ? drawingStore.getDrawing(checkpoint.activeDrawingName)
+            : undefined;
+        if (restoredEntry) {
+            drawing = restoredEntry.drawing;
+        } else if (checkpoint.activeDrawingSaved) {
+            // The canvas drawing is not in the store; rewind it in place so
+            // live references to it stay valid.
+            const rebuilt = DrawingStore.hydrateDrawing(checkpoint.activeDrawingSaved, sortStore);
+            drawing.adoptStateFrom(rebuilt);
+        } else {
+            drawing = new Drawing(sortStore);
+        }
+        ui.activeDrawingName = checkpoint.activeDrawingName;
+
+        restoreInteractionStateAfterUndo(checkpoint.uiState);
+
+        for (const { recorder, state } of checkpoint.recorderStates) {
+            recorder.restoreUndoState(state);
+        }
+        return true;
+    } catch (err) {
+        pushToast('error', `Undo failed: ${(err as Error).message}`);
+        return false;
+    }
+}
+
+function restoreInteractionStateAfterUndo(state: ProofUndoUiState): void {
+    ui.draftArtefact = null;
+    ui.dependencyPickingFor = null;
+    ui.mergeMode = false;
+    ui.mergeFirstArtefact = null;
+    ui.mergeSecondArtefact = null;
+    ui.mergePickingFor = null;
+    ui.mergeHoverArtefact = null;
+    ui.equalityExtendTarget = null;
+    ui.equalityMergeTarget = null;
+    ui.equalityMergeSelection = new SvelteSet();
+    ui.equalityMergeSurvivor = null;
+    ui.menuHoverArtefact = null;
+    ui.ruleHoverArtefacts = null;
+    stopPositionPicker();
+
+    ui.inspectedArtefact = state.inspectedArtefactId
+        ? drawing.getArtefactById(state.inspectedArtefactId) ?? null
+        : null;
+    const focused = state.focusedLayerId;
+    ui.focusedLayerId = focused && drawing.getLayer(focused) ? focused : null;
+    drawing.setFocusedLayer(ui.focusedLayerId);
 }
 
 // ---------------------------------------------------------------------------
@@ -609,31 +790,33 @@ export function includeTransitiveDuplicateDependants(): void {
 export function createDraftArtefact(): Artefact | null {
     const draft = ui.draftArtefact;
     if (!draft) return null;
-    try {
-        const finalDeps: Record<string, Artefact> = { ...draft.dependencies };
-        let created: Artefact;
-        if (draft.duplicateOf) {
-            const alsoDuplicate = selectedDuplicateDependants(draft);
-            const dupResult = drawing.duplicateArtefacts(draft.duplicateOf, finalDeps, draft.data, draft.layerId, alsoDuplicate);
-            created = dupResult.created[0].artefact;
-            const activeName = ui.activeDrawingName ?? 'Unsaved Drawing';
-            runRecorderStep(recorder => {
-                for (const item of dupResult.created) {
-                    recorder.recordDuplicate(drawing, item.original, item.artefact, activeName, sortStore);
-                }
-            });
-        } else {
-            created = drawing.newArtefact(draft.sortName, finalDeps, draft.data, draft.layerId);
-        }
-        ui.draftArtefact = null;
-        ui.dependencyPickingFor = null;
-        stopPositionPicker();
+    return withProofUndo(() => {
+        try {
+            const finalDeps: Record<string, Artefact> = { ...draft.dependencies };
+            let created: Artefact;
+            if (draft.duplicateOf) {
+                const alsoDuplicate = selectedDuplicateDependants(draft);
+                const dupResult = drawing.duplicateArtefacts(draft.duplicateOf, finalDeps, draft.data, draft.layerId, alsoDuplicate);
+                created = dupResult.created[0].artefact;
+                const activeName = ui.activeDrawingName ?? 'Unsaved Drawing';
+                runRecorderStep(recorder => {
+                    for (const item of dupResult.created) {
+                        recorder.recordDuplicate(drawing, item.original, item.artefact, activeName, sortStore);
+                    }
+                });
+            } else {
+                created = drawing.newArtefact(draft.sortName, finalDeps, draft.data, draft.layerId);
+            }
+            ui.draftArtefact = null;
+            ui.dependencyPickingFor = null;
+            stopPositionPicker();
 
-        return created;
-    } catch (err) {
-        pushToast('error', (err as Error).message);
-        return null;
-    }
+            return created;
+        } catch (err) {
+            pushToast('error', (err as Error).message);
+            return null;
+        }
+    }, { keep: created => created !== null });
 }
 
 export function finalizeDraftIfComplete(): Artefact | null {
@@ -780,18 +963,20 @@ export function performMerge(): void {
     const first = ui.mergeFirstArtefact;
     const second = ui.mergeSecondArtefact;
     if (!first || !second || !canMergeArtefacts(first, second)) return;
-    try {
-        const mergedResult = mergeArtefactsWithRecording(first, second);
-        ui.mergeMode = false;
-        ui.mergeFirstArtefact = null;
-        ui.mergeSecondArtefact = null;
-        ui.mergePickingFor = null;
-        ui.mergeHoverArtefact = null;
-        ui.inspectedArtefact = mergedResult;
+    withProofUndo(() => {
+        try {
+            const mergedResult = mergeArtefactsWithRecording(first, second);
+            ui.mergeMode = false;
+            ui.mergeFirstArtefact = null;
+            ui.mergeSecondArtefact = null;
+            ui.mergePickingFor = null;
+            ui.mergeHoverArtefact = null;
+            ui.inspectedArtefact = mergedResult;
 
-    } catch (err) {
-        pushToast('error', (err as Error).message);
-    }
+        } catch (err) {
+            pushToast('error', (err as Error).message);
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -918,16 +1103,18 @@ export function performEqualityMerge(): void {
     }
 
     const survivor = validation.survivor;
-    try {
-        for (const child of validation.selected) {
-            if (child === survivor) continue;
-            mergeArtefactsWithRecording(child, survivor);
+    withProofUndo(() => {
+        try {
+            for (const child of validation.selected) {
+                if (child === survivor) continue;
+                mergeArtefactsWithRecording(child, survivor);
+            }
+            cancelEqualityMerge();
+            ui.inspectedArtefact = drawing.getArtefactById(survivor.id) ?? survivor;
+        } catch (err) {
+            pushToast('error', (err as Error).message);
         }
-        cancelEqualityMerge();
-        ui.inspectedArtefact = drawing.getArtefactById(survivor.id) ?? survivor;
-    } catch (err) {
-        pushToast('error', (err as Error).message);
-    }
+    });
 }
 
 export function mergeBaseOpacityFor(art: Artefact): number {
@@ -1266,16 +1453,30 @@ export function setArtefactDataField(art: Artefact, name: string, value: DataAtt
     const oldValue = hadValue ? art.data[name] as DataAttributeValue : null;
     const newValue = value;
     if (newValue === null) {
-        delete art.data[name];
-    } else {
+        if (!hadValue) return;
+        withProofUndo(() => {
+            delete art.data[name];
+            if (activeRecorders().length > 0) {
+                const activeName = ui.activeDrawingName ?? 'Unsaved Drawing';
+                runRecorderStep(recorder => {
+                    recorder.recordDataChange(activeName, art.id, name, newValue);
+                });
+            }
+        }, { coalesceKey: `data:${art.id}:${name}` });
+        return;
+    }
+    if (hadValue && dataValuesEqual(oldValue, newValue)) {
+        return;
+    }
+    withProofUndo(() => {
         art.data[name] = newValue;
-    }
-    if (activeRecorders().length > 0 && !dataValuesEqual(oldValue, newValue)) {
-        const activeName = ui.activeDrawingName ?? 'Unsaved Drawing';
-        runRecorderStep(recorder => {
-            recorder.recordDataChange(activeName, art.id, name, newValue);
-        });
-    }
+        if (activeRecorders().length > 0) {
+            const activeName = ui.activeDrawingName ?? 'Unsaved Drawing';
+            runRecorderStep(recorder => {
+                recorder.recordDataChange(activeName, art.id, name, newValue);
+            });
+        }
+    }, { coalesceKey: `data:${art.id}:${name}` });
 }
 
 export function setInspectedLabel(art: Artefact, rawLabel: string): void {
@@ -1287,39 +1488,46 @@ export function setInspectedLabel(art: Artefact, rawLabel: string): void {
         ? art.data.label as DataAttributeValue
         : null;
     const newLabel = target === '' ? null : target;
-    const recording = activeRecorders().length > 0;
-    const before = recording && isRootLayer
-        ? fieldNameSnapshot(drawingExportNames(drawing, activeName, sortStore))
-        : null;
-    if (newLabel === null) {
-        delete art.data.label;
-    } else {
-        art.data.label = newLabel;
-    }
-    if (!recording) {
+    if (dataValuesEqual(oldLabelValue, newLabel)) {
         return;
     }
-    if (before) {
-        const after = fieldNameSnapshot(drawingExportNames(drawing, activeName, sortStore));
-        runRecorderStep(recorder => {
-            recorder.recordLabelChange(activeName, art.id, oldLabel, newLabel, before, after);
-        });
-    } else if (!dataValuesEqual(oldLabelValue, newLabel)) {
-        runRecorderStep(recorder => {
-            recorder.recordDataChange(activeName, art.id, 'label', newLabel);
-        });
-    }
-
+    const recording = activeRecorders().length > 0;
+    withProofUndo(() => {
+        const before = recording && isRootLayer
+            ? fieldNameSnapshot(drawingExportNames(drawing, activeName, sortStore))
+            : null;
+        if (newLabel === null) {
+            delete art.data.label;
+        } else {
+            art.data.label = newLabel;
+        }
+        if (!recording) {
+            return;
+        }
+        if (before) {
+            const after = fieldNameSnapshot(drawingExportNames(drawing, activeName, sortStore));
+            runRecorderStep(recorder => {
+                recorder.recordLabelChange(activeName, art.id, oldLabel, newLabel, before, after);
+            });
+        } else {
+            runRecorderStep(recorder => {
+                recorder.recordDataChange(activeName, art.id, 'label', newLabel);
+            });
+        }
+    }, { coalesceKey: `data:${art.id}:label` });
 }
 
 export function setArtefactLayer(art: Artefact, targetLayerId: string): void {
-    const updated = drawing.setArtefactLayer(art, targetLayerId);
-    pruneStaleArtefactRefs();
-    if (updated.length === 0) return;
+    if (art.layerId === targetLayerId) return;
+    withProofUndo(() => {
+        const updated = drawing.setArtefactLayer(art, targetLayerId);
+        pruneStaleArtefactRefs();
+        if (updated.length === 0) return;
 
-    const layerName = drawing.getLayer(targetLayerId)?.name ?? targetLayerId;
-    const labels = updated.map(a => `'${getArtefactLabel(a)}'`).join(', ');
-    pushToast('info', `Moved ${labels} to layer '${layerName}' as well, to keep the layers consistent.`);
+        const layerName = drawing.getLayer(targetLayerId)?.name ?? targetLayerId;
+        const labels = updated.map(a => `'${getArtefactLabel(a)}'`).join(', ');
+        pushToast('info', `Moved ${labels} to layer '${layerName}' as well, to keep the layers consistent.`);
+    });
 }
 
 function autoSelectLayerFromDependencies(): void {
@@ -1408,24 +1616,27 @@ export function pickEqualityDependency(art: Artefact): void {
         return;
     }
     try {
-        const result = drawing.newEqualityArtefact([...children, art], eq.layerId);
-        const resolved = drawing.getArtefactById(eq.id);
-        if (!resolved) {
-            ui.equalityExtendTarget = result;
-        }
+        withProofUndo(() => {
+            const result = drawing.newEqualityArtefact([...children, art], eq.layerId);
+            const resolved = drawing.getArtefactById(eq.id);
+            if (!resolved) {
+                ui.equalityExtendTarget = result;
+            }
+        });
     } catch (err) {
         pushToast('error', (err as Error).message);
     }
 }
 
 export function removeArtefactNode(artefact: Artefact, parentArtefact: Artefact | null = null): void {
-    if (parentArtefact && parentArtefact.sortName === 'Equality') {
-        drawing.removeEqualityChild(parentArtefact, artefact);
-    } else {
-        drawing.removeArtefact(artefact);
-    }
-    pruneStaleArtefactRefs();
-
+    withProofUndo(() => {
+        if (parentArtefact && parentArtefact.sortName === 'Equality') {
+            drawing.removeEqualityChild(parentArtefact, artefact);
+        } else {
+            drawing.removeArtefact(artefact);
+        }
+        pruneStaleArtefactRefs();
+    });
 }
 
 // Clear interaction state that references artefacts no longer present in the
@@ -1488,21 +1699,25 @@ export function canMoveArtefactDown(artefact: Artefact): boolean {
 }
 
 export function moveArtefactUp(artefact: Artefact): void {
-    try {
-        drawing.moveArtefact(artefact, -1);
+    withProofUndo(() => {
+        try {
+            drawing.moveArtefact(artefact, -1);
 
-    } catch (err) {
-        pushToast('error', (err as Error).message);
-    }
+        } catch (err) {
+            pushToast('error', (err as Error).message);
+        }
+    });
 }
 
 export function moveArtefactDown(artefact: Artefact): void {
-    try {
-        drawing.moveArtefact(artefact, 1);
+    withProofUndo(() => {
+        try {
+            drawing.moveArtefact(artefact, 1);
 
-    } catch (err) {
-        pushToast('error', (err as Error).message);
-    }
+        } catch (err) {
+            pushToast('error', (err as Error).message);
+        }
+    });
 }
 
 export function canMoveDrawingUp(name: string): boolean {
@@ -1515,6 +1730,7 @@ export function canMoveDrawingDown(name: string): boolean {
 
 export function moveDrawingUp(name: string): void {
     try {
+        clearProofUndoHistory();
         drawingStore.moveDrawing(name, -1);
     } catch (err) {
         pushToast('error', (err as Error).message);
@@ -1523,6 +1739,7 @@ export function moveDrawingUp(name: string): void {
 
 export function moveDrawingDown(name: string): void {
     try {
+        clearProofUndoHistory();
         drawingStore.moveDrawing(name, 1);
     } catch (err) {
         pushToast('error', (err as Error).message);
@@ -1594,6 +1811,7 @@ export function duplicateDrawing(name: string): void {
         return;
     }
     try {
+        clearProofUndoHistory();
         const copy = DrawingStore.cloneDrawing(source.drawing, sortStore);
         source.drawing.forgetSvgRefs();
         drawingStore.addDrawing(newName, copy);
@@ -1616,6 +1834,7 @@ export function newDrawing(): void {
     }
     const fresh = new Drawing(sortStore);
     try {
+        clearProofUndoHistory();
         drawingStore.addDrawing(name, fresh);
         drawing.forgetSvgRefs();
         drawing = fresh;
@@ -1666,6 +1885,7 @@ export function applyHrxImport(): void {
     if (validateHrxPlan(session.plan, sortStore, drawingStore).hasErrors) return;
 
     try {
+        clearProofUndoHistory();
         const { plan } = session;
         const result = applyHrxImportPlan(session.text, plan, sortStore, drawingStore);
 
@@ -1732,6 +1952,7 @@ export function deleteSelectedDrawings(names: string[]): void {
     if (!confirm(`Are you sure you want to delete ${names.length} drawing(s): ${names.map(n => `'${n}'`).join(', ')}?`)) {
         return;
     }
+    clearProofUndoHistory();
     const deleted = new Set(names);
     for (const name of names) {
         if (name === ui.activeDrawingName) {
@@ -1750,6 +1971,7 @@ export function deleteSelectedDrawings(names: string[]): void {
 
 export function renameDrawingName(oldName: string, newName: string): void {
     try {
+        clearProofUndoHistory();
         drawingStore.renameDrawing(oldName, newName);
         if (oldName === ui.activeDrawingName) {
             ui.activeDrawingName = newName;
@@ -1766,6 +1988,7 @@ export function renameDrawingName(oldName: string, newName: string): void {
 
 export function markDrawingAsRule(name: string, isRule: boolean): void {
     try {
+        clearProofUndoHistory();
         drawingStore.markAsRule(name, isRule);
 
     } catch (err) {
@@ -1775,6 +1998,9 @@ export function markDrawingAsRule(name: string, isRule: boolean): void {
 
 export function toggleProofRecording(): void {
     try {
+        // Starting or stopping a recording replaces the snapshots undo relies
+        // on, so no checkpoint may survive the transition.
+        clearProofUndoHistory();
         const recorder = activeRecorder();
         if (recorder.isActive()) {
             const mainName = recorder.getRecordedDrawingName();
@@ -1866,27 +2092,30 @@ export function setExportSelectionAll(checked: boolean): void {
 export function addRootLayer(): void {
     const name = prompt('Enter name for new root layer:', 'New Root Layer');
     if (name && name.trim()) {
-        const id = `layer-${Date.now().toString(36)}`;
-        drawing.addLayer(id, name.trim(), null, '#9b59b6', true);
-
+        withProofUndo(() => {
+            const id = `layer-${Date.now().toString(36)}`;
+            drawing.addLayer(id, name.trim(), null, '#9b59b6', true);
+        });
     }
 }
 
 export function addChildLayer(layer: { id: string; name: string }): void {
     const childName = prompt(`Enter name for child layer above '${layer.name}':`, `Child of ${layer.name}`);
     if (childName && childName.trim()) {
-        const childId = `layer-${Date.now().toString(36)}`;
-        const randomColor = `#${Math.floor(Math.random() * 16777215).toString(16).padStart(6, '0')}`;
-        drawing.addLayer(childId, childName.trim(), layer.id, randomColor, true);
-
+        withProofUndo(() => {
+            const childId = `layer-${Date.now().toString(36)}`;
+            const randomColor = `#${Math.floor(Math.random() * 16777215).toString(16).padStart(6, '0')}`;
+            drawing.addLayer(childId, childName.trim(), layer.id, randomColor, true);
+        });
     }
 }
 
 export function renameLayer(layer: { id: string; name: string }): void {
     const newName = prompt(`Enter new name for layer '${layer.name}':`, layer.name);
     if (newName && newName.trim() && newName.trim() !== layer.name) {
-        layer.name = newName.trim();
-
+        withProofUndo(() => {
+            layer.name = newName.trim();
+        });
     }
 }
 
@@ -1896,11 +2125,12 @@ export function deleteLayer(layer: { id: string; name: string }): void {
         ? `Delete '${layer.name}' and its ${descendants.size - 1} child layer(s)? All associated artefacts will be removed!`
         : `Delete layer '${layer.name}'?`;
     if (confirm(msg)) {
-        drawing.removeLayer(layer.id);
-        if (ui.focusedLayerId && descendants.has(ui.focusedLayerId!)) {
-            ui.focusedLayerId = null;
-        }
-
+        withProofUndo(() => {
+            drawing.removeLayer(layer.id);
+            if (ui.focusedLayerId && descendants.has(ui.focusedLayerId!)) {
+                ui.focusedLayerId = null;
+            }
+        });
     }
 }
 
@@ -1915,16 +2145,19 @@ export function duplicateLayer(layer: { id: string; name: string }): void {
         `${layer.name} (copy)`
     );
     if (!newName || !newName.trim()) return;
-    try {
-        drawing.duplicateLayerSubtree(layer.id, newName.trim());
-    } catch (err) {
-        pushToast('error', (err as Error).message);
-    }
+    withProofUndo(() => {
+        try {
+            drawing.duplicateLayerSubtree(layer.id, newName.trim());
+        } catch (err) {
+            pushToast('error', (err as Error).message);
+        }
+    });
 }
 
 export function toggleLayerVisibility(layer: { id: string; visible: boolean }): void {
-    layer.visible = !layer.visible;
-
+    withProofUndo(() => {
+        layer.visible = !layer.visible;
+    });
 }
 
 export function toggleLayerFocus(layerId: string): void {
@@ -1940,14 +2173,16 @@ export function toggleLayerFocus(layerId: string): void {
 }
 
 export function setLayerColor(layer: { id: string; color: string; colorEnabled: boolean }, color: string): void {
-    layer.color = color;
-    layer.colorEnabled = true;
-
+    withProofUndo(() => {
+        layer.color = color;
+        layer.colorEnabled = true;
+    });
 }
 
 export function toggleLayerColorEnabled(layer: { id: string; colorEnabled: boolean }, checked: boolean): void {
-    layer.colorEnabled = checked;
-
+    withProofUndo(() => {
+        layer.colorEnabled = checked;
+    });
 }
 
 export function syncProvedStatus(): void {
@@ -2356,22 +2591,24 @@ function formatEqualityAutoApplyToast(appliedNames: string[]): string {
  */
 export function runEqualityRuleAutoApply(): void {
     if (!ui.autoApplyEqualityRules || equalityAutoApplyRunning) return;
-    equalityAutoApplyRunning = true;
-    const appliedNames: string[] = [];
-    try {
-        for (;;) {
-            const name = applyNextEqualityRule();
-            if (!name) break;
-            appliedNames.push(name);
+    withProofUndo(() => {
+        equalityAutoApplyRunning = true;
+        const appliedNames: string[] = [];
+        try {
+            for (;;) {
+                const name = applyNextEqualityRule();
+                if (!name) break;
+                appliedNames.push(name);
+            }
+        } finally {
+            equalityAutoApplyRunning = false;
         }
-    } finally {
-        equalityAutoApplyRunning = false;
-    }
-    // Only the outermost pass reports: while the guard is set, the pass that
-    // applyRuleEntry triggers on every application is a no-op.
-    if (appliedNames.length > 0) {
-        pushToast('info', formatEqualityAutoApplyToast(appliedNames));
-    }
+        // Only the outermost pass reports: while the guard is set, the pass that
+        // applyRuleEntry triggers on every application is a no-op.
+        if (appliedNames.length > 0) {
+            pushToast('info', formatEqualityAutoApplyToast(appliedNames));
+        }
+    });
 }
 
 export function applyRuleAt(savedRuleName: string, appIndex: number): void {
@@ -2401,65 +2638,67 @@ export function applyRuleAt(savedRuleName: string, appIndex: number): void {
  * used to tell success from failure.
  */
 function applyRuleEntry(entry: RuleAppEntry, app: RuleApplication): boolean {
-    ui.ruleHoverArtefacts = null;
-    const { name, drawing: ruleDrawing } = entry;
-    const activeName = ui.activeDrawingName ?? 'Unsaved Drawing';
-    const goalWasProved = computeProved(drawing);
-    let applicationResult: { artefacts: Artefact[]; created: Map<Artefact, Artefact>; derivedNames?: string[]; derived?: DerivedRule[] } | null = null;
-    let applied = false;
-    try {
-        if (entry.isFirstOrder) {
-            const result = applyFirstOrderRule(ruleDrawing, drawing, app);
-            applicationResult = result;
-            applied = true;
-            console.log(`Applied '${name}': added ${result.artefacts.length} artefact(s).`);
-        } else {
-            const result = applySecondOrderRule(ruleDrawing, drawing, app, { hostName: activeName, ruleName: name });
-            applicationResult = { artefacts: result.hostArtefacts, created: result.hostCreated, derived: result.derivedRules };
-            applied = true;
-            console.log(`Applied '${name}': added ${result.hostArtefacts.length} artefact(s), derived ${result.derivedRules.length} drawing(s).`);
-            const createdNames: string[] = [];
-            for (const derived of result.derivedRules) {
-                let derivedName = derived.name;
-                let suffix = 2;
-                while (drawingStore.getDrawing(derivedName)) {
-                    derivedName = `${derived.name} (${suffix})`;
-                    suffix++;
+    return withProofUndo(() => {
+        ui.ruleHoverArtefacts = null;
+        const { name, drawing: ruleDrawing } = entry;
+        const activeName = ui.activeDrawingName ?? 'Unsaved Drawing';
+        const goalWasProved = computeProved(drawing);
+        let applicationResult: { artefacts: Artefact[]; created: Map<Artefact, Artefact>; derivedNames?: string[]; derived?: DerivedRule[] } | null = null;
+        let applied = false;
+        try {
+            if (entry.isFirstOrder) {
+                const result = applyFirstOrderRule(ruleDrawing, drawing, app);
+                applicationResult = result;
+                applied = true;
+                console.log(`Applied '${name}': added ${result.artefacts.length} artefact(s).`);
+            } else {
+                const result = applySecondOrderRule(ruleDrawing, drawing, app, { hostName: activeName, ruleName: name });
+                applicationResult = { artefacts: result.hostArtefacts, created: result.hostCreated, derived: result.derivedRules };
+                applied = true;
+                console.log(`Applied '${name}': added ${result.hostArtefacts.length} artefact(s), derived ${result.derivedRules.length} drawing(s).`);
+                const createdNames: string[] = [];
+                for (const derived of result.derivedRules) {
+                    let derivedName = derived.name;
+                    let suffix = 2;
+                    while (drawingStore.getDrawing(derivedName)) {
+                        derivedName = `${derived.name} (${suffix})`;
+                        suffix++;
+                    }
+                    drawingStore.addDrawing(derivedName, derived.drawing);
+                    drawingStore.setDrawingParent(derivedName, activeName);
+                    createdNames.push(derivedName);
+                    console.log(`Saved derived drawing '${derivedName}': isRule=${derived.drawing.isRule}, artefacts=${derived.drawing.getArtefacts().length}.`);
                 }
-                drawingStore.addDrawing(derivedName, derived.drawing);
-                drawingStore.setDrawingParent(derivedName, activeName);
-                createdNames.push(derivedName);
-                console.log(`Saved derived drawing '${derivedName}': isRule=${derived.drawing.isRule}, artefacts=${derived.drawing.getArtefacts().length}.`);
+                applicationResult.derivedNames = createdNames;
+                pushToast('info', `Applied rule '${name}': added ${result.hostArtefacts.length} artefact(s) and created ${createdNames.length} derived drawing(s):\n- ${createdNames.join('\n- ')}`);
             }
-            applicationResult.derivedNames = createdNames;
-            pushToast('info', `Applied rule '${name}': added ${result.hostArtefacts.length} artefact(s) and created ${createdNames.length} derived drawing(s):\n- ${createdNames.join('\n- ')}`);
-        }
-        if (applicationResult) {
-            const result = applicationResult;
-            runRecorderStep(recorder => {
-                recorder.recordRuleApply(
-                    ruleDrawing,
-                    name,
-                    app,
-                    drawing,
-                    result,
-                    activeName,
-                    sortStore
-                );
-            });
-        }
-        syncProvedStatus();
-        if (!goalWasProved && computeProved(drawing)) {
-            pushToast('success', 'Goal solved');
-        }
+            if (applicationResult) {
+                const result = applicationResult;
+                runRecorderStep(recorder => {
+                    recorder.recordRuleApply(
+                        ruleDrawing,
+                        name,
+                        app,
+                        drawing,
+                        result,
+                        activeName,
+                        sortStore
+                    );
+                });
+            }
+            syncProvedStatus();
+            if (!goalWasProved && computeProved(drawing)) {
+                pushToast('success', 'Goal solved');
+            }
 
-    } catch (err) {
-        pushToast('error', `Error applying rule '${name}':\n${(err as Error).message}`);
-    }
-    if (applied) {
-        runEqualityRuleAutoApply();
-    }
-    return applied;
+        } catch (err) {
+            pushToast('error', `Error applying rule '${name}':\n${(err as Error).message}`);
+        }
+        if (applied) {
+            runEqualityRuleAutoApply();
+        }
+        return applied;
+    });
 }
 
 export function generateReverseRulesFor(savedRuleName: string): void {

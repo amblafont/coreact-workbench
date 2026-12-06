@@ -85,6 +85,31 @@ body {
 .rules-header .rocq-rec-btn {
     margin-left: auto;
 }
+.proof-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+}
+.proof-controls .rocq-rec-btn {
+    margin-left: 0;
+}
+.layer-btn.proof-undo-btn {
+    background-color: #7f8c8d;
+    color: #fff;
+    border-color: #6b7879;
+    font-weight: bold;
+    font-size: 0.9rem;
+    line-height: 1;
+}
+.layer-btn.proof-undo-btn:not(:disabled):hover {
+    background-color: #626e6f;
+}
+.layer-btn.proof-undo-btn:disabled {
+    background-color: #d5d8dc;
+    color: #7f8c8d;
+    cursor: not-allowed;
+}
 .rules-filter {
     padding: 8px 10px;
     background-color: #f8f9fa;

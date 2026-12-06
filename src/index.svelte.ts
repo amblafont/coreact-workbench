@@ -2128,6 +2128,23 @@ export class Drawing {
             art.svgElement = null;
         }
     }
+
+    /**
+     * Replace this drawing's contents with another drawing's state while keeping
+     * the instance (and therefore any live references to it). Used to rewind a
+     * drawing to a checkpoint taken during proof recording.
+     */
+    public adoptStateFrom(other: Drawing): void {
+        this.artefacts = other.artefacts;
+        this.layers = other.layers;
+        this.focusedLayerId = other.focusedLayerId;
+        this.ruleFlag = other.ruleFlag;
+        this.rocqProofStr = other.rocqProofStr;
+        this.proofTraceStr = other.proofTraceStr;
+        this.nextArtefactId = other.nextArtefactId;
+        this.nextLayerId = other.nextLayerId;
+        this.sortStore = other.sortStore;
+    }
 }
 
 export interface LayerData {
@@ -2157,6 +2174,14 @@ export interface SavedDrawing {
     proved?: boolean;
     rocqProof?: string;
     proofTrace?: ProofTrace;
+}
+
+/** A resumable copy of one drawing-store entry, used by proof undo. */
+export interface DrawingStoreSnapshotEntry {
+    name: string;
+    saved: SavedDrawing;
+    parentName?: string;
+    proved: boolean;
 }
 
 export interface DrawingStoreEntry {
@@ -2834,6 +2859,58 @@ export class DrawingStore {
         this.drawings.clear();
         this.meta.clear();
         this.proved.clear();
+    }
+
+    /** Serialize every drawing-store entry, including its tree metadata. */
+    public snapshotDrawings(): DrawingStoreSnapshotEntry[] {
+        return this.getAllDrawings().map(entry => ({
+            name: entry.name,
+            saved: DrawingStore.drawingToSavedDrawing(entry.name, entry.drawing),
+            parentName: entry.parentName,
+            proved: entry.proved
+        }));
+    }
+
+    /**
+     * Rewind the store to a snapshot taken by `snapshotDrawings`. Existing
+     * drawings are updated in place so live references stay valid, drawings
+     * created after the snapshot are removed, and the original order is
+     * restored.
+     */
+    public restoreDrawingsSnapshot(entries: DrawingStoreSnapshotEntry[], sortStore: SortStore): void {
+        const keep = new Set(entries.map(entry => entry.name));
+        for (const name of this.getAllNames()) {
+            if (!keep.has(name)) {
+                this.deleteDrawing(name);
+            }
+        }
+
+        const ordered = new Map<string, Drawing>();
+        for (const entry of entries) {
+            const rebuilt = DrawingStore.hydrateDrawing(entry.saved, sortStore);
+            const live = this.drawings.get(entry.name);
+            if (live) {
+                live.adoptStateFrom(rebuilt);
+                ordered.set(entry.name, live);
+            } else {
+                ordered.set(entry.name, rebuilt);
+            }
+            this.meta.delete(entry.name);
+            if (entry.parentName) {
+                this.meta.set(entry.name, { parentName: entry.parentName });
+            }
+            if (entry.proved) {
+                this.proved.set(entry.name, true);
+            } else {
+                this.proved.delete(entry.name);
+            }
+        }
+
+        // Rebuild the map so the drawings panel sees the snapshot order again.
+        this.drawings.clear();
+        for (const [name, live] of ordered) {
+            this.drawings.set(name, live);
+        }
     }
 }
 
