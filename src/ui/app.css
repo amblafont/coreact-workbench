@@ -603,6 +603,19 @@ body {
 .hide-btn .eye-icon {
     display: block;
 }
+.sort-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+.tree-node.artefact-hidden > .node-header {
+    opacity: 0.65;
+    background-color: #f2f2f2;
+}
+.tree-node.artefact-hidden > .node-header .node-label {
+    text-decoration: line-through;
+    text-decoration-color: #999;
+}
 .layer-color-input {
     width: 18px;
     height: 18px;

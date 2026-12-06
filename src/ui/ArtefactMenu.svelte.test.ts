@@ -48,7 +48,7 @@ describe('artefact menu sort filter', () => {
     }
 
     function sortHeaders(): string[] {
-        return [...document.querySelectorAll('h3 > span')]
+        return [...document.querySelectorAll('h3 > span:first-child')]
             .map(span => (span.textContent ?? '').replace(/\s*\(\d+\)$/, ''));
     }
 

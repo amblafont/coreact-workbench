@@ -20,7 +20,8 @@
         toggleEqualityMergeChild,
         setEqualityMergeSurvivor,
         performEqualityMerge,
-        equalityMergeValidation
+        equalityMergeValidation,
+        toggleArtefactVisibility
     } from './store.svelte.ts';
     import ArtefactNode from './ArtefactNode.svelte';
 
@@ -45,6 +46,7 @@
     let layerObj = $derived(getDrawing().getLayer(artefact.layerId));
     let isLayerVis = $derived(layerObj ? getDrawing().isLayerVisible(layerObj.id) : true);
     let layerBadgeText = $derived(layerObj ? layerObj.name + (isLayerVis ? '' : ' (hidden)') : artefact.layerId);
+    let isEffectivelyVisible = $derived(artefact.visible && isLayerVis);
     let provablyEqualCandidate = $derived(isProvablyEqualCandidate(artefact));
     let inspectedNode = $derived(
         ui.inspectedArtefact === artefact
@@ -134,7 +136,7 @@
 </script>
 
 <div
-    class="tree-node {provablyEqualCandidate ? 'provably-equal' : ''} {inspectedNode ? 'inspected' : ''} {ruleFilterSelected ? 'rule-filter-selected' : ''}"
+    class="tree-node {provablyEqualCandidate ? 'provably-equal' : ''} {inspectedNode ? 'inspected' : ''} {ruleFilterSelected ? 'rule-filter-selected' : ''} {!isEffectivelyVisible ? 'artefact-hidden' : ''}"
     class:expanded={expanded}
     class:root-node={rootNode}
     style="opacity: {nodeOpacity};"
@@ -287,6 +289,41 @@
                     }
                 }}
             >⊕</span>
+        {/if}
+        {#if !picking && !extendMode}
+            <button
+                class="layer-btn hide-btn {!artefact.visible ? 'active' : ''}"
+                title={artefact.visible
+                    ? (isEffectivelyVisible ? 'Hide this artefact on canvas' : 'Hide artefact (hidden by layer)')
+                    : 'Show this artefact on canvas'}
+                aria-label={artefact.visible ? 'Hide artefact' : 'Show artefact'}
+                onclick={(e) => {
+                    e.stopPropagation();
+                    toggleArtefactVisibility(artefact);
+                }}
+            >
+                <svg class="eye-icon" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                    <path
+                        d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linejoin="round"
+                    />
+                    <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2" />
+                    {#if !artefact.visible}
+                        <line
+                            x1="2"
+                            y1="2"
+                            x2="22"
+                            y2="22"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                        />
+                    {/if}
+                </svg>
+            </button>
         {/if}
         {#if rootNode && !picking && !extendMode}
             <span

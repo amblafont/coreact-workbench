@@ -415,6 +415,7 @@ export class Artefact {
     public data = $state<Record<string, any>>({});
     protected drawFunction: (data: any, context: D3Context) => D3Context | null;
     public layerId = $state<string>('root');
+    public visible = $state(true);
 
     constructor(
         id: string,
@@ -422,7 +423,8 @@ export class Artefact {
         dependencies: Record<string, Artefact>,
         data: Record<string, any>,
         drawFunction: (data: any, context: D3Context) => D3Context | null,
-        layerId: string = "root"
+        layerId: string = "root",
+        visible: boolean = true
     ) {
         this.id = id;
         this.sortName = sortName;
@@ -430,6 +432,7 @@ export class Artefact {
         this.data = data;
         this.drawFunction = drawFunction;
         this.layerId = layerId;
+        this.visible = visible;
     }
 
     getResolvedData(
@@ -496,13 +499,14 @@ export class EqualityArtefact extends Artefact {
         id: string,
         children: Artefact[],
         data: Record<string, any> = {},
-        layerId: string = "root"
+        layerId: string = "root",
+        visible: boolean = true
     ) {
         const deps: Record<string, Artefact> = {};
         children.forEach((child, idx) => {
             deps[`${idx}`] = child;
         });
-        super(id, "Equality", deps, data, () => null, layerId);
+        super(id, "Equality", deps, data, () => null, layerId, visible);
         this.children = [...children];
     }
 
@@ -1322,9 +1326,10 @@ export class Drawing {
     public addEqualityArtefactUnchecked(
         children: Artefact[],
         layerId: string,
-        data: Record<string, any> = {}
+        data: Record<string, any> = {},
+        visible: boolean = true
     ): EqualityArtefact {
-        const eq = new EqualityArtefact(this.mintId(), children, data, layerId);
+        const eq = new EqualityArtefact(this.mintId(), children, data, layerId, visible);
         this.artefacts.push(eq);
         this.consolidateEqualities(layerId, new Set([eq]));
         return eq;
@@ -1333,7 +1338,8 @@ export class Drawing {
     public newEqualityArtefact(
         artefacts: Artefact[],
         layerId?: string,
-        data: Record<string, any> = {}
+        data: Record<string, any> = {},
+        visible: boolean = true
     ): EqualityArtefact {
         const targetLayerId = layerId || (this.layers.size > 0 ? Array.from(this.layers.keys())[0] : "root");
         if (!this.layers.has(targetLayerId)) {
@@ -1373,10 +1379,11 @@ export class Drawing {
             if (mainEq instanceof EqualityArtefact) {
                 mainEq.setChildren(combinedChildren);
                 Object.assign(mainEq.data, data);
+                if (visible !== undefined) mainEq.visible = visible;
                 resultEq = mainEq;
             } else {
                 const idx = this.artefacts.indexOf(mainEq);
-                resultEq = new EqualityArtefact(this.mintId(), combinedChildren, { ...mainEq.data, ...data }, targetLayerId);
+                resultEq = new EqualityArtefact(this.mintId(), combinedChildren, { ...mainEq.data, ...data }, targetLayerId, visible);
                 if (idx !== -1) this.artefacts[idx] = resultEq;
             }
 
@@ -1391,7 +1398,7 @@ export class Drawing {
             const initialChildren = Array.from(inputSet);
             this.validateEqualityDependencies(initialChildren, targetLayerId);
 
-            const newEq = new EqualityArtefact(this.mintId(), initialChildren, data, targetLayerId);
+            const newEq = new EqualityArtefact(this.mintId(), initialChildren, data, targetLayerId, visible);
             this.artefacts.push(newEq);
             this.consolidateEqualities(targetLayerId, new Set([newEq]));
             return newEq;
@@ -1656,6 +1663,7 @@ export class Drawing {
         const created: Array<{ original: Artefact; artefact: Artefact; equality: EqualityArtefact }> = [];
 
         const primary = this.newArtefact(original.sortName, dependencies, JSON.parse(JSON.stringify(data)), targetLayerId);
+        primary.visible = original.visible;
         const primaryEquality = this.newEqualityArtefact([original, primary], targetLayerId);
         copies.set(original, primary);
         created.push({ original, artefact: primary, equality: primaryEquality });
@@ -1666,6 +1674,7 @@ export class Drawing {
                 remappedDeps[depKey] = copies.get(dep) ?? dep;
             }
             const copy = this.newArtefact(art.sortName, remappedDeps, JSON.parse(JSON.stringify(art.data)), art.layerId);
+            copy.visible = art.visible;
             const equality = this.newEqualityArtefact([art, copy], art.layerId);
             copies.set(art, copy);
             created.push({ original: art, artefact: copy, equality });
@@ -1700,6 +1709,7 @@ export class Drawing {
             const layerArtefacts = this.artefacts.filter(a => a.layerId === layer.id);
             const isLayerVisible = (layerId: string) => this.isLayerVisible(layerId);
             for (const artefact of layerArtefacts) {
+                if (!artefact.visible) continue;
                 const sortDef = this.sortStore.getSort(artefact.sortName);
                 artefact.draw(layerGroup, isLayerVisible, reverseInfo, sortDef, (n) => this.sortStore.getSort(n));
                 if (this.focusedLayerId !== null) {
@@ -1746,6 +1756,7 @@ export class Drawing {
         const present = new Map<Artefact, Set<string>>();
         for (const art of this.artefacts) {
             if (!this.isLayerVisible(art.layerId)) continue;
+            if (!art.visible) continue;
             const depSortName = singleDepSort.get(art.sortName);
             if (!depSortName) continue;
 
@@ -1788,7 +1799,8 @@ export class Drawing {
         sortName: string,
         dependencies: Record<string, Artefact>,
         data: Record<string, any>,
-        layerId: string
+        layerId: string,
+        visible: boolean = true
     ): Artefact {
         if (this.getArtefactById(id)) {
             throw new Error(`Consistency Check Failed: Duplicate artefact id '${id}' while loading drawing.`);
@@ -1799,7 +1811,7 @@ export class Drawing {
         }
         let art: Artefact;
         if (sortName === "Equality") {
-            art = new EqualityArtefact(id, Object.values(dependencies), data, layerId);
+            art = new EqualityArtefact(id, Object.values(dependencies), data, layerId, visible);
         } else {
             const sortDef = this.sortStore.getSort(sortName);
             if (!sortDef) {
@@ -1807,7 +1819,7 @@ export class Drawing {
             }
             // A slider absent from a persisted artefact (e.g. saved before the
             // sort declared it) falls back to its default rather than loading undefined.
-            art = new Artefact(id, sortName, { ...dependencies }, withSliderDefaults(sortDef, data), sortDef.drawFunction, layerId);
+            art = new Artefact(id, sortName, { ...dependencies }, withSliderDefaults(sortDef, data), sortDef.drawFunction, layerId, visible);
         }
         this.artefacts.push(art);
         return art;
@@ -2162,6 +2174,7 @@ export interface ArtefactData {
     layerId: string;
     dependencies: Record<string, string>;
     data: Record<string, any>;
+    visible?: boolean;
 }
 
 export interface SavedDrawing {
@@ -2281,7 +2294,8 @@ export class DrawingStore {
                 sortName: art.sortName,
                 layerId: art.layerId,
                 dependencies: serializedDeps,
-                data: JSON.parse(JSON.stringify(art.data))
+                data: JSON.parse(JSON.stringify(art.data)),
+                visible: art.visible
             };
         });
 
@@ -2333,7 +2347,8 @@ export class DrawingStore {
                     artData.sortName,
                     resolveDeps(artData)!,
                     artData.data,
-                    artData.layerId
+                    artData.layerId,
+                    artData.visible ?? true
                 ));
             },
             () => {

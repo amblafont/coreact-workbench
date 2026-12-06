@@ -378,7 +378,9 @@ export const ui = $state({
     artefactSortFilter: '*',
     // Restrict the panel to sorts whose dependencies can be picked from the
     // drawing already; checked by default so unusable sorts stay out of the way.
-    constructibleSortsOnly: true
+    constructibleSortsOnly: true,
+    // Bumped when artefact/layer visibility changes so the canvas redraws.
+    visibilityTick: 0
 });
 
 // ---------------------------------------------------------------------------
@@ -2157,6 +2159,23 @@ export function duplicateLayer(layer: { id: string; name: string }): void {
 export function toggleLayerVisibility(layer: { id: string; visible: boolean }): void {
     withProofUndo(() => {
         layer.visible = !layer.visible;
+        ui.visibilityTick++;
+    });
+}
+
+export function toggleArtefactVisibility(art: { visible: boolean }): void {
+    withProofUndo(() => {
+        art.visible = !art.visible;
+        ui.visibilityTick++;
+    });
+}
+
+export function setArtefactsVisibility(artefacts: Array<{ visible: boolean }>, visible: boolean): void {
+    withProofUndo(() => {
+        for (const art of artefacts) {
+            art.visible = visible;
+        }
+        ui.visibilityTick++;
     });
 }
 

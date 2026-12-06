@@ -45,8 +45,10 @@
 
     $effect(() => {
         if (!svgReady) return;
+        void ui.visibilityTick;
         if (mergeOn || hasFilterOverlay || hasRuleHover || menuHover || inspected || focusedId) {
-            applyOverlays();
+            redraw();
+            untrack(applyOverlays);
         } else {
             redraw();
         }
