@@ -1,9 +1,3 @@
-<===> sorts.json
-[]
-<===> drawings.json
-{
-"drawings": []
-}
 <===> structures.json
 [
 { "name": "category",

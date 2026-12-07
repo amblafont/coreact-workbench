@@ -216,6 +216,82 @@ describe('HRX archive support', () => {
         expect(sortStore.getSortSource('Vertex')).toEqual(originalSource);
         expect(sortStore.getSort('Vertex')!.drawFunction).toBe(originalDraw);
     });
+
+    it('allows an archive with no drawings.json section', () => {
+        const sections = parseHrx(EXAMPLE).sections;
+        sections.delete('drawings.json');
+        const archive = serializeHrx(sections);
+
+        const sortStore = new SortStore();
+        const drawingStore = new DrawingStore();
+        const plan = analyseHrxArchive(archive, sortStore, drawingStore, { ui: true });
+        expect(plan.sorts.map(row => row.name)).toEqual(['Vertex', 'Edge']);
+        expect(plan.drawings).toEqual([]);
+        expect(validateHrxPlan(plan, sortStore, drawingStore).hasErrors).toBe(false);
+
+        const result = loadHrxArchive(archive, sortStore, drawingStore);
+        expect(result.sortsAdded).toEqual(['Vertex', 'Edge']);
+        expect(result.drawings).toEqual([]);
+        expect(drawingStore.getAllNames()).toEqual([]);
+    });
+
+    it('allows an archive with no sorts.json section when the sorts already exist', () => {
+        const sections = parseHrx(EXAMPLE).sections;
+        sections.delete('sorts.json');
+        const archive = serializeHrx(sections);
+
+        const sortStore = new SortStore();
+        registerDefaultSorts(sortStore);
+        const drawingStore = new DrawingStore();
+        const plan = analyseHrxArchive(archive, sortStore, drawingStore, { ui: true });
+        expect(plan.sorts).toEqual([]);
+        expect(plan.drawings.map(row => row.name)).toEqual(['Example']);
+        expect(validateHrxPlan(plan, sortStore, drawingStore).hasErrors).toBe(false);
+
+        const result = loadHrxArchive(archive, sortStore, drawingStore);
+        expect(result.sortsAdded).toEqual([]);
+        expect(result.drawings.map(drawing => drawing.name)).toEqual(['Example']);
+        expect(drawingStore.getDrawing('Example')).toBeDefined();
+    });
+
+    it('reports unavailable sorts instead of rejecting an archive with no sorts.json', () => {
+        const sections = parseHrx(EXAMPLE).sections;
+        sections.delete('sorts.json');
+        const archive = serializeHrx(sections);
+
+        const sortStore = new SortStore();
+        const drawingStore = new DrawingStore();
+        const plan = analyseHrxArchive(archive, sortStore, drawingStore, { ui: true });
+        expect(plan.sorts).toEqual([]);
+        expect(plan.drawings.map(row => row.name)).toEqual(['Example']);
+
+        const validation = validateHrxPlan(plan, sortStore, drawingStore);
+        expect(validation.hasErrors).toBe(true);
+        expect(validation.drawingErrors[0]).toMatch(/Sort 'Vertex' is not available/);
+        expect(() => loadHrxArchive(archive, sortStore, drawingStore))
+            .toThrow(/Sort 'Vertex' is not available/);
+    });
+
+    it('allows an archive with neither sorts.json nor drawings.json', () => {
+        const sections = parseHrx(EXAMPLE).sections;
+        sections.delete('sorts.json');
+        sections.delete('drawings.json');
+        sections.set('structures.json', JSON.stringify([{ name: 'Mono', rules: ['Axiom'] }]));
+        const archive = serializeHrx(sections);
+
+        const sortStore = new SortStore();
+        const drawingStore = new DrawingStore();
+        const plan = analyseHrxArchive(archive, sortStore, drawingStore, { ui: true });
+        expect(plan.sorts).toEqual([]);
+        expect(plan.drawings).toEqual([]);
+        expect(plan.structures).toEqual([{ name: 'Mono', rules: ['Axiom'], action: 'add' }]);
+        expect(validateHrxPlan(plan, sortStore, drawingStore).hasErrors).toBe(false);
+
+        const result = loadHrxArchive(archive, sortStore, drawingStore);
+        expect(result.sortsAdded).toEqual([]);
+        expect(result.drawings).toEqual([]);
+        expect(result.structuresAdded).toEqual(['Mono']);
+    });
 });
 
 describe('built-in sorts', () => {

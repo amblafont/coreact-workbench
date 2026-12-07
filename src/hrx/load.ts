@@ -248,6 +248,16 @@ function parseSortRecords(text: string): HrxSortRecord[] {
     });
 }
 
+function sortRecordsFrom(sections: Map<string, string>): HrxSortRecord[] {
+    const text = sections.get('sorts.json');
+    return text === undefined ? [] : parseSortRecords(text);
+}
+
+function drawingPayloadFrom(sections: Map<string, string>): unknown {
+    const text = sections.get('drawings.json');
+    return text === undefined ? { drawings: [] } : parseJsonSection(text, 'drawings.json');
+}
+
 function parseStructureRecords(text: string): HrxStructureRecord[] {
     const parsed = parseJsonSection(text, 'structures.json');
     if (!Array.isArray(parsed)) {
@@ -330,21 +340,13 @@ export function analyseHrxArchive(
     const uiMode = options.ui === true;
     const sections = parseHrx(text).sections;
 
-    const sortsJson = sections.get('sorts.json');
-    const drawingsJson = sections.get('drawings.json');
-    if (sortsJson === undefined) {
-        throw new Error('Consistency Check Failed: HRX archive has no sorts.json section.');
-    }
-    if (drawingsJson === undefined) {
-        throw new Error('Consistency Check Failed: HRX archive has no drawings.json section.');
-    }
     const structuresJson = sections.get('structures.json');
     const structureRecords = structuresJson !== undefined
         ? parseStructureRecords(structuresJson)
         : [];
 
-    const sortRecords = parseSortRecords(sortsJson);
-    const drawingPayload = parseJsonSection(drawingsJson, 'drawings.json');
+    const sortRecords = sortRecordsFrom(sections);
+    const drawingPayload = drawingPayloadFrom(sections);
     const importedSortSources = sortSourcesFrom(sections);
 
     const existingModules = sortStore.getAllModuleSources();
@@ -612,7 +614,7 @@ export function applyHrxImportPlan(
     }
 
     const sections = parseHrx(text).sections;
-    const records = parseSortRecords(sections.get('sorts.json')!);
+    const records = sortRecordsFrom(sections);
     const recordByName = new Map(records.map(record => [record.name, record]));
     const sortSources = sortSourcesFrom(sections);
 
@@ -678,8 +680,7 @@ export function applyHrxImportPlan(
         }
     }
 
-    const drawingsPayload = parseJsonSection(sections.get('drawings.json')!, 'drawings.json');
-    const importedDrawings = importedDrawingList(drawingsPayload);
+    const importedDrawings = importedDrawingList(drawingPayloadFrom(sections));
     const drawings: HrxLoadResult['drawings'] = [];
     importedDrawings.forEach((parsed, index) => {
         const row = plan.drawings[index];
