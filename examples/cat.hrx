@@ -1,0 +1,6 @@
+<===> structures.json
+[
+{ "name": "category",
+  "rules": ["Assoc", "Comp"]
+}
+]

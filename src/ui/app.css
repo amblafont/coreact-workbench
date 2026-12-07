@@ -85,6 +85,31 @@ body {
 .rules-header .rocq-rec-btn {
     margin-left: auto;
 }
+.proof-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+}
+.proof-controls .rocq-rec-btn {
+    margin-left: 0;
+}
+.layer-btn.proof-undo-btn {
+    background-color: #7f8c8d;
+    color: #fff;
+    border-color: #6b7879;
+    font-weight: bold;
+    font-size: 0.9rem;
+    line-height: 1;
+}
+.layer-btn.proof-undo-btn:not(:disabled):hover {
+    background-color: #626e6f;
+}
+.layer-btn.proof-undo-btn:disabled {
+    background-color: #d5d8dc;
+    color: #7f8c8d;
+    cursor: not-allowed;
+}
 .rules-filter {
     padding: 8px 10px;
     background-color: #f8f9fa;
@@ -578,6 +603,19 @@ body {
 .hide-btn .eye-icon {
     display: block;
 }
+.sort-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+.tree-node.artefact-hidden > .node-header {
+    opacity: 0.65;
+    background-color: #f2f2f2;
+}
+.tree-node.artefact-hidden > .node-header .node-label {
+    text-decoration: line-through;
+    text-decoration-color: #999;
+}
 .layer-color-input {
     width: 18px;
     height: 18px;
@@ -659,6 +697,77 @@ body {
 .move-btn.disabled {
     opacity: 0;
     pointer-events: none;
+}
+
+/* Inline equality merge selection, opened from the equality node's merge button. */
+.eq-merge-panel {
+    margin: 4px 0 6px 20px;
+    padding: 8px;
+    border: 1px solid #d7bde2;
+    border-radius: 4px;
+    background-color: #f9f4fc;
+    font-size: 0.8rem;
+}
+.eq-merge-title {
+    font-weight: bold;
+    color: #6c3483;
+}
+.eq-merge-hint {
+    margin: 2px 0 6px;
+    color: #777;
+    font-size: 0.75rem;
+}
+.eq-merge-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 0;
+}
+.eq-merge-label {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.eq-merge-label.incompatible {
+    color: #c0392b;
+    text-decoration: line-through;
+}
+.eq-merge-keep {
+    color: #666;
+    font-size: 0.72rem;
+    cursor: pointer;
+}
+.eq-merge-error {
+    margin-top: 5px;
+    color: #c0392b;
+    font-size: 0.75rem;
+}
+.eq-merge-actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 7px;
+}
+.eq-merge-actions button {
+    flex: 1;
+    border: none;
+    border-radius: 3px;
+    padding: 4px 8px;
+    cursor: pointer;
+    font-size: 0.78rem;
+}
+.eq-merge-cancel {
+    background-color: #e5e7e9;
+    color: #333;
+}
+.eq-merge-confirm {
+    background-color: #8e44ad;
+    color: white;
+}
+.eq-merge-confirm:disabled {
+    background-color: #d2b4de;
+    cursor: not-allowed;
 }
 .drawing-row:hover .move-btn:not(.disabled) {
     opacity: 1;
@@ -1046,13 +1155,26 @@ body {
     background-color: #fbfcfd;
     border-color: #dee2e6;
 }
-.gen-reverse-btn {
+.reversible-checkbox-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     border-color: #16a085;
     color: #16a085;
 }
-.gen-reverse-btn:hover {
+.reversible-checkbox-label input {
+    margin: 0;
+}
+.reversible-badge {
+    font-size: 0.7em;
+    font-weight: bold;
     background-color: #16a085;
     color: white;
+    padding: 2px 5px;
+    border-radius: 3px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-left: 4px;
 }
 .rule-app-name .first-order-badge {
     margin-left: 6px;
@@ -1108,6 +1230,19 @@ body {
 .form-group.position input {
     flex: 1;
     width: 0;
+}
+.duplicate-dep-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 3px 0;
+    font-size: 0.82rem;
+    color: #333;
+    cursor: pointer;
+}
+.duplicate-dep-option input[type="checkbox"] {
+    margin: 2px 0 0 0;
+    flex: none;
 }
 .pick-btn, .pick-dep-btn {
     padding: 4px 8px;
@@ -1281,6 +1416,25 @@ body {
 .menu-header-actions #load-script-btn {
     background-color: #3498db;
     color: white;
+}
+.structure-selector {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 8px;
+}
+.structure-selector label {
+    font-size: 0.75rem;
+    color: #555;
+}
+.structure-selector select {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 5px 6px;
+    border: 1px solid #ccc;
+    border-radius: 3px;
+    font-family: inherit;
+    font-size: 0.8rem;
 }
 .artefacts-header {
     display: flex;

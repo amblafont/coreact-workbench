@@ -1,3 +1,4 @@
+import { generateFirstOrderReverseRules, reverseRuleEntryName } from "./index.svelte.ts";
 import type { Artefact, Drawing, Layer, SortDefinition, SortStore } from "./index.svelte.ts";
 
 export interface RocqDrawingRef {
@@ -91,7 +92,10 @@ export const SUBST_ALL_TACTIC = `Ltac subst_all1 :=
 
 export const SUBST_ALL_LTAC2 = `Ltac2 subst_all () := ltac1:(subst_all1).`;
 
-export const INTROS_SIGMA_TACTIC = `Ltac2 intros_sigma () := repeat (intros; subst_all ()).`;
+// Deprecated: generated proofs should use `intros_sigma_named`.
+// Kept only for legacy scripts; it may be removed once every caller has migrated.
+export const INTROS_SIGMA_TACTIC = `(* Deprecated: use intros_sigma_named instead. *)
+Ltac2 intros_sigma () := repeat (intros; subst_all ()).`;
 
 export const SUBST_ALL_IN_TACTIC = `Tactic Notation "subst_all_in"  uconstr(B)  :=
   subst_all1;  exact B.`;
@@ -117,7 +121,7 @@ Ltac2 rec destruct_sigma_tac (t : constr) (l : Std.intro_pattern list) :=
   | xi :: q =>
       let x := generate_name xi in
       let h := Fresh.in_goal @destruct in
-      destruct $t as [$x $h];
+      edestruct $t as [$x $h];
       subst_all ();
       (* try because if h was an equality, subst_all already removed it *)
       try (destruct_sigma_tac (Control.hyp h) q;      
@@ -125,8 +129,22 @@ Ltac2 rec destruct_sigma_tac (t : constr) (l : Std.intro_pattern list) :=
   end.
 
 Ltac2 Notation "destruct_sigma"
-    t(constr) "as" l(list1(intropattern)) :=
-  destruct_sigma_tac t l. `;
+    t(thunk(open_constr)) "as" l(list1(intropattern)) :=
+  Control.unshelve (fun () => destruct_sigma_tac (t ()) l). `;
+
+export const INTROS_SIGMA_NAMED_TACTIC = `Ltac2 rec intros_sigma_named_tac (l : Std.intro_pattern list) :=
+  match l with
+  | [] => ()
+  | xi :: q =>
+      (* '_' gets a fresh name, which subst_all is expected to remove *)
+      let x := generate_name xi in
+      intro $x;
+      subst_all ();
+      intros_sigma_named_tac q
+  end.
+
+Ltac2 Notation "intros_sigma_named" l(list0(intropattern)) :=
+  intros_sigma_named_tac l. `;
 
 function getSort(sortStore: SortStore, name: string): SortDefinition {
     const def = sortStore.getSort(name);
@@ -803,6 +821,8 @@ export function exportDrawingsToRocq(drawings: Array<{ name: string; drawing: Dr
     lines.push("");
     lines.push(DESTRUCT_SIGMA_TACTIC);
     lines.push("");
+    lines.push(INTROS_SIGMA_NAMED_TACTIC);
+    lines.push("");
     lines.push("");
 
     for (const sortName of sortStore.getSortNames()) {
@@ -818,14 +838,34 @@ export function exportDrawingsToRocq(drawings: Array<{ name: string; drawing: Dr
         const proof = ref.drawing.rocqProof;
         if (proof && proof.trim()) {
             lines.push(proof.trim());
-            continue;
+        } else {
+            const registry = newExportRegistry(sortStore);
+            const info = ruleTypeInfo(ref.drawing, ref.name, sortStore, registry, { reserveParam: true, includePremises: true });
+            if (!info.paramName) {
+                throw new Error(`Consistency Check Failed: Rule drawing '${ref.name}' has no rule parameter.`);
+            }
+            lines.push(`Parameter ${info.paramName} : ${info.type}.`);
         }
-        const registry = newExportRegistry(sortStore);
-        const info = ruleTypeInfo(ref.drawing, ref.name, sortStore, registry, { reserveParam: true, includePremises: true });
-        if (!info.paramName) {
-            throw new Error(`Consistency Check Failed: Rule drawing '${ref.name}' has no rule parameter.`);
+
+        // A reversible rule's reverse rules are new axioms in their own
+        // right (see `generateFirstOrderReverseRules`), not something derived
+        // from the rule's own parameter above, so they get their own
+        // admitted Parameter whenever the rule they were generated from is
+        // exported, whether or not a recorded proof actually applies one.
+        if (ref.drawing.isReversible) {
+            for (const result of generateFirstOrderReverseRules(ref.drawing)) {
+                const reverseName = reverseRuleEntryName(ref.name, result.premiseName);
+                const reverseRegistry = newExportRegistry(sortStore);
+                const reverseInfo = ruleTypeInfo(result.drawing, reverseName, sortStore, reverseRegistry, {
+                    reserveParam: true,
+                    includePremises: true
+                });
+                if (!reverseInfo.paramName) {
+                    throw new Error(`Consistency Check Failed: Reverse rule '${reverseName}' has no rule parameter.`);
+                }
+                lines.push(`Parameter ${reverseInfo.paramName} : ${reverseInfo.type}.`);
+            }
         }
-        lines.push(`Parameter ${info.paramName} : ${info.type}.`);
     }
 
     return lines.join("\n") + "\n";
@@ -838,6 +878,93 @@ export interface DrawingExportNames {
     fieldNames: Map<string, string>;
     equalityFieldNames: Map<string, string[]>;
     model: DrawingModel;
+}
+
+export interface FieldNameSnapshot {
+    fieldNames: Map<string, string>;
+    equalityFieldNames: Map<string, string[]>;
+}
+
+export interface FieldRename {
+    from: string;
+    to: string;
+}
+
+export function fieldNameSnapshot(names: DrawingExportNames): FieldNameSnapshot {
+    return {
+        fieldNames: new Map(names.fieldNames),
+        equalityFieldNames: new Map(
+            [...names.equalityFieldNames].map(([id, fieldNames]) => [id, [...fieldNames]])
+        )
+    };
+}
+
+/**
+ * Plan the `rename` lines that move the proof's binders from the names in
+ * `before` to the names in `after`. Every field name is a binder the script
+ * already holds, so a rename is only legal once its target is free. A merge
+ * additionally leaves the removed artefact's binder in the script even though
+ * it is gone from the export registry, hence the initial move aside. Batched
+ * label edits can form cycles, which are broken with a temporary name.
+ */
+export function planFieldRenames(
+    before: FieldNameSnapshot,
+    after: FieldNameSnapshot,
+    removedId?: string
+): FieldRename[] {
+    const occupied = new Set<string>(before.fieldNames.values());
+    for (const names of before.equalityFieldNames.values()) {
+        for (const name of names) {
+            occupied.add(name);
+        }
+    }
+
+    const pending: FieldRename[] = [];
+    for (const [id, to] of after.fieldNames) {
+        const from = before.fieldNames.get(id);
+        if (from && from !== to) {
+            pending.push({ from, to });
+        }
+    }
+
+    const renames: FieldRename[] = [];
+    const removedName = removedId ? before.fieldNames.get(removedId) : undefined;
+    if (removedName && pending.some(rename => rename.to === removedName)) {
+        const aside = new NameRegistry(occupied).unique("Hmerged");
+        renames.push({ from: removedName, to: aside });
+        occupied.delete(removedName);
+        occupied.add(aside);
+    }
+
+    while (pending.length > 0) {
+        const freeIndex = pending.findIndex(rename => !occupied.has(rename.to));
+        if (freeIndex !== -1) {
+            const [rename] = pending.splice(freeIndex, 1);
+            renames.push(rename);
+            occupied.delete(rename.from);
+            occupied.add(rename.to);
+            continue;
+        }
+
+        // Every target is occupied by another binder that is itself moving, so
+        // the pending renames contain a cycle. Move one source aside to free its
+        // name, then continue with the remaining acyclic renames.
+        const cycleIndex = pending.findIndex(rename =>
+            occupied.has(rename.from) &&
+            pending.some(other => other !== rename && other.to === rename.from)
+        );
+        if (cycleIndex === -1) {
+            break;
+        }
+        const rename = pending[cycleIndex];
+        const aside = new NameRegistry(occupied).unique("Hrenamed");
+        renames.push({ from: rename.from, to: aside });
+        occupied.delete(rename.from);
+        occupied.add(aside);
+        rename.from = aside;
+    }
+
+    return renames;
 }
 
 export function drawingExportNames(drawing: Drawing, name: string, sortStore: SortStore): DrawingExportNames {

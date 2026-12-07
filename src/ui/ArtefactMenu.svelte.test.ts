@@ -3,9 +3,11 @@ import { flushSync, mount, unmount } from 'svelte';
 import ArtefactMenu from './ArtefactMenu.svelte';
 import {
     drawingStore,
+    equalityChildren,
     getDrawing,
     isSortConstructible,
     resetInteractionState,
+    setSelectedStructure,
     sortFilterMatches,
     sortStore,
     startDraftForSort,
@@ -13,7 +15,7 @@ import {
     ui
 } from './store.svelte.ts';
 import { registerDefaultSorts } from '../demo/buildDemo';
-import { makeEdge, makeVertex } from '../demo/helpers';
+import { makeDrawing, makeEdge, makeVertex } from '../demo/helpers';
 
 describe('artefact menu sort filter', () => {
     let component: ReturnType<typeof mount> | undefined;
@@ -47,7 +49,7 @@ describe('artefact menu sort filter', () => {
     }
 
     function sortHeaders(): string[] {
-        return [...document.querySelectorAll('h3 > span')]
+        return [...document.querySelectorAll('h3 > span:first-child')]
             .map(span => (span.textContent ?? '').replace(/\s*\(\d+\)$/, ''));
     }
 
@@ -58,6 +60,7 @@ describe('artefact menu sort filter', () => {
         resetInteractionState();
         ui.artefactSortFilter = '*';
         ui.constructibleSortsOnly = true;
+        ui.selectedStructure = null;
     });
 
     afterEach(() => {
@@ -69,6 +72,7 @@ describe('artefact menu sort filter', () => {
         resetInteractionState();
         ui.artefactSortFilter = '*';
         ui.constructibleSortsOnly = true;
+        ui.selectedStructure = null;
     });
 
     it('starts with "*" and shows only sorts used by the drawing when cleared', () => {
@@ -133,6 +137,27 @@ describe('artefact menu sort filter', () => {
         expect(sortHeaders()).toEqual(sortStore.getAllSorts().map(sort => sort.name));
     });
 
+    it('limits the sort list to the selected structure', () => {
+        const axiom = makeDrawing();
+        const v0 = makeVertex(axiom, 'rv0');
+        const v1 = makeVertex(axiom, 'rv1');
+        makeEdge(axiom, 're', v0, v1);
+        axiom.addLayer('conclusion', 'Conclusion', 'root');
+        axiom.setIsRule(true);
+        drawingStore.addDrawing('EdgesAxiom', axiom);
+        drawingStore.setStructure('Edges', ['EdgesAxiom']);
+
+        buildDrawing();
+        render();
+        setConstructibleOnly(false);
+        expect(sortHeaders()).toContain('Triangle');
+
+        setSelectedStructure('Edges');
+        flushSync();
+
+        expect(sortHeaders()).toEqual(['Equality', 'Vertex', 'Edge']);
+    });
+
     it('matches sort names by case-insensitive substring, including unused sorts', () => {
         buildDrawing();
         render();
@@ -179,6 +204,124 @@ describe('artefact menu sort filter', () => {
         typeInSortFilter('Square');
 
         expect(sortHeaders()).toEqual(['Equality', 'Vertex']);
+    });
+});
+
+describe('equality merge panel', () => {
+    let component: ReturnType<typeof mount> | undefined;
+
+    function render(): void {
+        component = mount(ArtefactMenu, { target: document.body });
+        flushSync();
+    }
+
+    function makeVertices(...labels: string[]): ReturnType<ReturnType<typeof getDrawing>['newArtefact']>[] {
+        return labels.map(label => getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label }, 'root'));
+    }
+
+    function openPanel(): void {
+        const button = document.querySelector<HTMLElement>('[title="Merge equalised artefacts"]');
+        expect(button).not.toBeNull();
+        button!.click();
+        flushSync();
+    }
+
+    function rows(): HTMLLabelElement[] {
+        return [...document.querySelectorAll<HTMLLabelElement>('.eq-merge-row')];
+    }
+
+    beforeEach(() => {
+        registerDefaultSorts(sortStore);
+        drawingStore.clear();
+        getDrawing().clear(true);
+        resetInteractionState();
+        ui.artefactSortFilter = '*';
+        ui.constructibleSortsOnly = true;
+        ui.toasts = [];
+    });
+
+    afterEach(() => {
+        if (component) {
+            unmount(component);
+            component = undefined;
+        }
+        document.body.innerHTML = '';
+        resetInteractionState();
+        ui.artefactSortFilter = '*';
+        ui.constructibleSortsOnly = true;
+        ui.toasts = [];
+    });
+
+    it('opens a checklist for two dependencies and lets the user keep either one', () => {
+        const [v0, v1] = makeVertices('v0', 'v1');
+        getDrawing().newEqualityArtefact([v0, v1], 'root');
+        render();
+
+        openPanel();
+
+        expect(document.querySelector('.eq-merge-panel')).not.toBeNull();
+        expect(rows()).toHaveLength(2);
+        expect(ui.equalityMergeSurvivor).toBe(v0.id);
+
+        const radio = rows()[1].querySelector<HTMLInputElement>('input[type="radio"]')!;
+        radio.checked = true;
+        radio.dispatchEvent(new Event('change', { bubbles: true }));
+        flushSync();
+        expect(ui.equalityMergeSurvivor).toBe(v1.id);
+
+        const merge = document.querySelector<HTMLButtonElement>('.eq-merge-confirm')!;
+        expect(merge.disabled).toBe(false);
+        merge.click();
+        flushSync();
+
+        expect(getDrawing().getArtefacts()).not.toContain(v0);
+        expect(getDrawing().getArtefacts()).toContain(v1);
+        expect(document.querySelector('.eq-merge-panel')).toBeNull();
+    });
+
+    it('shows all dependencies for more than two and merges only the checked ones', () => {
+        const [v0, v1, v2] = makeVertices('v0', 'v1', 'v2');
+        const eq = getDrawing().newEqualityArtefact([v0, v1, v2], 'root');
+        render();
+
+        openPanel();
+
+        expect(rows()).toHaveLength(3);
+        expect(ui.equalityMergeSelection.size).toBe(3);
+
+        rows()[2].querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+        flushSync();
+
+        expect(ui.equalityMergeSelection.has(v2.id)).toBe(false);
+        expect(rows()[2].querySelector<HTMLInputElement>('input[type="radio"]')!.disabled).toBe(true);
+
+        const merge = document.querySelector<HTMLButtonElement>('.eq-merge-confirm')!;
+        expect(merge.disabled).toBe(false);
+        merge.click();
+        flushSync();
+
+        expect(getDrawing().getArtefacts()).not.toContain(v1);
+        expect(getDrawing().getArtefacts()).toContain(v2);
+        expect(equalityChildren(eq).map(a => a.data.label).sort()).toEqual(['v1, v0', 'v2']);
+    });
+
+    it('disables merging and explains why when the checked dependencies differ', () => {
+        const v0 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
+        const v0Alt = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v0Alt' }, 'root');
+        const v1 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
+        getDrawing().newEqualityArtefact([v0, v0Alt], 'root');
+        const e0 = getDrawing().newArtefact('Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e0' }, 'root');
+        const e0Alt = getDrawing().newArtefact('Edge', { source: v0Alt, target: v1 }, { width: 2, bend: 0, label: 'e0Alt' }, 'root');
+        getDrawing().newEqualityArtefact([e0, e0Alt], 'root');
+        render();
+
+        // Open the edge equality's panel, not the vertex equality's one.
+        const panels = document.querySelectorAll<HTMLElement>('[title="Merge equalised artefacts"]');
+        panels[1].click();
+        flushSync();
+
+        expect(document.querySelector('.eq-merge-error')?.textContent).toContain('dependencies differ');
+        expect(document.querySelector<HTMLButtonElement>('.eq-merge-confirm')!.disabled).toBe(true);
     });
 });
 

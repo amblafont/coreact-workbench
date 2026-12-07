@@ -14,8 +14,21 @@
         persistPanelWidths,
         unmarkInvalidRules,
         toggleProofRecording,
-        pendingProofCount
+        canUndoProofStep,
+        undoProofStep,
+        pendingProofCount,
+        structureNames,
+        setSelectedStructure
     } from './store.svelte.ts';
+
+    // Drop a selection whose structure disappeared (for example after the
+    // workspace is cleared or a structure is renamed by an import).
+    $effect(() => {
+        const names = structureNames();
+        if (ui.selectedStructure !== null && !names.includes(ui.selectedStructure)) {
+            ui.selectedStructure = null;
+        }
+    });
 
     const LEFT_MIN = 180;
     const LEFT_MAX = 480;
@@ -42,6 +55,23 @@
     <div id="menu" style:width={`${ui.leftPanelWidth}px`}>
         <div class="menu-header">
             <h2>Layers & Artefacts</h2>
+        </div>
+
+        <div class="structure-selector">
+            <label for="structure-select">Structure</label>
+            <select
+                id="structure-select"
+                value={ui.selectedStructure ?? ''}
+                onchange={(event) => {
+                    const value = (event.currentTarget as HTMLSelectElement).value;
+                    setSelectedStructure(value || null);
+                }}
+            >
+                <option value="">All (no structure)</option>
+                {#each structureNames() as name (name)}
+                    <option value={name}>{name}</option>
+                {/each}
+            </select>
         </div>
 
         <DrawingsStorePanel />
@@ -86,13 +116,24 @@
                     ></button>
                     <h2>Applicable Rules</h2>
                 </div>
-                <button
-                    class="layer-btn rocq-rec-btn"
-                    title="Start or stop proof recording for the active drawing"
-                    onclick={toggleProofRecording}
-                >
-                    {ui.recordingActive ? (pendingProofCount() > 0 ? `Stop Proof (${pendingProofCount()} pending)` : 'Stop Proof') : 'Start Proof'}
-                </button>
+                <div class="proof-controls">
+                    <button
+                        class="layer-btn proof-undo-btn"
+                        title="Undo the last proof step"
+                        aria-label="Undo the last proof step"
+                        disabled={!ui.recordingActive || !canUndoProofStep()}
+                        onclick={() => { undoProofStep(); }}
+                    >
+                        ↶
+                    </button>
+                    <button
+                        class="layer-btn rocq-rec-btn"
+                        title="Start or stop proof recording for the active drawing"
+                        onclick={toggleProofRecording}
+                    >
+                        {ui.recordingActive ? (pendingProofCount() > 0 ? `Stop Proof (${pendingProofCount()} pending)` : 'Stop Proof') : 'Start Proof'}
+                    </button>
+                </div>
             </div>
             {#if !ui.rulesPanelCollapsed}
                 <div id="rules-content">

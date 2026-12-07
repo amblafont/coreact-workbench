@@ -1,6 +1,8 @@
 import type { D3Context } from './types';
 import type { HrxModuleSource } from './hrx/moduleRuntime';
 import { SvelteMap } from 'svelte/reactivity';
+import { normalizeProofTrace, proofTracesEqual } from './proof_trace';
+import type { ProofTrace } from './proof_trace';
 
 export interface SliderAttribute {
     type: "slider";
@@ -413,6 +415,7 @@ export class Artefact {
     public data = $state<Record<string, any>>({});
     protected drawFunction: (data: any, context: D3Context) => D3Context | null;
     public layerId = $state<string>('root');
+    public visible = $state(true);
 
     constructor(
         id: string,
@@ -420,7 +423,8 @@ export class Artefact {
         dependencies: Record<string, Artefact>,
         data: Record<string, any>,
         drawFunction: (data: any, context: D3Context) => D3Context | null,
-        layerId: string = "root"
+        layerId: string = "root",
+        visible: boolean = true
     ) {
         this.id = id;
         this.sortName = sortName;
@@ -428,6 +432,7 @@ export class Artefact {
         this.data = data;
         this.drawFunction = drawFunction;
         this.layerId = layerId;
+        this.visible = visible;
     }
 
     getResolvedData(
@@ -494,13 +499,14 @@ export class EqualityArtefact extends Artefact {
         id: string,
         children: Artefact[],
         data: Record<string, any> = {},
-        layerId: string = "root"
+        layerId: string = "root",
+        visible: boolean = true
     ) {
         const deps: Record<string, Artefact> = {};
         children.forEach((child, idx) => {
             deps[`${idx}`] = child;
         });
-        super(id, "Equality", deps, data, () => null, layerId);
+        super(id, "Equality", deps, data, () => null, layerId, visible);
         this.children = [...children];
     }
 
@@ -592,7 +598,9 @@ export class Drawing {
     private layers = new SvelteMap<string, Layer>();
     private focusedLayerId = $state<string | null>(null);
     private ruleFlag = $state(false);
+    private reversibleFlag = $state(false);
     private rocqProofStr = $state<string | null>(null);
+    private proofTraceStr = $state<ProofTrace | null>(null);
     private nextArtefactId: number = 1;
     private nextLayerId: number = 1;
 
@@ -611,8 +619,33 @@ export class Drawing {
             if (!check.isRule) {
                 throw new Error(`Consistency Check Failed: Drawing cannot be marked as a rule: ${check.reason}`);
             }
+        } else {
+            // Reversibility only makes sense for a rule: dropping the rule
+            // marking drops it too, so the flag can never outlive it.
+            this.reversibleFlag = false;
         }
         this.ruleFlag = isRule;
+    }
+
+    /**
+     * Whether this second-order rule's reverse rules (see
+     * `generateFirstOrderReverseRules`) may be applied implicitly, without
+     * being generated and stored as their own drawings.
+     */
+    public get isReversible(): boolean {
+        return this.reversibleFlag;
+    }
+
+    public setIsReversible(isReversible: boolean): void {
+        if (isReversible) {
+            if (!this.ruleFlag) {
+                throw new Error("Consistency Check Failed: Drawing cannot be marked reversible: it is not marked as a rule.");
+            }
+            // Throws with a precise reason when the rule cannot produce a
+            // reverse rule for each of its premise layers.
+            generateFirstOrderReverseRules(this);
+        }
+        this.reversibleFlag = isReversible;
     }
 
     public get rocqProof(): string | null {
@@ -621,6 +654,14 @@ export class Drawing {
 
     public setRocqProof(proof: string | null): void {
         this.rocqProofStr = proof;
+    }
+
+    public get proofTrace(): ProofTrace | null {
+        return this.proofTraceStr;
+    }
+
+    public setProofTrace(trace: ProofTrace | null): void {
+        this.proofTraceStr = trace;
     }
 
     public checkRuleConditions(): { isRule: boolean; reason?: string } {
@@ -663,12 +704,111 @@ export class Drawing {
             }
         }
 
-        // Order pattern artefacts by sort so that dependencies within the pattern come
-        // first: a sort is always declared after the sorts it depends on.
         const patternSet = new Set<Artefact>(pattern);
-        const ordered = orderPatternBySort(pattern, sortRankMap(this.sortStore));
-
+        const sortRank = sortRankMap(this.sortStore);
         const assignment = new Map<Artefact, Artefact>();
+
+        // Every equality check below happens at the same layer. Build the
+        // adjacency graph once instead of rebuilding it inside areEqual() for
+        // every candidate and every dependency.
+        const equalityAdjacency = buildEqualityAdjacency(this, parentId);
+        const areEqual = (a: Artefact, b: Artefact): boolean => isEqualityConnected(equalityAdjacency, a, b);
+        const matchesExpected = (candidate: Artefact, expected: Artefact): boolean =>
+            candidate === expected || areEqual(candidate, expected);
+
+        const candidatesBySort = new Map<string, Artefact[]>();
+        for (const cand of parentArtefacts) {
+            let list = candidatesBySort.get(cand.sortName);
+            if (!list) {
+                list = [];
+                candidatesBySort.set(cand.sortName, list);
+            }
+            list.push(cand);
+        }
+        const candidatesOf = (a: Artefact): Artefact[] => candidatesBySort.get(a.sortName) ?? [];
+
+        interface EquationEndpoint { pattern: Artefact; path: string[] }
+        interface EquationCheck { endpoints: EquationEndpoint[] | null }
+        const equationChecks = new Map<Artefact, EquationCheck[]>();
+        for (const a of pattern) {
+            const def = this.sortStore.getSort(a.sortName);
+            if (!def || def.equations.length === 0) continue;
+
+            const checks: EquationCheck[] = def.equations.map(equation => {
+                const endpoints: EquationEndpoint[] = [];
+                for (const path of equation.paths) {
+                    const endpoint = tryResolveDependencyPath(a, path);
+                    if (!endpoint) return { endpoints: null };
+                    endpoints.push({ pattern: endpoint, path });
+                }
+                return { endpoints };
+            });
+            equationChecks.set(a, checks);
+        }
+
+        const checkSortEquations = (
+            a: Artefact,
+            cand: Artefact,
+            images: Map<Artefact, Artefact>,
+            partial: boolean
+        ): boolean => {
+            for (const check of equationChecks.get(a) ?? []) {
+                if (!check.endpoints) return false;
+                const hosts = check.endpoints.map(endpoint => tryResolveDependencyPath(cand, endpoint.path));
+                if (hosts.some(host => host === undefined)) return false;
+
+                const values = check.endpoints.map(endpoint =>
+                    patternSet.has(endpoint.pattern) ? images.get(endpoint.pattern) : endpoint.pattern
+                );
+                // A pattern endpoint may be assigned after the artefact whose
+                // equation mentions it; its image is checked when that endpoint
+                // is assigned and again at the leaf.
+                if (values.some(value => value === undefined)) {
+                    if (!partial) return false;
+                    continue;
+                }
+
+                const firstHost = hosts[0]!;
+                const firstValue = values[0]!;
+                if (!areEqual(firstHost, firstValue)) return false;
+                for (let i = 1; i < hosts.length; i++) {
+                    if (!areEqual(firstHost, hosts[i]!) || !areEqual(firstValue, values[i]!)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        };
+
+        // When a dependent artefact is assigned before one of the artefacts it
+        // refers to, remember where that reference's image must land.
+        interface ForwardConstraint { expected: Artefact }
+        const constraints = new Map<Artefact, ForwardConstraint[]>();
+
+        const candidateIsAllowed = (a: Artefact, cand: Artefact): boolean => {
+            for (const constraint of constraints.get(a) ?? []) {
+                if (!matchesExpected(cand, constraint.expected)) return false;
+            }
+            for (const [key, dep] of Object.entries(a.dependencies)) {
+                const hostDep = cand.dependencies[key];
+                if (hostDep === undefined) return false;
+                if (patternSet.has(dep)) {
+                    const image = assignment.get(dep);
+                    if (image !== undefined && !matchesExpected(hostDep, image)) return false;
+                } else if (!matchesExpected(hostDep, dep)) {
+                    return false;
+                }
+            }
+            return checkSortEquations(a, cand, assignment, true);
+        };
+
+        const feasibleChoices = (a: Artefact): Artefact[] => {
+            const choices: Artefact[] = [];
+            for (const cand of candidatesOf(a)) {
+                if (candidateIsAllowed(a, cand)) choices.push(cand);
+            }
+            return choices;
+        };
 
         const checkEqualityConstraints = (): boolean => {
             for (const c of equalityConstraints) {
@@ -679,79 +819,82 @@ export class Drawing {
                     imgs.push(img);
                 }
                 for (let i = 1; i < imgs.length; i++) {
-                    if (!this.areEqual(imgs[0], imgs[i], parentId)) {
-                        return false;
-                    }
+                    if (!areEqual(imgs[0], imgs[i])) return false;
                 }
+            }
+            for (const [a, cand] of assignment) {
+                if (!checkSortEquations(a, cand, assignment, false)) return false;
             }
             return true;
         };
 
-        const backtrack = (i: number): boolean => {
-            if (i === ordered.length) {
-                return checkEqualityConstraints();
+        const backtrack = (): boolean => {
+            // Most-constrained-first: assigning scarce, highly constraining
+            // artefacts early prunes whole branches at once.
+            let next: Artefact | null = null;
+            let nextChoices: Artefact[] = [];
+            let bestSize = Infinity;
+            let bestScore = -Infinity;
+            for (const a of pattern) {
+                if (assignment.has(a)) continue;
+                const choices = feasibleChoices(a);
+                if (choices.length === 0) return false;
+                let depCount = 0;
+                for (const dep of Object.values(a.dependencies)) {
+                    if (patternSet.has(dep)) depCount++;
+                }
+                const score = depCount * 100000 + (sortRank.get(a.sortName) ?? -1);
+                if (choices.length < bestSize || (choices.length === bestSize && score > bestScore)) {
+                    bestSize = choices.length;
+                    bestScore = score;
+                    next = a;
+                    nextChoices = choices;
+                }
             }
 
-            const a = ordered[i];
-            for (const cand of parentArtefacts) {
-                if (cand.sortName !== a.sortName) continue;
+            if (!next) return checkEqualityConstraints();
 
-                let ok = true;
-                for (const [k, dep] of Object.entries(a.dependencies)) {
-                    const hostDep = cand.dependencies[k];
-                    if (hostDep === undefined) {
-                        ok = false;
-                        break;
-                    }
-                    const expected = patternSet.has(dep) ? assignment.get(dep) : dep;
-                    if (expected === undefined) {
-                        ok = false;
-                        break;
-                    }
-                    if (hostDep !== expected && !this.areEqual(hostDep, expected, parentId)) {
-                        ok = false;
-                        break;
-                    }
+            const a = next;
+            for (const cand of nextChoices) {
+                const added: Array<{ dep: Artefact; constraint: ForwardConstraint }> = [];
+                for (const [key, dep] of Object.entries(a.dependencies)) {
+                    if (!patternSet.has(dep) || assignment.has(dep)) continue;
+                    const hostDep = cand.dependencies[key];
+                    if (!hostDep) continue;
+                    const constraint: ForwardConstraint = { expected: hostDep };
+                    const list = constraints.get(dep) ?? [];
+                    list.push(constraint);
+                    constraints.set(dep, list);
+                    added.push({ dep, constraint });
                 }
-                if (!ok) continue;
-
-                const sortDef = this.sortStore.getSort(a.sortName);
-                for (const equation of sortDef?.equations ?? []) {
-                    const endpoints = equation.paths.map(path => tryResolveDependencyPath(a, path));
-                    const hosts = equation.paths.map(path => tryResolveDependencyPath(cand, path));
-                    if (endpoints.some(endpoint => endpoint === undefined) || hosts.some(host => host === undefined)) {
-                        ok = false;
-                        break;
-                    }
-                    const values = endpoints.map(endpoint =>
-                        endpoint && patternSet.has(endpoint) ? assignment.get(endpoint) : endpoint
-                    );
-                    if (values.some(value => value === undefined)) {
-                        ok = false;
-                        break;
-                    }
-                    for (let i = 1; i < values.length; i++) {
-                        if (!this.areEqual(hosts[0]!, values[0]!, parentId)
-                            || !this.areEqual(hosts[0]!, hosts[i]!, parentId)
-                            || !this.areEqual(values[0]!, values[i]!, parentId)) {
-                            ok = false;
-                            break;
-                        }
-                    }
-                    if (!ok) break;
+                for (const check of equationChecks.get(a) ?? []) {
+                    if (!check.endpoints) continue;
+                    const hosts = check.endpoints.map(endpoint => tryResolveDependencyPath(cand, endpoint.path));
+                    check.endpoints.forEach((endpoint, index) => {
+                        if (!patternSet.has(endpoint.pattern) || assignment.has(endpoint.pattern)) return;
+                        const host = hosts[index];
+                        if (!host) return;
+                        const constraint: ForwardConstraint = { expected: host };
+                        const list = constraints.get(endpoint.pattern) ?? [];
+                        list.push(constraint);
+                        constraints.set(endpoint.pattern, list);
+                        added.push({ dep: endpoint.pattern, constraint });
+                    });
                 }
-                if (!ok) continue;
 
                 assignment.set(a, cand);
-                if (backtrack(i + 1)) {
-                    return true;
-                }
+                if (backtrack()) return true;
                 assignment.delete(a);
+                for (const { dep, constraint } of added) {
+                    const list = constraints.get(dep)!;
+                    const index = list.indexOf(constraint);
+                    if (index >= 0) list.splice(index, 1);
+                }
             }
             return false;
         };
 
-        if (backtrack(0)) {
+        if (backtrack()) {
             return { provable: true, match: new Map(assignment) };
         }
 
@@ -1209,9 +1352,10 @@ export class Drawing {
     public addEqualityArtefactUnchecked(
         children: Artefact[],
         layerId: string,
-        data: Record<string, any> = {}
+        data: Record<string, any> = {},
+        visible: boolean = true
     ): EqualityArtefact {
-        const eq = new EqualityArtefact(this.mintId(), children, data, layerId);
+        const eq = new EqualityArtefact(this.mintId(), children, data, layerId, visible);
         this.artefacts.push(eq);
         this.consolidateEqualities(layerId, new Set([eq]));
         return eq;
@@ -1220,7 +1364,8 @@ export class Drawing {
     public newEqualityArtefact(
         artefacts: Artefact[],
         layerId?: string,
-        data: Record<string, any> = {}
+        data: Record<string, any> = {},
+        visible: boolean = true
     ): EqualityArtefact {
         const targetLayerId = layerId || (this.layers.size > 0 ? Array.from(this.layers.keys())[0] : "root");
         if (!this.layers.has(targetLayerId)) {
@@ -1260,10 +1405,11 @@ export class Drawing {
             if (mainEq instanceof EqualityArtefact) {
                 mainEq.setChildren(combinedChildren);
                 Object.assign(mainEq.data, data);
+                if (visible !== undefined) mainEq.visible = visible;
                 resultEq = mainEq;
             } else {
                 const idx = this.artefacts.indexOf(mainEq);
-                resultEq = new EqualityArtefact(this.mintId(), combinedChildren, { ...mainEq.data, ...data }, targetLayerId);
+                resultEq = new EqualityArtefact(this.mintId(), combinedChildren, { ...mainEq.data, ...data }, targetLayerId, visible);
                 if (idx !== -1) this.artefacts[idx] = resultEq;
             }
 
@@ -1278,7 +1424,7 @@ export class Drawing {
             const initialChildren = Array.from(inputSet);
             this.validateEqualityDependencies(initialChildren, targetLayerId);
 
-            const newEq = new EqualityArtefact(this.mintId(), initialChildren, data, targetLayerId);
+            const newEq = new EqualityArtefact(this.mintId(), initialChildren, data, targetLayerId, visible);
             this.artefacts.push(newEq);
             this.consolidateEqualities(targetLayerId, new Set([newEq]));
             return newEq;
@@ -1385,12 +1531,86 @@ export class Drawing {
         return artefact;
     }
 
+    /**
+     * Direct dependants: artefacts that reference `art` in any dependency slot.
+     * Returns the dependant and the dep keys through which it references `art`.
+     * Equality artefacts are included in the scan (they may reference artefacts),
+     * but callers can filter them out; they cannot be duplicated.
+     */
+    public getDirectDependants(art: Artefact): { artefact: Artefact; depKeys: string[] }[] {
+        const result: { artefact: Artefact; depKeys: string[] }[] = [];
+        for (const other of this.artefacts) {
+            if (other === art) continue;
+            const depKeys: string[] = [];
+            for (const [depKey, dep] of Object.entries(other.dependencies)) {
+                if (dep === art) depKeys.push(depKey);
+            }
+            if (depKeys.length > 0) {
+                result.push({ artefact: other, depKeys });
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Transitive closure of direct dependants starting from `roots`.
+     * The returned list is in drawing order and does not include the roots.
+     */
+    public getTransitiveDependants(roots: Artefact[]): Artefact[] {
+        const rootSet = new Set(roots);
+        const seen = new Set<Artefact>();
+        const queue = [...roots];
+        while (queue.length > 0) {
+            const current = queue.shift()!;
+            for (const { artefact } of this.getDirectDependants(current)) {
+                if (rootSet.has(artefact) || seen.has(artefact)) continue;
+                seen.add(artefact);
+                queue.push(artefact);
+            }
+        }
+        return this.artefacts.filter(a => seen.has(a));
+    }
+
     public duplicateArtefact(
         original: Artefact,
         dependencies: Record<string, Artefact>,
         data: Record<string, any>,
         layerId?: string
     ): { artefact: Artefact; equality: EqualityArtefact } {
+        const result = this.duplicateArtefacts(original, dependencies, data, layerId, []);
+        return { artefact: result.created[0].artefact, equality: result.created[0].equality };
+    }
+
+    /**
+     * Duplicate `original` and optionally a selected set of dependants ("overdependances").
+     *
+     * Dependants are copied in dependency order (a dependant is copied after any
+     * artefact it depends on that is also being copied). Dependencies are remapped:
+     * - original -> primary copy
+     * - an artefact in the copied set -> its copy
+     * - otherwise -> the original dependency (unchanged)
+     *
+     * For the primary artefact, provided dependencies must be provably equal to the
+     * original's dependencies (same rule as `duplicateArtefact`). For copied dependants,
+     * remapped dependencies are used as-is.
+     */
+    public duplicateArtefacts(
+        original: Artefact,
+        dependencies: Record<string, Artefact>,
+        data: Record<string, any>,
+        layerId?: string,
+        alsoDuplicate: Artefact[] = []
+    ): { created: Array<{ original: Artefact; artefact: Artefact; equality: EqualityArtefact }> } {
+        return this.validatedMutation(() => this._duplicateArtefactsImpl(original, dependencies, data, layerId, alsoDuplicate));
+    }
+
+    private _duplicateArtefactsImpl(
+        original: Artefact,
+        dependencies: Record<string, Artefact>,
+        data: Record<string, any>,
+        layerId?: string,
+        alsoDuplicate: Artefact[] = []
+    ): { created: Array<{ original: Artefact; artefact: Artefact; equality: EqualityArtefact }> } {
         if (!this.artefacts.includes(original)) {
             throw new Error("Consistency Check Failed: Cannot duplicate an artefact that does not exist in the drawing.");
         }
@@ -1408,6 +1628,7 @@ export class Drawing {
             throw new Error(`Consistency Check Failed: Sort '${original.sortName}' is not defined.`);
         }
 
+        // Validate primary dependencies (same semantics as before).
         for (const [depKey] of Object.entries(sortDef.dependencies)) {
             const origDep = original.dependencies[depKey];
             const newDep = dependencies[depKey];
@@ -1422,10 +1643,70 @@ export class Drawing {
             }
         }
 
-        const created = this.newArtefact(original.sortName, dependencies, data, targetLayerId);
-        const equality = this.newEqualityArtefact([original, created], targetLayerId);
+        // Validate/normalize the also-duplicate set.
+        const uniqueAlso: Artefact[] = [];
+        const seen = new Set<Artefact>();
+        for (const art of alsoDuplicate) {
+            if (art === original) continue;
+            if (seen.has(art)) continue;
+            if (!this.artefacts.includes(art)) {
+                throw new Error("Consistency Check Failed: Cannot duplicate an artefact that does not exist in the drawing.");
+            }
+            if (art.sortName === "Equality" || art instanceof EqualityArtefact) {
+                throw new Error("Consistency Check Failed: Cannot duplicate an equality artefact.");
+            }
+            seen.add(art);
+            uniqueAlso.push(art);
+        }
 
-        return { artefact: created, equality };
+        // Ensure selected dependants actually depend (directly or transitively) on
+        // the duplicated set; otherwise copying them would be surprising. We only
+        // require that they are within the transitive dependant closure of original.
+        const allowed = new Set<Artefact>(this.getTransitiveDependants([original]));
+        for (const art of uniqueAlso) {
+            if (!allowed.has(art)) {
+                throw new Error(`Consistency Check Failed: Artefact '${art.data.label || art.sortName}' does not depend on the duplicated artefact.`);
+            }
+        }
+
+        // Order dependants so dependencies inside the copied set come first.
+        const pending = [...uniqueAlso];
+        const ordered: Artefact[] = [];
+        const orderedSet = new Set<Artefact>();
+        while (pending.length > 0) {
+            const nextIndex = pending.findIndex(art =>
+                Object.values(art.dependencies).every(dep => dep === original || !seen.has(dep) || orderedSet.has(dep))
+            );
+            if (nextIndex === -1) {
+                throw new Error("Consistency Check Failed: Cyclic dependencies among artefacts selected for duplication.");
+            }
+            const [next] = pending.splice(nextIndex, 1);
+            ordered.push(next);
+            orderedSet.add(next);
+        }
+
+        const copies = new Map<Artefact, Artefact>();
+        const created: Array<{ original: Artefact; artefact: Artefact; equality: EqualityArtefact }> = [];
+
+        const primary = this.newArtefact(original.sortName, dependencies, JSON.parse(JSON.stringify(data)), targetLayerId);
+        primary.visible = original.visible;
+        const primaryEquality = this.newEqualityArtefact([original, primary], targetLayerId);
+        copies.set(original, primary);
+        created.push({ original, artefact: primary, equality: primaryEquality });
+
+        for (const art of ordered) {
+            const remappedDeps: Record<string, Artefact> = {};
+            for (const [depKey, dep] of Object.entries(art.dependencies)) {
+                remappedDeps[depKey] = copies.get(dep) ?? dep;
+            }
+            const copy = this.newArtefact(art.sortName, remappedDeps, JSON.parse(JSON.stringify(art.data)), art.layerId);
+            copy.visible = art.visible;
+            const equality = this.newEqualityArtefact([art, copy], art.layerId);
+            copies.set(art, copy);
+            created.push({ original: art, artefact: copy, equality });
+        }
+
+        return { created };
     }
 
     draw(context: D3Context): void {
@@ -1454,6 +1735,7 @@ export class Drawing {
             const layerArtefacts = this.artefacts.filter(a => a.layerId === layer.id);
             const isLayerVisible = (layerId: string) => this.isLayerVisible(layerId);
             for (const artefact of layerArtefacts) {
+                if (!artefact.visible) continue;
                 const sortDef = this.sortStore.getSort(artefact.sortName);
                 artefact.draw(layerGroup, isLayerVisible, reverseInfo, sortDef, (n) => this.sortStore.getSort(n));
                 if (this.focusedLayerId !== null) {
@@ -1500,6 +1782,7 @@ export class Drawing {
         const present = new Map<Artefact, Set<string>>();
         for (const art of this.artefacts) {
             if (!this.isLayerVisible(art.layerId)) continue;
+            if (!art.visible) continue;
             const depSortName = singleDepSort.get(art.sortName);
             if (!depSortName) continue;
 
@@ -1542,7 +1825,8 @@ export class Drawing {
         sortName: string,
         dependencies: Record<string, Artefact>,
         data: Record<string, any>,
-        layerId: string
+        layerId: string,
+        visible: boolean = true
     ): Artefact {
         if (this.getArtefactById(id)) {
             throw new Error(`Consistency Check Failed: Duplicate artefact id '${id}' while loading drawing.`);
@@ -1553,7 +1837,7 @@ export class Drawing {
         }
         let art: Artefact;
         if (sortName === "Equality") {
-            art = new EqualityArtefact(id, Object.values(dependencies), data, layerId);
+            art = new EqualityArtefact(id, Object.values(dependencies), data, layerId, visible);
         } else {
             const sortDef = this.sortStore.getSort(sortName);
             if (!sortDef) {
@@ -1561,7 +1845,7 @@ export class Drawing {
             }
             // A slider absent from a persisted artefact (e.g. saved before the
             // sort declared it) falls back to its default rather than loading undefined.
-            art = new Artefact(id, sortName, { ...dependencies }, withSliderDefaults(sortDef, data), sortDef.drawFunction, layerId);
+            art = new Artefact(id, sortName, { ...dependencies }, withSliderDefaults(sortDef, data), sortDef.drawFunction, layerId, visible);
         }
         this.artefacts.push(art);
         return art;
@@ -1882,6 +2166,23 @@ export class Drawing {
             art.svgElement = null;
         }
     }
+
+    /**
+     * Replace this drawing's contents with another drawing's state while keeping
+     * the instance (and therefore any live references to it). Used to rewind a
+     * drawing to a checkpoint taken during proof recording.
+     */
+    public adoptStateFrom(other: Drawing): void {
+        this.artefacts = other.artefacts;
+        this.layers = other.layers;
+        this.focusedLayerId = other.focusedLayerId;
+        this.ruleFlag = other.ruleFlag;
+        this.rocqProofStr = other.rocqProofStr;
+        this.proofTraceStr = other.proofTraceStr;
+        this.nextArtefactId = other.nextArtefactId;
+        this.nextLayerId = other.nextLayerId;
+        this.sortStore = other.sortStore;
+    }
 }
 
 export interface LayerData {
@@ -1899,6 +2200,7 @@ export interface ArtefactData {
     layerId: string;
     dependencies: Record<string, string>;
     data: Record<string, any>;
+    visible?: boolean;
 }
 
 export interface SavedDrawing {
@@ -1907,9 +2209,29 @@ export interface SavedDrawing {
     artefacts: ArtefactData[];
     isRule: boolean;
     isFirstOrder: boolean;
+    isReversible: boolean;
     parentName?: string;
     proved?: boolean;
     rocqProof?: string;
+    proofTrace?: ProofTrace;
+}
+
+/**
+ * A named algebraic structure. Only its axioms are stored; rules that are
+ * provable from them are derived on demand from their proof traces.
+ */
+export interface StructureDefinition {
+    name: string;
+    /** Names of the rule drawings that form the axioms of the structure. */
+    rules: string[];
+}
+
+/** A resumable copy of one drawing-store entry, used by proof undo. */
+export interface DrawingStoreSnapshotEntry {
+    name: string;
+    saved: SavedDrawing;
+    parentName?: string;
+    proved: boolean;
 }
 
 export interface DrawingStoreEntry {
@@ -1923,6 +2245,7 @@ export class DrawingStore {
     private drawings = new SvelteMap<string, Drawing>();
     private meta = new SvelteMap<string, { parentName?: string }>();
     private proved = new SvelteMap<string, boolean>();
+    private structures = new SvelteMap<string, StructureDefinition>();
 
     public checkIsRule(drawing: Drawing): { isRule: boolean; reason?: string } {
         return drawing.checkRuleConditions();
@@ -2009,7 +2332,8 @@ export class DrawingStore {
                 sortName: art.sortName,
                 layerId: art.layerId,
                 dependencies: serializedDeps,
-                data: JSON.parse(JSON.stringify(art.data))
+                data: JSON.parse(JSON.stringify(art.data)),
+                visible: art.visible
             };
         });
 
@@ -2019,7 +2343,9 @@ export class DrawingStore {
             artefacts: artefactsData,
             isRule: markedAsRule,
             isFirstOrder: markedAsRule && DrawingStore.firstOrderFromLayers(layersData),
-            rocqProof: drawing.rocqProof ?? undefined
+            isReversible: drawing.isReversible,
+            rocqProof: drawing.rocqProof ?? undefined,
+            proofTrace: drawing.proofTrace ?? undefined
         };
     }
 
@@ -2060,7 +2386,8 @@ export class DrawingStore {
                     artData.sortName,
                     resolveDeps(artData)!,
                     artData.data,
-                    artData.layerId
+                    artData.layerId,
+                    artData.visible ?? true
                 ));
             },
             () => {
@@ -2072,7 +2399,9 @@ export class DrawingStore {
         // match equation order; validate once the whole drawing exists.
         drawing.validateDrawingEquations();
         drawing.setIsRule(savedDrawing.isRule);
+        drawing.setIsReversible(savedDrawing.isReversible);
         drawing.setRocqProof(savedDrawing.rocqProof ?? null);
+        drawing.setProofTrace(savedDrawing.proofTrace ?? null);
         return drawing;
     }
 
@@ -2183,13 +2512,24 @@ export class DrawingStore {
 
         return {
             name: trimmedName,
-            layers: p.layers,
-            artefacts: p.artefacts,
+            // Older archives omit `visible`; hydration treats a missing flag as
+            // visible, so normalize here too or canonical comparisons would
+            // mistake such drawings for structurally different ones.
+            layers: (p.layers as LayerData[]).map(layer => ({
+                ...layer,
+                visible: layer.visible ?? true
+            })),
+            artefacts: (p.artefacts as ArtefactData[]).map(art => ({
+                ...art,
+                visible: art.visible ?? true
+            })),
             isRule: markedAsRule,
             isFirstOrder: markedAsRule && DrawingStore.firstOrderFromLayers(p.layers),
+            isReversible: markedAsRule && !!p.isReversible,
             parentName: typeof p.parentName === 'string' ? p.parentName : undefined,
             proved: p.proved === true,
-            rocqProof: typeof p.rocqProof === 'string' ? p.rocqProof : undefined
+            rocqProof: typeof p.rocqProof === 'string' ? p.rocqProof : undefined,
+            proofTrace: normalizeProofTrace(p.proofTrace) ?? undefined
         };
     }
 
@@ -2222,7 +2562,9 @@ export class DrawingStore {
     ): {
         requestedName: string;
         suggestedName: string;
-        collision: 'new' | 'duplicate' | 'dataOnly' | 'structural';
+        collision: 'new' | 'duplicate' | 'dataOnly' | 'structural' | 'proofOnly';
+        proofDiffers: boolean;
+        traceDiffers: boolean;
         built: SavedDrawing;
         existing?: SavedDrawing;
     } {
@@ -2231,25 +2573,40 @@ export class DrawingStore {
         const reserved = new Set(reservedNames);
         const inStore = this.drawings.has(requestedName);
         if (!inStore && !reserved.has(requestedName)) {
-            return { requestedName, suggestedName: requestedName, collision: 'new', built };
+            return { requestedName, suggestedName: requestedName, collision: 'new', proofDiffers: false, traceDiffers: false, built };
         }
 
         const suggestedName = this.suggestUniqueName(requestedName, reserved);
         if (!inStore) {
             // Another drawing in the same archive already reserved the name.
-            return { requestedName, suggestedName, collision: 'structural', built };
+            return { requestedName, suggestedName, collision: 'structural', proofDiffers: false, traceDiffers: false, built };
         }
 
         const existing = DrawingStore.validateAndBuildDrawing(
             JSON.parse(this.exportDrawingJSON(requestedName))
         );
-        if (DrawingStore.canonicalDrawing(existing, false) === DrawingStore.canonicalDrawing(built, false)) {
-            return { requestedName, suggestedName, collision: 'duplicate', built, existing };
+        const proofDiffers = existing.rocqProof !== built.rocqProof;
+        const traceDiffers = !proofTracesEqual(existing.proofTrace, built.proofTrace);
+        // Rules that only differ in their recorded proof (script and/or trace)
+        // are otherwise identical; the import dialog offers which side to keep.
+        if (DrawingStore.canonicalDrawing(existing, false, true) === DrawingStore.canonicalDrawing(built, false, true)) {
+            if (proofDiffers || traceDiffers) {
+                return {
+                    requestedName,
+                    suggestedName,
+                    collision: 'proofOnly',
+                    proofDiffers,
+                    traceDiffers,
+                    built,
+                    existing
+                };
+            }
+            return { requestedName, suggestedName, collision: 'duplicate', proofDiffers, traceDiffers, built, existing };
         }
-        if (DrawingStore.canonicalDrawing(existing, true) === DrawingStore.canonicalDrawing(built, true)) {
-            return { requestedName, suggestedName, collision: 'dataOnly', built, existing };
+        if (DrawingStore.canonicalDrawing(existing, true, true) === DrawingStore.canonicalDrawing(built, true, true)) {
+            return { requestedName, suggestedName, collision: 'dataOnly', proofDiffers, traceDiffers, built, existing };
         }
-        return { requestedName, suggestedName, collision: 'structural', built, existing };
+        return { requestedName, suggestedName, collision: 'structural', proofDiffers, traceDiffers, built, existing };
     }
 
     private storeImportedDrawing(parsed: unknown, sortStore: SortStore): { name: string; requestedName: string; renamed: boolean } {
@@ -2310,9 +2667,12 @@ export class DrawingStore {
         return JSON.stringify(value) ?? 'null';
     }
 
-    private static canonicalDrawing(saved: SavedDrawing, ignoreData: boolean): string {
+    private static canonicalDrawing(saved: SavedDrawing, ignoreData: boolean, ignoreProofs = false): string {
+        const base = ignoreProofs
+            ? (({ rocqProof: _proof, proofTrace: _trace, ...rest }) => rest)(saved)
+            : saved;
         const canonical: SavedDrawing = {
-            ...saved,
+            ...base,
             layers: saved.layers,
             artefacts: saved.artefacts.map(art => ({
                 ...art,
@@ -2403,6 +2763,30 @@ export class DrawingStore {
         };
     }
 
+    /**
+     * Apply a proof-only import choice: the drawing is structurally identical to
+     * the workspace one, so only its recorded proof script and trace are taken
+     * from the archive (or kept from the workspace when `useImported` is false).
+     */
+    public importSavedDrawingWithProofChoice(
+        parsed: unknown,
+        sortStore: SortStore,
+        useImported: boolean
+    ): { name: string; action: 'replaced' } {
+        const built = DrawingStore.validateAndBuildDrawing(parsed);
+        const name = built.name;
+        const existing = DrawingStore.validateAndBuildDrawing(
+            JSON.parse(this.exportDrawingJSON(name))
+        );
+        const merged: SavedDrawing = {
+            ...built,
+            rocqProof: useImported ? built.rocqProof : existing.rocqProof,
+            proofTrace: useImported ? built.proofTrace : existing.proofTrace
+        };
+        this.storeHydratedDrawing(name, merged, sortStore);
+        return { name, action: 'replaced' };
+    }
+
     public getDrawing(name: string): DrawingStoreEntry | undefined {
         const drawing = this.drawings.get(name);
         if (!drawing) {
@@ -2427,6 +2811,166 @@ export class DrawingStore {
 
     public getAllNames(): string[] {
         return Array.from(this.drawings.keys());
+    }
+
+    private static normalizeStructureRules(rules: string[]): string[] {
+        if (!Array.isArray(rules) || rules.some(rule => typeof rule !== "string")) {
+            throw new Error("Consistency Check Failed: Structure rules must be an array of strings.");
+        }
+        const seen = new Set<string>();
+        const normalized: string[] = [];
+        for (const rule of rules) {
+            const trimmed = rule.trim();
+            if (!trimmed) {
+                throw new Error("Consistency Check Failed: Structure rule names cannot be empty.");
+            }
+            if (!seen.has(trimmed)) {
+                seen.add(trimmed);
+                normalized.push(trimmed);
+            }
+        }
+        return normalized;
+    }
+
+    public getStructures(): StructureDefinition[] {
+        return Array.from(this.structures.values()).map(structure => ({
+            name: structure.name,
+            rules: [...structure.rules]
+        }));
+    }
+
+    public getStructure(name: string): StructureDefinition | undefined {
+        const structure = this.structures.get(name);
+        return structure
+            ? { name: structure.name, rules: [...structure.rules] }
+            : undefined;
+    }
+
+    /**
+     * Add or replace a structure. Returns whether the definition was added,
+     * replaced, or was already present unchanged.
+     */
+    public setStructure(name: string, rules: string[]): "added" | "replaced" | "kept" {
+        const trimmedName = name.trim();
+        if (!trimmedName) {
+            throw new Error("Consistency Check Failed: Structure name cannot be empty.");
+        }
+        const normalizedRules = DrawingStore.normalizeStructureRules(rules);
+        const existing = this.structures.get(trimmedName);
+        if (!existing) {
+            this.structures.set(trimmedName, { name: trimmedName, rules: normalizedRules });
+            return "added";
+        }
+        const unchanged = existing.rules.length === normalizedRules.length &&
+            existing.rules.every((rule, index) => rule === normalizedRules[index]);
+        if (!unchanged) {
+            this.structures.set(trimmedName, { name: trimmedName, rules: normalizedRules });
+        }
+        return unchanged ? "kept" : "replaced";
+    }
+
+    /**
+     * Closes a structure over its listed axioms, proof traces, and reversible
+     * second-order rules. A reversible rule is available as soon as every sort
+     * outside its conclusion layer is available; making it available also makes
+     * its conclusion sorts available, so definitions can introduce new sorts.
+     * Proof-derived rules do not contribute sorts, matching the historical
+     * "listed axioms only" behaviour of `getStructureSortNames`.
+     */
+    private computeStructureAvailability(name: string, sortStore?: SortStore): {
+        ruleNames: Set<string>;
+        sortNames: Set<string>;
+    } {
+        const ruleNames = new Set<string>();
+        const sortNames = new Set<string>(["Equality"]);
+        const structure = this.structures.get(name);
+        if (!structure) {
+            return { ruleNames, sortNames };
+        }
+
+        const rules = this.getAllDrawings().filter(entry => entry.drawing.isRule);
+        const rulesByName = new Map(rules.map(entry => [entry.name, entry]));
+        for (const ruleName of structure.rules) {
+            const entry = rulesByName.get(ruleName);
+            if (!entry) continue;
+            ruleNames.add(ruleName);
+            for (const artefact of entry.drawing.getArtefacts()) {
+                sortNames.add(artefact.sortName);
+            }
+        }
+
+        const expandSortDependencies = (): boolean => {
+            if (!sortStore) return false;
+            let added = false;
+            const pending = [...sortNames];
+            while (pending.length > 0) {
+                const sortName = pending.pop()!;
+                const definition = sortStore.getSort(sortName);
+                if (!definition) continue;
+                for (const dependency of Object.values(definition.dependencies)) {
+                    if (!sortNames.has(dependency)) {
+                        sortNames.add(dependency);
+                        pending.push(dependency);
+                        added = true;
+                    }
+                }
+            }
+            return added;
+        };
+
+        let changed = true;
+        while (changed) {
+            changed = expandSortDependencies();
+            for (const entry of rules) {
+                if (ruleNames.has(entry.name)) continue;
+
+                // Check the reversible condition first: a rule that qualifies
+                // must contribute its conclusion sorts even when it also has
+                // an already-satisfied proof trace.
+                if (entry.drawing.isReversible) {
+                    const requiredSorts = reversibleNonConclusionSortNames(entry.drawing);
+                    if (requiredSorts &&
+                        [...requiredSorts].every(sortName => sortNames.has(sortName))) {
+                        ruleNames.add(entry.name);
+                        // Everything outside the conclusion was already
+                        // available, so this effectively adds the conclusion's
+                        // sort(s).
+                        for (const artefact of entry.drawing.getArtefacts()) {
+                            sortNames.add(artefact.sortName);
+                        }
+                        changed = true;
+                        continue;
+                    }
+                }
+
+                const trace = entry.drawing.proofTrace;
+                if (trace && trace.usedRuleNames.every(used => ruleNames.has(used))) {
+                    ruleNames.add(entry.name);
+                    changed = true;
+                }
+            }
+        }
+        expandSortDependencies();
+        return { ruleNames, sortNames };
+    }
+
+    /**
+     * Rules available in a structure: the listed axioms, every rule whose
+     * recorded proof only uses available rules, and every reversible
+     * second-order rule whose non-conclusion sorts are all available.
+     */
+    public getStructureRuleNames(name: string, sortStore?: SortStore): Set<string> {
+        return this.computeStructureAvailability(name, sortStore).ruleNames;
+    }
+
+    /**
+     * Sorts shown in the artefact panel for a structure: those introduced by
+     * the listed axioms and by automatically available reversible rules, plus
+     * their transitive dependencies. Proof-derived rules do not add sorts.
+     * Equality is always available.
+     */
+    public getStructureSortNames(name: string, sortStore: SortStore): Set<string> {
+        return this.computeStructureAvailability(name, sortStore).sortNames;
     }
 
     // Drawings are displayed as a forest: roots first, then each drawing's
@@ -2540,6 +3084,59 @@ export class DrawingStore {
         this.drawings.clear();
         this.meta.clear();
         this.proved.clear();
+        this.structures.clear();
+    }
+
+    /** Serialize every drawing-store entry, including its tree metadata. */
+    public snapshotDrawings(): DrawingStoreSnapshotEntry[] {
+        return this.getAllDrawings().map(entry => ({
+            name: entry.name,
+            saved: DrawingStore.drawingToSavedDrawing(entry.name, entry.drawing),
+            parentName: entry.parentName,
+            proved: entry.proved
+        }));
+    }
+
+    /**
+     * Rewind the store to a snapshot taken by `snapshotDrawings`. Existing
+     * drawings are updated in place so live references stay valid, drawings
+     * created after the snapshot are removed, and the original order is
+     * restored.
+     */
+    public restoreDrawingsSnapshot(entries: DrawingStoreSnapshotEntry[], sortStore: SortStore): void {
+        const keep = new Set(entries.map(entry => entry.name));
+        for (const name of this.getAllNames()) {
+            if (!keep.has(name)) {
+                this.deleteDrawing(name);
+            }
+        }
+
+        const ordered = new Map<string, Drawing>();
+        for (const entry of entries) {
+            const rebuilt = DrawingStore.hydrateDrawing(entry.saved, sortStore);
+            const live = this.drawings.get(entry.name);
+            if (live) {
+                live.adoptStateFrom(rebuilt);
+                ordered.set(entry.name, live);
+            } else {
+                ordered.set(entry.name, rebuilt);
+            }
+            this.meta.delete(entry.name);
+            if (entry.parentName) {
+                this.meta.set(entry.name, { parentName: entry.parentName });
+            }
+            if (entry.proved) {
+                this.proved.set(entry.name, true);
+            } else {
+                this.proved.delete(entry.name);
+            }
+        }
+
+        // Rebuild the map so the drawings panel sees the snapshot order again.
+        this.drawings.clear();
+        for (const [name, live] of ordered) {
+            this.drawings.set(name, live);
+        }
     }
 }
 
@@ -3667,7 +4264,9 @@ export function applyRuleConclusion(rule: Drawing, host: Drawing, application: R
             if (typeof copiedData.label === "string") {
                 copiedData.label = substituteLabel(copiedData.label);
             }
-            const newArt = host.newArtefact(a.sortName, newDeps, copiedData, hostRootId);
+            // Equalities that justify the conclusion's sort equations may be
+            // created later in this pass; validate once they are all in place.
+            const newArt = host.newArtefact(a.sortName, newDeps, copiedData, hostRootId, false);
             created.set(a, newArt);
             result.push(newArt);
         },
@@ -3712,6 +4311,7 @@ export function applyRuleConclusion(rule: Drawing, host: Drawing, application: R
         }
     }
 
+    host.validateDrawingEquations();
     return { artefacts: result, created };
 }
 
@@ -3831,7 +4431,8 @@ export function applySecondOrderRule(rule: Drawing, host: Drawing, application: 
                     }
                     copiedDeps[key] = copy;
                 }
-                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId);
+                // Validate after all equalities of this drawing are instantiated.
+                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId, false);
                 origToCopy.set(a, copy);
             },
             () => {
@@ -3877,7 +4478,7 @@ export function applySecondOrderRule(rule: Drawing, host: Drawing, application: 
                         newDeps[key] = copy;
                     }
                 }
-                const newArt = derived.newArtefact(a.sortName, newDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId);
+                const newArt = derived.newArtefact(a.sortName, newDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId, false);
                 aCreated.set(a, newArt);
             },
             remaining => {
@@ -3957,7 +4558,7 @@ export function applySecondOrderRule(rule: Drawing, host: Drawing, application: 
                         newDeps[key] = copy;
                     }
                 }
-                const newArt = derived.newArtefact(a.sortName, newDeps, JSON.parse(JSON.stringify(a.data)), childOfPremise.id);
+                const newArt = derived.newArtefact(a.sortName, newDeps, JSON.parse(JSON.stringify(a.data)), childOfPremise.id, false);
                 bCreated.set(a, newArt);
             },
             remaining => {
@@ -4000,6 +4601,11 @@ export function applySecondOrderRule(rule: Drawing, host: Drawing, application: 
             }
         }
 
+        // Every equality is in place; check the sort equations of the whole
+        // derived drawing, including artefacts created before their justifying
+        // equalities above.
+        derived.validateDrawingEquations();
+
         const derivedName = names
             ? `${names.hostName} > ${names.ruleName} > ${premise.name}`
             : premise.name;
@@ -4013,6 +4619,72 @@ export function applySecondOrderRule(rule: Drawing, host: Drawing, application: 
 export interface ReverseRule {
     premiseName: string;
     drawing: Drawing;
+}
+
+/**
+ * Display/export name of a rule applied through a premise's reverse rule,
+ * generated on demand for a reversible second-order rule (see
+ * `generateFirstOrderReverseRules`). Shared by the UI (virtual rule-application
+ * entries), Rocq export (the synthesized admitted axiom per premise) and
+ * proof-trace replay (reconstructing the same virtual name), so it must stay
+ * deterministic given only the base rule's saved name and premise name.
+ */
+export function reverseRuleEntryName(ruleName: string, premiseName: string): string {
+    return `${ruleName} > ${premiseName} (reverse)`;
+}
+
+/**
+ * Sorts occurring outside the conclusion layer of a reversible second-order
+ * rule, i.e. everything the rule needs before it can be applied. Returns null
+ * when the drawing does not have the second-order rule shape (one root, at
+ * least two child layers, one childless conclusion layer).
+ */
+export function reversibleNonConclusionSortNames(rule: Drawing): Set<string> | null {
+    const layers = rule.getAllLayers();
+    const rootLayers = layers.filter(l => l.parentId === null);
+    if (rootLayers.length !== 1) {
+        return null;
+    }
+    const root = rootLayers[0];
+    const childLayers = layers.filter(l => l.parentId === root.id);
+    if (childLayers.length < 2) {
+        return null;
+    }
+    const conclusionLayers = childLayers.filter(child =>
+        !layers.some(layer => layer.parentId === child.id)
+    );
+    if (conclusionLayers.length !== 1) {
+        return null;
+    }
+    const conclusion = conclusionLayers[0];
+    const sorts = new Set<string>();
+    for (const artefact of rule.getArtefacts()) {
+        if (artefact.layerId !== conclusion.id) {
+            sorts.add(artefact.sortName);
+        }
+    }
+    return sorts;
+}
+
+/**
+ * Names of the premise layers a reversible second-order rule would generate a
+ * reverse rule for, read directly off the layer structure. Cheap: unlike
+ * `generateFirstOrderReverseRules`, it never copies artefacts, so it is safe
+ * to call on every keystroke of the rule-name filter.
+ */
+export function reversiblePremiseLayerNames(rule: Drawing): string[] {
+    const layers = rule.getAllLayers();
+    const rootLayers = layers.filter(l => l.parentId === null);
+    if (rootLayers.length !== 1) {
+        return [];
+    }
+    const root = rootLayers[0];
+    const childLayers = layers.filter(l => l.parentId === root.id);
+    const conclusion = childLayers.find(child => layers.filter(l => l.parentId === child.id).length === 0);
+    if (!conclusion) {
+        return [];
+    }
+    return childLayers.filter(child => child !== conclusion).map(child => child.name);
 }
 
 export function generateFirstOrderReverseRules(rule: Drawing): ReverseRule[] {
@@ -4059,7 +4731,8 @@ export function generateFirstOrderReverseRules(rule: Drawing): ReverseRule[] {
                 for (const [key, dep] of Object.entries(a.dependencies)) {
                     copiedDeps[key] = origToCopy.get(dep)!;
                 }
-                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId);
+                // Equalities are added after the artefacts; validate at the end.
+                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId, false);
                 origToCopy.set(a, copy);
             },
             remaining => {
@@ -4092,7 +4765,7 @@ export function generateFirstOrderReverseRules(rule: Drawing): ReverseRule[] {
                 for (const [key, dep] of Object.entries(a.dependencies)) {
                     copiedDeps[key] = origToCopy.get(dep)!;
                 }
-                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId);
+                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId, false);
                 origToCopy.set(a, copy);
             },
             remaining => {
@@ -4125,7 +4798,7 @@ export function generateFirstOrderReverseRules(rule: Drawing): ReverseRule[] {
                 for (const [key, dep] of Object.entries(a.dependencies)) {
                     copiedDeps[key] = origToCopy.get(dep)!;
                 }
-                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId);
+                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId, false);
                 origToCopy.set(a, copy);
             },
             remaining => {
@@ -4166,7 +4839,7 @@ export function generateFirstOrderReverseRules(rule: Drawing): ReverseRule[] {
                         copiedDeps[key] = goalToCopy.get(dep)!;
                     }
                 }
-                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), childOfPremise.id);
+                const copy = derived.newArtefact(a.sortName, copiedDeps, JSON.parse(JSON.stringify(a.data)), childOfPremise.id, false);
                 goalToCopy.set(a, copy);
             },
             remaining => {
@@ -4191,6 +4864,9 @@ export function generateFirstOrderReverseRules(rule: Drawing): ReverseRule[] {
             }
         }
 
+        // All artefacts and equalities are now present: verify sort equations
+        // that depend on equalities created after their artefacts.
+        derived.validateDrawingEquations();
         derived.setIsRule(true);
         results.push({ premiseName: premise.name, drawing: derived });
     }

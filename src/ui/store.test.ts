@@ -2,14 +2,18 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { SvelteSet } from 'svelte/reactivity';
 import { getDrawing, drawingStore, ui, sortStore, rocqRecorder, syncProvedStatus, getSelectedDrawingNames, deleteSelectedDrawings, renameDrawingName, pushToast, dismissToast, applyRuleAt,
     resetInteractionState, togglePositionPicker, isPositionPickerActive, isDraftPickerActive,
-    applyPickedPosition, startPositionPicker, selectArtefactToInspect, removeArtefactNode,
-    toggleEqualityExtend, equalityChildren, onArtefactNodeClick, createDraftArtefact,
+    applyPickedPosition, startPositionPicker, stopPositionPicker, selectArtefactToInspect, removeArtefactNode,
+    toggleEqualityExtend, equalityChildren, onArtefactNodeClick, createDraftArtefact, startDuplicateArtefact,
     splitFirstOrderRecording, isCompleteProofScript, openProofEditor, closeProofEditor, updateDrawingProof, removeDrawingProofs, suggestAdmittedProof, toggleProofRecording /* runRecorderStep */,
+    canUndoProofStep, undoProofStep, clearProofUndoHistory,
     closeCodeExport,
     setActiveDrawing, pendingProofCount, toggleAutoApplyEqualityRules, computeRuleApplications,
     startMergeMode, selectMergeArtefact, performMerge, unmarkInvalidRules,
+    startEqualityMerge, cancelEqualityMerge, toggleEqualityMergeChild, setEqualityMergeSurvivor,
+    performEqualityMerge, equalityMergeValidation,
     setArtefactLayer, setRuleGroupExpanded, RULE_APPLICATION_GROUP_THRESHOLD, RULE_APPLICATION_PREVIEW_LIMIT,
-    toggleRuleFilterPicking, toggleRuleFilterArtefact, clearRuleFilterArtefacts, selectedRuleFilterArtefacts
+    toggleRuleFilterPicking, toggleRuleFilterArtefact, clearRuleFilterArtefacts, selectedRuleFilterArtefacts,
+    setArtefactDataField, setInspectedLabel, setSelectedStructure
 } from './store.svelte.ts';
 import { Artefact, Drawing, DrawingStore, getFirstOrderStatementChildLayer } from '../index.svelte.ts';
 import { registerDefaultSorts } from '../demo/buildDemo';
@@ -604,6 +608,142 @@ describe('equality extend picking', () => {
     });
 });
 
+describe('equality merge', () => {
+    beforeEach(() => {
+        registerDefaultSorts(sortStore);
+        getDrawing().clear(true);
+        drawingStore.clear();
+        ui.activeDrawingName = null;
+        ui.toasts = [];
+        resetInteractionState();
+    });
+
+    afterEach(() => {
+        resetInteractionState();
+        ui.toasts = [];
+    });
+
+    function makeVertices(...labels: string[]): ReturnType<Drawing['newArtefact']>[] {
+        return labels.map(label => getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label }, 'root'));
+    }
+
+    it('opens a selection for two dependencies and merges into the chosen survivor', () => {
+        const [v0, v1] = makeVertices('v0', 'v1');
+        const eq = getDrawing().newEqualityArtefact([v0, v1], 'root');
+
+        startEqualityMerge(eq);
+
+        expect(ui.equalityMergeTarget).toBe(eq);
+        expect(equalityMergeValidation(eq).selected.map(a => a.data.label)).toEqual(['v0', 'v1']);
+        expect(ui.equalityMergeSurvivor).toBe(v0.id);
+        expect(equalityMergeValidation(eq).error).toBeNull();
+
+        setEqualityMergeSurvivor(v1);
+        expect(equalityMergeValidation(eq).survivor).toBe(v1);
+
+        performEqualityMerge();
+
+        expect(getDrawing().getArtefacts()).not.toContain(v0);
+        expect(getDrawing().getArtefacts()).toContain(v1);
+        expect(v1.data.label).toBe('v0, v1');
+        expect(getDrawing().getArtefacts().some(a => a.sortName === 'Equality')).toBe(false);
+        expect(ui.equalityMergeTarget).toBeNull();
+        expect(ui.inspectedArtefact).toBe(v1);
+    });
+
+    it('leaves unchecked dependencies in the equality when merging a subset', () => {
+        const [v0, v1, v2] = makeVertices('v0', 'v1', 'v2');
+        const eq = getDrawing().newEqualityArtefact([v0, v1, v2], 'root');
+
+        startEqualityMerge(eq);
+        toggleEqualityMergeChild(v2);
+
+        expect(equalityMergeValidation(eq).selected.map(a => a.data.label)).toEqual(['v0', 'v1']);
+        performEqualityMerge();
+
+        expect(getDrawing().getArtefacts()).not.toContain(v1);
+        expect(getDrawing().getArtefacts()).toContain(v2);
+        expect(equalityChildren(eq).map(a => a.data.label).sort()).toEqual(['v1, v0', 'v2']);
+        expect(ui.inspectedArtefact).toBe(v0);
+    });
+
+    it('falls back to the first checked dependency when the survivor is unchecked', () => {
+        const [v0, v1, v2] = makeVertices('v0', 'v1', 'v2');
+        const eq = getDrawing().newEqualityArtefact([v0, v1, v2], 'root');
+
+        startEqualityMerge(eq);
+        expect(ui.equalityMergeSurvivor).toBe(v0.id);
+
+        toggleEqualityMergeChild(v0);
+
+        expect(ui.equalityMergeSelection.has(v0.id)).toBe(false);
+        expect(ui.equalityMergeSurvivor).toBe(v1.id);
+    });
+
+    it('reports incompatible dependencies instead of merging them', () => {
+        const v0 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
+        const v0Alt = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v0Alt' }, 'root');
+        const v1 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
+        getDrawing().newEqualityArtefact([v0, v0Alt], 'root');
+        const e0 = getDrawing().newArtefact('Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e0' }, 'root');
+        const e0Alt = getDrawing().newArtefact('Edge', { source: v0Alt, target: v1 }, { width: 2, bend: 0, label: 'e0Alt' }, 'root');
+        const eq = getDrawing().newEqualityArtefact([e0, e0Alt], 'root');
+
+        startEqualityMerge(eq);
+
+        const validation = equalityMergeValidation(eq);
+        expect(validation.error).toContain('dependencies differ');
+        expect(validation.incompatible.has(e0Alt.id)).toBe(true);
+
+        performEqualityMerge();
+
+        expect(getDrawing().getArtefacts()).toContain(e0);
+        expect(getDrawing().getArtefacts()).toContain(e0Alt);
+        expect(ui.toasts[ui.toasts.length - 1]?.kind).toBe('error');
+        expect(ui.equalityMergeTarget).toBe(eq);
+    });
+
+    it('refuses to merge with fewer than two checked dependencies', () => {
+        const [v0, v1] = makeVertices('v0', 'v1');
+        const eq = getDrawing().newEqualityArtefact([v0, v1], 'root');
+
+        startEqualityMerge(eq);
+        toggleEqualityMergeChild(v1);
+
+        expect(equalityMergeValidation(eq).error).toContain('at least two');
+        performEqualityMerge();
+
+        expect(getDrawing().getArtefacts()).toContain(v0);
+        expect(getDrawing().getArtefacts()).toContain(v1);
+        expect(ui.equalityMergeTarget).toBe(eq);
+    });
+
+    it('cancels without changing the drawing', () => {
+        const [v0, v1] = makeVertices('v0', 'v1');
+        const eq = getDrawing().newEqualityArtefact([v0, v1], 'root');
+
+        startEqualityMerge(eq);
+        cancelEqualityMerge();
+
+        expect(ui.equalityMergeTarget).toBeNull();
+        expect(ui.equalityMergeSelection.size).toBe(0);
+        expect(ui.equalityMergeSurvivor).toBeNull();
+        expect(getDrawing().getArtefacts()).toEqual(expect.arrayContaining([v0, v1, eq]));
+    });
+
+    it('resetInteractionState clears the equality merge selection', () => {
+        const [v0, v1] = makeVertices('v0', 'v1');
+        const eq = getDrawing().newEqualityArtefact([v0, v1], 'root');
+
+        startEqualityMerge(eq);
+        resetInteractionState();
+
+        expect(ui.equalityMergeTarget).toBeNull();
+        expect(ui.equalityMergeSelection.size).toBe(0);
+        expect(ui.equalityMergeSurvivor).toBeNull();
+    });
+});
+
 describe('rocq recording proof attachment', () => {
     beforeEach(() => {
         registerDefaultSorts(sortStore);
@@ -806,6 +946,8 @@ describe('rocq recording proof attachment', () => {
         expect(rule?.drawing.isRule).toBe(true);
         expect(rule!.drawing.rocqProof).not.toBeNull();
         expect(rule!.drawing.rocqProof).toContain('Lemma Statement_rule :');
+        expect(rule!.drawing.proofTrace).not.toBeNull();
+        expect(rule!.drawing.proofTrace!.steps.map(step => step.kind)).toContain('prove');
         // The proof closed with Qed., so the proof working drawing is removed.
         expect(drawingStore.getDrawing('Statement (proof)')).toBeUndefined();
         expect(ui.activeDrawingName).toBe('Statement');
@@ -918,8 +1060,10 @@ describe('merge recording', () => {
         expect(ui.inspectedArtefact).toBe(second);
         expect(second.data.label).toBe('f, g');
 
-        const script = rocqRecorder.stop();
+        const { script, trace } = rocqRecorder.stopWithProofTrace();
         expect(script).toContain('rename g into f__g.');
+        expect(trace.steps.map(step => step.kind)).toEqual(['merge']);
+        expect(trace.steps[0]).toMatchObject({ kind: 'merge', firstId: first.id, secondId: second.id });
     });
 
     it('refuses to merge non-provably-equal artefacts on a recorded layer while recording', () => {
@@ -1019,6 +1163,31 @@ describe('merge recording', () => {
         expect(edge.data.label).toBe('e');
     });
 
+    it('records one merge step per dependency merged from an equality', () => {
+        const stmt = getDrawing();
+        const a = makeVertex(stmt, 'a');
+        const b = makeVertex(stmt, 'b');
+        const first = makeEdge(stmt, 'f', a, b);
+        const second = makeEdge(stmt, 'g', a, b);
+        const survivor = makeEdge(stmt, 'h', a, b);
+        const eq = stmt.newEqualityArtefact([first, second, survivor], 'root');
+        startRecording(stmt);
+
+        startEqualityMerge(eq);
+        setEqualityMergeSurvivor(survivor);
+        performEqualityMerge();
+
+        expect(ui.toasts).toEqual([]);
+        expect(stmt.getArtefacts()).toContain(survivor);
+        expect(stmt.getArtefacts()).not.toContain(first);
+        expect(stmt.getArtefacts()).not.toContain(second);
+
+        const { trace } = rocqRecorder.stopWithProofTrace();
+        expect(trace.steps.map(step => step.kind)).toEqual(['merge', 'merge']);
+        expect(trace.steps[0]).toMatchObject({ kind: 'merge', firstId: first.id, secondId: survivor.id });
+        expect(trace.steps[1]).toMatchObject({ kind: 'merge', firstId: second.id, secondId: survivor.id });
+    });
+
     it('records nothing when no recording is running', () => {
         const { stmt, first, second } = buildLabelledStatement();
         drawingStore.addDrawing('Statement', stmt);
@@ -1031,6 +1200,109 @@ describe('merge recording', () => {
 
         expect(ui.inspectedArtefact).toBe(second);
         expect(second.data.label).toBe('f, g');
+    });
+});
+
+describe('data change recording', () => {
+    beforeEach(() => {
+        registerDefaultSorts(sortStore);
+        getDrawing().clear(true);
+        drawingStore.clear();
+        ui.activeDrawingName = null;
+        ui.recordingActive = false;
+        ui.toasts = [];
+        vi.stubGlobal('confirm', () => true);
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        ui.activeDrawingName = null;
+        ui.recordingActive = false;
+        ui.toasts = [];
+        stopPositionPicker();
+        if (rocqRecorder.isActive()) {
+            rocqRecorder.stop();
+        }
+    });
+
+    function startRecording(): {
+        stmt: Drawing;
+        first: Artefact;
+        second: Artefact;
+        edge: Artefact;
+        conclusion: Artefact;
+    } {
+        const stmt = getDrawing();
+        const first = makeVertex(stmt, 'a');
+        const second = makeVertex(stmt, 'b');
+        const edge = makeEdge(stmt, 'g', first, second);
+        stmt.addLayer('conc', 'Conclusion', 'root');
+        const conclusion = makeEdge(stmt, 'c', first, second, 'conc');
+        drawingStore.addDrawing('Statement', stmt);
+        ui.activeDrawingName = 'Statement';
+        rocqRecorder.start(stmt, 'Statement', sortStore);
+        ui.recordingActive = true;
+        return { stmt, first, second, edge, conclusion };
+    }
+
+    it('batches field edits and canvas position picks between proof steps', () => {
+        const { first, second, edge } = startRecording();
+
+        setArtefactDataField(first, 'position', [10, 20]);
+        setArtefactDataField(first, 'position', [30, 40]);
+        setArtefactDataField(edge, 'bend', 25);
+        startPositionPicker({ kind: 'artefact', id: second.id, attrName: 'position' });
+        applyPickedPosition(100, 200);
+        rocqRecorder.recordRename('before', 'after', 'Statement');
+
+        const { trace } = rocqRecorder.stopWithProofTrace();
+        expect(trace.steps.map(step => step.kind)).toEqual(['dataChange']);
+        const dataStep = trace.steps[0];
+        if (dataStep.kind !== 'dataChange') throw new Error('Expected a data change step.');
+        expect(dataStep.changes[first.id]).toMatchObject({ position: [30, 40] });
+        expect(dataStep.changes[edge.id]).toMatchObject({ bend: 25 });
+        expect(dataStep.changes[second.id]).toMatchObject({ position: [100, 200] });
+    });
+
+    it('records root label edits as data changes with a derived rename', () => {
+        const { first } = startRecording();
+
+        setInspectedLabel(first, 'alpha');
+
+        const { script, trace } = rocqRecorder.stopWithProofTrace();
+        expect(trace.steps.map(step => step.kind)).toEqual(['dataChange']);
+        const dataStep = trace.steps[0];
+        if (dataStep.kind !== 'dataChange') throw new Error('Expected a data change step.');
+        expect(dataStep.changes[first.id]).toMatchObject({ label: 'alpha' });
+        expect(script).toContain('rename ');
+    });
+
+    it('coalesces repeated root label edits into one data change and one rename', () => {
+        const { first } = startRecording();
+
+        setInspectedLabel(first, 'alpha');
+        setInspectedLabel(first, 'beta');
+
+        const { script, trace } = rocqRecorder.stopWithProofTrace();
+        expect(trace.steps.map(step => step.kind)).toEqual(['dataChange']);
+        const dataStep = trace.steps[0];
+        if (dataStep.kind !== 'dataChange') throw new Error('Expected a data change step.');
+        expect(dataStep.changes[first.id]).toMatchObject({ label: 'beta' });
+        expect(script.match(/rename /g)).toHaveLength(1);
+        expect(script).toContain('into beta.');
+    });
+
+    it('records non-root label edits as data changes', () => {
+        const { conclusion } = startRecording();
+
+        setInspectedLabel(conclusion, 'gamma');
+        rocqRecorder.recordRename('before', 'after', 'Statement');
+
+        const { trace } = rocqRecorder.stopWithProofTrace();
+        expect(trace.steps.map(step => step.kind)).toEqual(['dataChange']);
+        const dataStep = trace.steps[0];
+        if (dataStep.kind !== 'dataChange') throw new Error('Expected a data change step.');
+        expect(dataStep.changes[conclusion.id]).toMatchObject({ label: 'gamma' });
     });
 });
 
@@ -1199,7 +1471,7 @@ describe('proof recording subgoal navigation', () => {
         expect(rule?.drawing.isRule).toBe(true);
         // The solved subgoal is inlined as a complete proof (no `admit.`); the
         // still-open main goal is what leaves the lemma admitted.
-        expect(rule!.drawing.rocqProof).toContain('assert (Hpremise1');
+        expect(rule!.drawing.rocqProof).toContain('destruct_sigma (@SO_rule a b g _)');
         expect(rule!.drawing.rocqProof).toContain('exact supplied.');
         expect(rule!.drawing.rocqProof).toContain('Admitted.');
         expect(drawingStore.getDrawing('Host (proof)')?.drawing).toBe(host);
@@ -1438,6 +1710,7 @@ describe('auto-apply equality rules', () => {
         ui.filterFlexibleMatches = false;
         ui.ruleFilterArtefacts.clear();
         ui.ruleFilterPicking = false;
+        ui.selectedStructure = null;
     });
 
     afterEach(() => {
@@ -1446,6 +1719,7 @@ describe('auto-apply equality rules', () => {
         ui.autoApplyEqualityRules = false;
         ui.ruleFilterArtefacts.clear();
         ui.ruleFilterPicking = false;
+        ui.selectedStructure = null;
     });
 
     it('is off by default, so a rule application asserts no equality of its own', () => {
@@ -1468,6 +1742,27 @@ describe('auto-apply equality rules', () => {
 
         expect(ui.autoApplyEqualityRules).toBe(true);
         expect(equalities()).toHaveLength(1);
+    });
+
+    it('only auto-applies equality rules available in the selected structure', () => {
+        drawingStore.addDrawing('Eq', buildEqualityOnlyRule());
+        buildHostDrawing();
+        drawingStore.setStructure('NoEquality', []);
+
+        setSelectedStructure('NoEquality');
+        toggleAutoApplyEqualityRules();
+
+        expect(ui.autoApplyEqualityRules).toBe(true);
+        expect(equalities()).toHaveLength(0);
+        expect(ui.toasts.filter(t => t.message.startsWith('Auto-applied'))).toHaveLength(0);
+
+        // Back to an unrestricted workspace: the same pass now finds the rule.
+        setSelectedStructure(null);
+        toggleAutoApplyEqualityRules();
+        toggleAutoApplyEqualityRules();
+
+        expect(equalities()).toHaveLength(1);
+        expect(ui.toasts.filter(t => t.message.startsWith('Auto-applied'))).toHaveLength(1);
     });
 
     it('ignores the artefact filter', () => {
@@ -1937,5 +2232,325 @@ describe('auto-unmark invalid rules', () => {
 
         expect(rule.isRule).toBe(true);
         expect(ui.toasts).toHaveLength(0);
+    });
+});
+
+describe('proof step undo', () => {
+    beforeEach(() => {
+        registerDefaultSorts(sortStore);
+        getDrawing().clear(true);
+        drawingStore.clear();
+        ui.activeDrawingName = null;
+        ui.recordingActive = false;
+        ui.toasts = [];
+        ui.autoApplyEqualityRules = false;
+        ui.filterNoProgressMatches = true;
+        ui.filterSolvesGoalMatches = false;
+        ui.filterInjectiveMatches = true;
+        ui.filterFlexibleMatches = false;
+        ui.exportSelection = new SvelteSet();
+        closeProofEditor();
+        closeCodeExport();
+        vi.stubGlobal('confirm', () => true);
+        clearProofUndoHistory();
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        ui.activeDrawingName = null;
+        ui.recordingActive = false;
+        ui.toasts = [];
+        ui.autoApplyEqualityRules = false;
+        ui.exportSelection = new SvelteSet();
+        closeProofEditor();
+        closeCodeExport();
+        if (rocqRecorder.isActive()) {
+            rocqRecorder.stop();
+        }
+        clearProofUndoHistory();
+    });
+
+    function startRecording(stmt: Drawing, name = 'Statement'): void {
+        drawingStore.addDrawing(name, stmt);
+        ui.activeDrawingName = name;
+        rocqRecorder.start(stmt, name, sortStore);
+        ui.recordingActive = true;
+    }
+
+    function byLabel(target: Drawing, label: string): Artefact {
+        const art = target.getArtefacts().find(a => String(a.data.label) === label);
+        if (!art) throw new Error(`No artefact labelled '${label}'.`);
+        return art;
+    }
+
+    // A statement with only a root layer, so proving/solving logic never turns
+    // an undo into the final proof-closing step.
+    function buildPlainStatement(): Drawing {
+        const stmt = getDrawing();
+        const v0 = makeVertex(stmt, 'v0');
+        const v1 = makeVertex(stmt, 'v1');
+        const v2 = makeVertex(stmt, 'v2');
+        makeEdge(stmt, 'e1', v0, v1);
+        makeEdge(stmt, 'e2', v1, v2);
+        return stmt;
+    }
+
+    function buildSecondOrderRule(): void {
+        const rule = new Drawing(sortStore);
+        const v0 = makeVertex(rule, 'rv0');
+        const v1 = makeVertex(rule, 'rv1');
+        const re = makeEdge(rule, 're', v0, v1);
+        rule.addLayer('conclusion', 'Conclusion', 'root');
+        rule.newArtefact('isMono', { arrow: re }, {}, 'conclusion');
+        ['Premise A', 'Premise B'].forEach((name, i) => {
+            const premiseId = `premise-${i}`;
+            rule.addLayer(premiseId, name, 'root');
+            const pv = rule.newArtefact('Vertex', {}, { position: [0, 0], label: `pv${i}` }, premiseId);
+            const childId = `premise-${i}-child`;
+            rule.addLayer(childId, `${name} Child`, premiseId);
+            makeEdge(rule, `pc${i}`, pv, v0, childId);
+        });
+        rule.setIsRule(true);
+        drawingStore.addDrawing('SO', rule);
+    }
+
+    function buildGoalHost(): Drawing {
+        const host = new Drawing(sortStore);
+        const a = makeVertex(host, 'a');
+        const b = makeVertex(host, 'b');
+        makeEdge(host, 'g', a, b);
+        host.addLayer('conc', 'Conclusion', 'root');
+        makeEdge(host, 'reverse', b, a, 'conc');
+        drawingStore.addDrawing('Host', host);
+        return host;
+    }
+
+    it('undoes a rule application and rewinds the recording', () => {
+        const { rule } = buildComposableEdgesRule();
+        drawingStore.addDrawing('CompRule', rule);
+        const stmt = buildPlainStatement();
+        startRecording(stmt);
+
+        const before = stmt.getArtefacts().length;
+        applyRuleAt('CompRule', 0);
+        expect(stmt.getArtefacts().length).toBe(before + 1);
+        expect(canUndoProofStep()).toBe(true);
+
+        expect(undoProofStep()).toBe(true);
+        expect(stmt.getArtefacts().length).toBe(before);
+        expect(canUndoProofStep()).toBe(false);
+
+        // Re-applying records exactly one step: the undone one is gone from the
+        // recorder's trace as well as from the drawing.
+        applyRuleAt('CompRule', 0);
+        const { trace } = rocqRecorder.stopWithProofTrace();
+        expect(trace.steps.map(step => step.kind)).toEqual(['ruleApply']);
+    });
+
+    it('removes the derived drawings a second-order rule added', () => {
+        buildGoalHost();
+        buildSecondOrderRule();
+        setActiveDrawing('Host');
+        toggleProofRecording();
+        expect(rocqRecorder.isActive()).toBe(true);
+
+        const before = new Set(drawingStore.getAllNames());
+        applyRuleAt('SO', 0);
+        const added = drawingStore.getAllNames().filter(name => !before.has(name));
+        expect(added).toHaveLength(2);
+        expect(ui.activeDrawingName).toBe('Host');
+
+        expect(undoProofStep()).toBe(true);
+        for (const name of added) {
+            expect(drawingStore.getDrawing(name)).toBeUndefined();
+        }
+        expect(ui.activeDrawingName).toBe('Host');
+        expect(drawingStore.getDrawing('Host')).toBeDefined();
+    });
+
+    it('undoes a merge and the names it rewrote', () => {
+        const stmt = getDrawing();
+        const a = makeVertex(stmt, 'a');
+        const b = makeVertex(stmt, 'b');
+        const first = makeEdge(stmt, 'f', a, b);
+        const second = makeEdge(stmt, 'g', a, b);
+        stmt.newEqualityArtefact([first, second], 'root');
+        startRecording(stmt);
+
+        startMergeMode(first);
+        selectMergeArtefact(second);
+        performMerge();
+        expect(byLabel(stmt, 'f, g')).toBeDefined();
+        expect(stmt.getArtefacts().some(art => String(art.data.label) === 'f')).toBe(false);
+
+        expect(undoProofStep()).toBe(true);
+        expect(byLabel(stmt, 'f')).toBeDefined();
+        expect(byLabel(stmt, 'g')).toBeDefined();
+
+        // The merge can be redone and is recorded once, not twice.
+        startMergeMode(byLabel(stmt, 'f'));
+        selectMergeArtefact(byLabel(stmt, 'g'));
+        performMerge();
+        const { trace } = rocqRecorder.stopWithProofTrace();
+        expect(trace.steps.filter(step => step.kind === 'merge')).toHaveLength(1);
+    });
+
+    it('undoes an artefact duplicate', () => {
+        const stmt = getDrawing();
+        makeVertex(stmt, 'a');
+        const v = makeVertex(stmt, 'v');
+        startRecording(stmt);
+
+        const before = stmt.getArtefacts().length;
+        startDuplicateArtefact(v);
+        const created = createDraftArtefact();
+        expect(created).not.toBeNull();
+        // Duplicating an artefact also records an equality between the
+        // original and its copy, so two artefacts are added.
+        expect(stmt.getArtefacts().length).toBe(before + 2);
+
+        expect(undoProofStep()).toBe(true);
+        expect(stmt.getArtefacts().length).toBe(before);
+
+        const again = byLabel(stmt, 'v');
+        startDuplicateArtefact(again);
+        createDraftArtefact();
+        const { trace } = rocqRecorder.stopWithProofTrace();
+        expect(trace.steps.filter(step => step.kind === 'duplicate')).toHaveLength(1);
+    });
+
+    it('coalesces repeated data edits into one undo step', () => {
+        const stmt = buildPlainStatement();
+        startRecording(stmt);
+
+        setArtefactDataField(byLabel(stmt, 'v0'), 'position', [10, 20]);
+        setArtefactDataField(byLabel(stmt, 'v0'), 'position', [30, 40]);
+        setArtefactDataField(byLabel(stmt, 'v0'), 'position', [50, 60]);
+        expect(canUndoProofStep()).toBe(true);
+
+        expect(undoProofStep()).toBe(true);
+        expect(byLabel(stmt, 'v0').data.position).toEqual([0, 0]);
+        expect(canUndoProofStep()).toBe(false);
+
+        setInspectedLabel(byLabel(stmt, 'v0'), 'renamed');
+        expect(byLabel(stmt, 'renamed')).toBeDefined();
+        expect(undoProofStep()).toBe(true);
+        expect(byLabel(stmt, 'v0')).toBeDefined();
+    });
+
+    it('undoes a whole automatic equality-rule pass at once', () => {
+        drawingStore.addDrawing('EqEnds', buildEdgeEndpointEqualityRule());
+        const stmt = buildPlainStatement();
+        startRecording(stmt);
+
+        toggleAutoApplyEqualityRules();
+        const equalities = () => stmt.getArtefacts().filter(art => art.sortName === 'Equality');
+        expect(equalities()).toHaveLength(1);
+        expect(canUndoProofStep()).toBe(true);
+
+        expect(undoProofStep()).toBe(true);
+        expect(equalities()).toHaveLength(0);
+        expect(canUndoProofStep()).toBe(false);
+    });
+
+    it('undoes the automatic navigation to the next subgoal', () => {
+        const host = buildGoalHost();
+        buildSecondOrderRule();
+        const rev = new Drawing(sortStore);
+        const rv0 = makeVertex(rev, 'rv0');
+        const rv1 = makeVertex(rev, 'rv1');
+        makeEdge(rev, 're', rv0, rv1);
+        rev.addLayer('conclusion', 'Conclusion', 'root');
+        makeEdge(rev, 'rg', rv1, rv0, 'conclusion');
+        rev.setIsRule(true);
+        drawingStore.addDrawing('RevRule', rev);
+        setActiveDrawing('Host');
+
+        toggleProofRecording();
+        expect(rocqRecorder.isActive()).toBe(true);
+        applyRuleAt('SO', 0);
+        const subgoals = drawingStore.getAllNames().filter(name => name.startsWith('Host > SO >'));
+        expect(subgoals).toHaveLength(2);
+        expect(ui.activeDrawingName).toBe('Host');
+        const hostArtefactsAfterSO = host.getArtefacts().length;
+
+        // Solving the main goal navigates to the first pending subgoal.
+        applyRuleAt('RevRule', 0);
+        expect(ui.activeDrawingName).toBe(subgoals[0]);
+        expect(pendingProofCount()).toBe(2);
+
+        expect(undoProofStep()).toBe(true);
+        expect(ui.activeDrawingName).toBe('Host');
+        expect(host.getArtefacts().length).toBe(hostArtefactsAfterSO);
+        expect(pendingProofCount()).toBe(2);
+    });
+
+    it('keeps only the last five undo steps', () => {
+        const stmt = getDrawing();
+        const vertices = ['v0', 'v1', 'v2', 'v3', 'v4', 'v5'].map(label => makeVertex(stmt, label));
+        startRecording(stmt);
+
+        vertices.forEach((vertex, index) => {
+            setArtefactDataField(vertex, 'position', [index + 1, index + 1]);
+        });
+
+        expect(undoProofStep()).toBe(true);
+        expect(undoProofStep()).toBe(true);
+        expect(undoProofStep()).toBe(true);
+        expect(undoProofStep()).toBe(true);
+        expect(undoProofStep()).toBe(true);
+        expect(undoProofStep()).toBe(false);
+        expect(canUndoProofStep()).toBe(false);
+
+        const positions = new Map(stmt.getArtefacts()
+            .filter(art => art.sortName === 'Vertex')
+            .map(art => [String(art.data.label), art.data.position]));
+        // The first edit falls outside the five-entry window and survives.
+        expect(positions.get('v0')).toEqual([1, 1]);
+        for (const label of ['v1', 'v2', 'v3', 'v4', 'v5']) {
+            expect(positions.get(label)).toEqual([0, 0]);
+        }
+    });
+
+    it('clears the history when proof recording is stopped', () => {
+        const stmt = getDrawing();
+        const a = makeVertex(stmt, 'a');
+        const b = makeVertex(stmt, 'b');
+        makeEdge(stmt, 'g', a, b);
+        stmt.addLayer('conc', 'Conclusion', 'root');
+        makeEdge(stmt, 'c', a, b, 'conc');
+        drawingStore.addDrawing('Statement', stmt);
+        ui.activeDrawingName = 'Statement';
+
+        toggleProofRecording();
+        expect(rocqRecorder.isActive()).toBe(true);
+        setArtefactDataField(a, 'position', [9, 9]);
+        expect(canUndoProofStep()).toBe(true);
+
+        toggleProofRecording();
+        expect(rocqRecorder.isActive()).toBe(false);
+        expect(canUndoProofStep()).toBe(false);
+        expect(undoProofStep()).toBe(false);
+    });
+
+    it('does not keep the final automatic proof-closing step', () => {
+        const stmt = getDrawing();
+        const a = makeVertex(stmt, 'a');
+        const b = makeVertex(stmt, 'b');
+        makeEdge(stmt, 'g', a, b);
+        stmt.addLayer('conc', 'Conclusion', 'root');
+        makeEdge(stmt, 'c', a, b, 'conc');
+        drawingStore.addDrawing('Statement', stmt);
+        ui.activeDrawingName = 'Statement';
+
+        toggleProofRecording();
+        expect(rocqRecorder.isActive()).toBe(true);
+        setArtefactDataField(a, 'position', [9, 9]);
+        expect(canUndoProofStep()).toBe(true);
+
+        // The goal is already provable, so this closes the recording.
+        syncProvedStatus();
+        expect(rocqRecorder.isActive()).toBe(false);
+        expect(canUndoProofStep()).toBe(false);
     });
 });

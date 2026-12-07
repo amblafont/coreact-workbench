@@ -12,7 +12,8 @@ import {
     ui
 } from './store.svelte.ts';
 import { registerDefaultSorts } from '../demo/buildDemo';
-import { makeDrawing, makeVertex } from '../demo/helpers';
+import { makeDrawing, makeVertex, makeEdge, buildSecondOrderRule } from '../demo/helpers';
+import { setDrawingReversible } from './store.svelte.ts';
 
 describe('RuleApplications layout', () => {
     let component: ReturnType<typeof mount> | undefined;
@@ -223,6 +224,81 @@ describe('RuleApplications layout', () => {
         pressEnterInNameFilter();
         typeInNameFilter('*');
         expect([...document.querySelectorAll('.rule-name-list li')].map(li => li.textContent)).toEqual(['Comp', 'Other']);
+    });
+});
+
+describe('implicit reverse rule entries', () => {
+    let component: ReturnType<typeof mount> | undefined;
+
+    function buildReverseHost(): void {
+        const host = getDrawing();
+        host.addLayer('goal', 'Goal', 'root');
+        const v0 = makeVertex(host, 'v0');
+        const v1 = makeVertex(host, 'v1');
+        const v2 = makeVertex(host, 'v2');
+        makeEdge(host, 'f', v0, v1);
+        makeEdge(host, 'g', v1, v2);
+        makeEdge(host, 'h', v0, v2);
+        const f = host.getArtefacts().find(a => a.data.label === 'f')!;
+        host.newArtefact('isMono', { arrow: f }, {}, 'root');
+        const dv = makeVertex(host, 'dv');
+        makeEdge(host, 'goal-edge', dv, v0, 'goal');
+        drawingStore.addDrawing('Host', host);
+        setActiveDrawing('Host');
+    }
+
+    function render(): void {
+        component = mount(RuleApplications, { target: document.body });
+        flushSync();
+    }
+
+    beforeEach(() => {
+        registerDefaultSorts(sortStore);
+        getDrawing().clear(true);
+        drawingStore.clear();
+        ui.activeDrawingName = null;
+        ui.expandedRuleGroups.clear();
+        ui.filterRedundantMatches = false;
+        ui.filterNoProgressMatches = false;
+        ui.filterSolvesGoalMatches = false;
+        ui.ruleNameFilter = '*';
+        ui.computedRuleNameFilter = '*';
+    });
+
+    afterEach(() => {
+        if (component) {
+            unmount(component);
+            component = undefined;
+        }
+        document.body.innerHTML = '';
+        ui.expandedRuleGroups.clear();
+        ui.activeDrawingName = null;
+        ui.filterRedundantMatches = true;
+        ui.filterNoProgressMatches = true;
+        ui.ruleNameFilter = '';
+        ui.computedRuleNameFilter = '';
+    });
+
+    it('shows a "Reverse" badge and lets the virtual entry be applied', () => {
+        drawingStore.addDrawing('SO', buildSecondOrderRule());
+        setDrawingReversible('SO', true);
+        buildReverseHost();
+        render();
+
+        const rows = [...document.querySelectorAll('.rule-app-name')];
+        const reverseRow = rows.find(row => row.textContent?.includes('SO > Premise A (reverse)'));
+        expect(reverseRow).toBeDefined();
+        expect(reverseRow!.querySelector('.reversible-badge')?.textContent).toContain('Reverse');
+
+        const applyButtons = [...document.querySelectorAll('.rule-app-row')]
+            .filter(row => row.querySelector('.rule-app-name')?.textContent?.includes('(reverse)'));
+        expect(applyButtons).toHaveLength(1);
+
+        const before = getDrawing().getArtefacts().filter(a => a.sortName === 'Edge').length;
+        applyButtons[0].querySelector<HTMLButtonElement>('.apply-btn')!.click();
+        flushSync();
+        const after = getDrawing().getArtefacts().filter(a => a.sortName === 'Edge').length;
+        expect(after).toBe(before + 1);
     });
 });
 

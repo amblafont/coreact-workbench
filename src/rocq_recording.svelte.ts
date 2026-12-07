@@ -1,11 +1,24 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { Artefact, Drawing, DrawingStore, SortStore } from "./index.svelte.ts";
-import type { DerivedRule } from "./index.svelte.ts";
-import { drawingExportNames, ruleTypeInfo, newExportRegistry, NameRegistry, renderExactTerm, renderForallChain, renderSigma, sanitizeIdent } from "./rocq_export";
-import type { LayerElement, RuleTypeInfo } from "./rocq_export";
+import type { DataAttributeValue, DerivedRule } from "./index.svelte.ts";
+import { drawingExportNames, ruleTypeInfo, newExportRegistry, NameRegistry, planFieldRenames, renderExactTerm, renderForallChain, renderSigma, sanitizeIdent } from "./rocq_export";
+import type { FieldNameSnapshot, LayerElement, RuleTypeInfo } from "./rocq_export";
+import { isSafeDataField, isTraceDataValue, PROOF_TRACE_VERSION } from "./proof_trace";
+import type { DataChangeTraceStep, DerivedDrawingTraceStep, ProofTrace, ProofTraceStep } from "./proof_trace";
 
 function escapeRegExp(s: string): string {
     return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Convert a source-artefact -> created-artefact map into trace ids. */
+function traceCreatedIds(created: Map<Artefact, Artefact> | undefined): Record<string, string> {
+    const ids: Record<string, string> = {};
+    if (created) {
+        for (const [source, target] of created) {
+            ids[source.id] = target.id;
+        }
+    }
+    return ids;
 }
 
 function substituteRuleNames(s: string, rootNameToHost: Map<string, string>): string {
@@ -55,6 +68,20 @@ function renderPremiseLemmaType(
     return renderForallChain(mapElementsToHost(rootElements, rootNameToHost), premiseType);
 }
 
+// Names to pass to `intros_sigma_named` for the forall binders of a goal.
+// Sigma binders are introduced later by `destruct_sigma`, so they are not part
+// of this list. Equalities are introduced as `_` and removed by `subst_all ()`.
+function computeIntroNames(
+    binders: LayerElement[],
+    mapElement: (el: LayerElement) => LayerElement = el => el
+): string[] {
+    return binders.map(mapElement).map(el => el.kind === "equation" ? "_" : el.name);
+}
+
+function renderIntroLine(names: string[]): string {
+    return names.length > 0 ? `intros_sigma_named ${names.join(" ")}.` : "intros_sigma_named.";
+}
+
 export interface RecordedStatementInfo {
     drawingName: string;
     lemmaName: string;
@@ -65,8 +92,74 @@ export interface RecordedStatementInfo {
 interface InlineSubgoal {
     index: number;
     lemmaName: string;
-    proofName: string;
-    premiseType: string;
+}
+
+interface PendingLabelBatch {
+    before: FieldNameSnapshot;
+    after: FieldNameSnapshot;
+    labels: Map<string, { oldLabel: string | null; newLabel: string | null }>;
+}
+
+function cloneFieldNameSnapshot(snapshot: FieldNameSnapshot): FieldNameSnapshot {
+    return {
+        fieldNames: new Map(snapshot.fieldNames),
+        equalityFieldNames: new Map([...snapshot.equalityFieldNames].map(([id, names]) => [id, [...names]]))
+    };
+}
+
+function clonePendingData(pending: Map<string, DataChangeTraceStep["changes"]>): Map<string, DataChangeTraceStep["changes"]> {
+    const out = new Map<string, DataChangeTraceStep["changes"]>();
+    for (const [host, changes] of pending) {
+        const copiedChanges: DataChangeTraceStep["changes"] = Object.create(null);
+        for (const [artefactId, fields] of Object.entries(changes)) {
+            const copiedFields: Record<string, DataChangeTraceStep["changes"][string][string]> = Object.create(null);
+            for (const [field, value] of Object.entries(fields)) {
+                copiedFields[field] = Array.isArray(value) ? [...value] as [number, number] : value;
+            }
+            copiedChanges[artefactId] = copiedFields;
+        }
+        out.set(host, copiedChanges);
+    }
+    return out;
+}
+
+function clonePendingLabels(pending: Map<string, PendingLabelBatch>): Map<string, PendingLabelBatch> {
+    const out = new Map<string, PendingLabelBatch>();
+    for (const [host, batch] of pending) {
+        out.set(host, {
+            before: cloneFieldNameSnapshot(batch.before),
+            after: cloneFieldNameSnapshot(batch.after),
+            labels: new Map([...batch.labels].map(([id, labels]) => [id, { ...labels }]))
+        });
+    }
+    return out;
+}
+
+interface RecordedStatementUndoState {
+    drawingName: string;
+    lemmaName: string;
+    lemmaType: string;
+    isMain: boolean;
+    introNames: string[];
+    bodyLines: string[];
+    proved: boolean;
+    conclusionLayerId: string | null;
+    ruleInfo: RuleTypeInfo | null;
+    inlineSubgoals: InlineSubgoal[];
+    proofClosedAt: number | null;
+}
+
+export interface RocqRecorderUndoState {
+    active: boolean;
+    mainName: string | null;
+    sortStore: SortStore | null;
+    snapshot: Drawing | null;
+    traceDrawingName: string | null;
+    traceSteps: ProofTraceStep[];
+    usedRuleNames: string[];
+    pendingData: Map<string, DataChangeTraceStep["changes"]>;
+    pendingLabels: Map<string, PendingLabelBatch>;
+    statements: Array<[string, RecordedStatementUndoState]>;
 }
 
 class RecordedStatement {
@@ -74,7 +167,8 @@ class RecordedStatement {
     readonly lemmaName: string;
     readonly lemmaType: string;
     readonly isMain: boolean;
-    bodyLines = $state<string[]>(["intros_sigma ()."]);
+    introNames = $state<string[]>([]);
+    bodyLines = $state<string[]>([]);
     proved = $state(false);
     conclusionLayerId = $state<string | null>(null);
     ruleInfo = $state<RuleTypeInfo | null>(null);
@@ -85,6 +179,7 @@ class RecordedStatement {
         drawingName: string;
         lemmaName: string;
         lemmaType: string;
+        introNames: string[];
         isMain: boolean;
         conclusionLayerId: string | null;
         ruleInfo: RuleTypeInfo | null;
@@ -95,6 +190,17 @@ class RecordedStatement {
         this.isMain = init.isMain;
         this.conclusionLayerId = init.conclusionLayerId;
         this.ruleInfo = init.ruleInfo;
+        this.setIntro(init.introNames);
+    }
+
+    setIntro(names: string[]): void {
+        this.introNames = names;
+        const line = renderIntroLine(names);
+        if (this.bodyLines.length === 0) {
+            this.bodyLines.push(line);
+        } else {
+            this.bodyLines[0] = line;
+        }
     }
 }
 
@@ -108,6 +214,15 @@ export class RocqRecorder {
     // Used when the recording stops to offer the recorded proof together with
     // every rule it references.
     private usedRuleNames = new Set<string>();
+    // Serializable record of the proof-relevant moves made during the recording.
+    private traceDrawingName: string | null = null;
+    private traceSteps: ProofTraceStep[] = [];
+    // Data edits are buffered until the next proof-affecting step, so all edits
+    // in one interval become a single trace step per host. Labels are buffered
+    // too: only their final value matters, and the renames they imply are
+    // derived from the field names before and after the batch.
+    private pendingData = new Map<string, DataChangeTraceStep["changes"]>();
+    private pendingLabels = new Map<string, PendingLabelBatch>();
 
     public isActive(): boolean {
         return this.active;
@@ -127,11 +242,71 @@ export class RocqRecorder {
         return snapshot;
     }
 
+    public captureUndoState(): RocqRecorderUndoState {
+        return {
+            active: this.active,
+            mainName: this.mainName,
+            sortStore: this.sortStore,
+            snapshot: this.snapshot,
+            traceDrawingName: this.traceDrawingName,
+            traceSteps: JSON.parse(JSON.stringify(this.traceSteps)),
+            usedRuleNames: [...this.usedRuleNames],
+            pendingData: clonePendingData(this.pendingData),
+            pendingLabels: clonePendingLabels(this.pendingLabels),
+            statements: Array.from(this.statements.entries()).map(([key, stmt]) => [key, {
+                drawingName: stmt.drawingName,
+                lemmaName: stmt.lemmaName,
+                lemmaType: stmt.lemmaType,
+                isMain: stmt.isMain,
+                introNames: [...stmt.introNames],
+                bodyLines: [...stmt.bodyLines],
+                proved: stmt.proved,
+                conclusionLayerId: stmt.conclusionLayerId,
+                ruleInfo: stmt.ruleInfo,
+                inlineSubgoals: stmt.inlineSubgoals.map(s => ({ ...s })),
+                proofClosedAt: stmt.proofClosedAt
+            }])
+        };
+    }
+
+    public restoreUndoState(state: RocqRecorderUndoState): void {
+        this.active = state.active;
+        this.mainName = state.mainName;
+        this.sortStore = state.sortStore;
+        this.snapshot = state.snapshot;
+        this.traceDrawingName = state.traceDrawingName;
+        this.traceSteps = JSON.parse(JSON.stringify(state.traceSteps));
+        this.usedRuleNames = new Set(state.usedRuleNames);
+        this.pendingData = clonePendingData(state.pendingData);
+        this.pendingLabels = clonePendingLabels(state.pendingLabels);
+        this.statements.clear();
+        for (const [key, s] of state.statements) {
+            const stmt = new RecordedStatement({
+                drawingName: s.drawingName,
+                lemmaName: s.lemmaName,
+                lemmaType: s.lemmaType,
+                introNames: [...s.introNames],
+                isMain: s.isMain,
+                conclusionLayerId: s.conclusionLayerId,
+                ruleInfo: s.ruleInfo
+            });
+            stmt.bodyLines = [...s.bodyLines];
+            stmt.proved = s.proved;
+            stmt.inlineSubgoals = s.inlineSubgoals.map(g => ({ ...g }));
+            stmt.proofClosedAt = s.proofClosedAt;
+            this.statements.set(key, stmt);
+        }
+    }
+
     public start(drawing: Drawing, activeDrawingName: string, sortStore: SortStore): void {
         this.mainName = activeDrawingName;
         this.sortStore = sortStore;
         this.statements.clear();
         this.usedRuleNames.clear();
+        this.traceDrawingName = activeDrawingName;
+        this.traceSteps = [];
+        this.pendingData.clear();
+        this.pendingLabels.clear();
 
         const exportNames = drawingExportNames(drawing, activeDrawingName, sortStore);
         const moduleName = exportNames.moduleName;
@@ -149,6 +324,7 @@ export class RocqRecorder {
             drawingName: activeDrawingName,
             lemmaName,
             lemmaType: info.type,
+            introNames: computeIntroNames(info.rootElements),
             isMain: true,
             conclusionLayerId: info.conclusionLayerId,
             ruleInfo: info
@@ -182,8 +358,8 @@ export class RocqRecorder {
     }
 
     // The first subgoal still awaiting a proof. `statements` is a SvelteMap, so
-    // iteration follows registration order, which is the order the premises were
-    // asserted in (`Hpremise1`, `Hpremise2`, ...).
+    // iteration follows registration order, which is the order the premise goals
+    // are attached to the rule application.
     public nextPendingSubgoal(): RecordedStatementInfo | null {
         for (const stmt of this.statements.values()) {
             if (!stmt.isMain && !stmt.proved) {
@@ -205,6 +381,142 @@ export class RocqRecorder {
         return this.statements.get(hostActiveName) ?? null;
     }
 
+    private emitRename(stmt: RecordedStatement, from: string, to: string): void {
+        if (from !== to) {
+            stmt.bodyLines.push(`rename ${from} into ${to}.`);
+        }
+    }
+
+    private flushPendingData(options: { labelsOnly?: boolean } = {}): void {
+        const labelsOnly = options.labelsOnly === true;
+        for (const [hostActiveName, changes] of this.pendingData) {
+            let emittedChanges = changes;
+            if (labelsOnly) {
+                const labelChanges: DataChangeTraceStep["changes"] = Object.create(null);
+                for (const [artefactId, fields] of Object.entries(changes)) {
+                    if (Object.prototype.hasOwnProperty.call(fields, "label")) {
+                        const copied: Record<string, DataChangeTraceStep["changes"][string][string]> = Object.create(null);
+                        copied.label = fields.label;
+                        labelChanges[artefactId] = copied;
+                    }
+                }
+                emittedChanges = labelChanges;
+            }
+            if (Object.keys(emittedChanges).length === 0) {
+                continue;
+            }
+
+            const batch = this.pendingLabels.get(hostActiveName);
+            if (batch) {
+                const labelChanged = [...batch.labels.values()].some(
+                    labels => labels.oldLabel !== labels.newLabel
+                );
+                if (labelChanged) {
+                    const stmt = this.statementFor(hostActiveName);
+                    if (stmt) {
+                        this.revertProof(stmt);
+                        for (const rename of planFieldRenames(batch.before, batch.after)) {
+                            this.emitRename(stmt, rename.from, rename.to);
+                        }
+                    }
+                }
+                this.pendingLabels.delete(hostActiveName);
+            }
+
+            this.traceSteps.push({
+                kind: "dataChange",
+                hostActiveName,
+                changes: emittedChanges
+            });
+        }
+
+        if (labelsOnly) {
+            for (const [hostActiveName, changes] of [...this.pendingData]) {
+                for (const fields of Object.values(changes)) {
+                    delete fields.label;
+                }
+                if (Object.keys(changes).length === 0) {
+                    this.pendingData.delete(hostActiveName);
+                }
+            }
+        } else {
+            this.pendingData.clear();
+        }
+    }
+
+    private recordTraceStep(step: ProofTraceStep): void {
+        this.flushPendingData();
+        this.traceSteps.push(step);
+    }
+
+    /**
+     * Buffer an artefact data edit. All edits between two proof-affecting
+     * steps are compressed into one `dataChange` step, with the last write to
+     * each field winning. Edits after the final proof step are not traced.
+     */
+    public recordDataChange(
+        hostActiveName: string,
+        artefactId: string,
+        field: string,
+        value: DataAttributeValue | null
+    ): void {
+        if (!this.statementFor(hostActiveName)) {
+            return;
+        }
+        if (artefactId.length === 0 || !isSafeDataField(field)) {
+            throw new Error(`Consistency Check Failed: Unsafe data change '${artefactId}.${field}'.`);
+        }
+        if (!isTraceDataValue(value)) {
+            throw new Error(`Consistency Check Failed: Unsupported data change value.`);
+        }
+
+        let changes: DataChangeTraceStep["changes"] | undefined = this.pendingData.get(hostActiveName);
+        if (!changes) {
+            const created: DataChangeTraceStep["changes"] = Object.create(null);
+            this.pendingData.set(hostActiveName, created);
+            changes = created;
+        }
+        let fields = changes[artefactId];
+        if (!fields) {
+            const created: Record<string, DataChangeTraceStep["changes"][string][string]> = Object.create(null);
+            changes[artefactId] = created;
+            fields = created;
+        }
+        fields[field] = Array.isArray(value) ? [...value] as [number, number] : value;
+    }
+
+    /**
+     * Buffer a label edit. Like other data changes, only the final label value
+     * in an interval matters. The field-name snapshots are used when the batch
+     * is flushed to derive the binders that need renaming.
+     */
+    public recordLabelChange(
+        hostActiveName: string,
+        artefactId: string,
+        oldLabel: string | null,
+        newLabel: string | null,
+        before: FieldNameSnapshot,
+        after: FieldNameSnapshot
+    ): void {
+        if (oldLabel === newLabel || !this.statementFor(hostActiveName)) {
+            return;
+        }
+        this.recordDataChange(hostActiveName, artefactId, "label", newLabel);
+
+        let batch = this.pendingLabels.get(hostActiveName);
+        if (!batch) {
+            batch = { before, after, labels: new Map() };
+            this.pendingLabels.set(hostActiveName, batch);
+        } else {
+            batch.after = after;
+        }
+        const existing = batch.labels.get(artefactId);
+        batch.labels.set(artefactId, {
+            oldLabel: existing ? existing.oldLabel : oldLabel,
+            newLabel
+        });
+    }
+
     // A recorded proof is tied to the drawing state at the moment it closed.
     // Recording any further step supersedes that closed proof: drop the stale
     // closing `exact ...` line and revert to pending so the exported script
@@ -220,7 +532,7 @@ export class RocqRecorder {
         stmt.proofClosedAt = null;
     }
 
-    private registerSubgoal(drawingName: string, lemmaName: string, lemmaType: string): void {
+    private registerSubgoal(drawingName: string, lemmaName: string, lemmaType: string, introNames: string[]): void {
         if ([...this.statements.values()].some(s => s.lemmaName === lemmaName)) {
             return;
         }
@@ -228,6 +540,7 @@ export class RocqRecorder {
             drawingName,
             lemmaName,
             lemmaType,
+            introNames,
             isMain: false,
             conclusionLayerId: null,
             ruleInfo: null
@@ -241,13 +554,26 @@ export class RocqRecorder {
         hostDrawing: Drawing,
         applicationResult: { artefacts: Artefact[]; created: Map<Artefact, Artefact>; derivedNames?: string[]; derived?: DerivedRule[] },
         hostActiveName: string,
-        sortStore: SortStore
+        sortStore: SortStore,
+        /**
+         * Set when `ruleDrawing` is a reverse rule generated on demand from a
+         * reversible second-order rule's premise (see
+         * `generateFirstOrderReverseRules`), instead of a drawing stored under
+         * `savedRuleName`. `savedRuleName` is still the display name used to
+         * name the generated proof artifacts (so it stays
+         * `${ruleName} > ${premiseName} (reverse)`), but the trace and the
+         * structure's used-rule tracking reference the real stored rule
+         * (`reverseOf.ruleName`) plus the premise it was generated from, so
+         * replay can regenerate the exact same reverse rule again.
+         */
+        reverseOf?: { ruleName: string; premiseName: string }
     ): void {
         const stmt = this.statementFor(hostActiveName);
         if (!stmt) {
             return;
         }
-        this.usedRuleNames.add(savedRuleName);
+        this.flushPendingData();
+        this.usedRuleNames.add(reverseOf ? reverseOf.ruleName : savedRuleName);
         this.revertProof(stmt);
 
         const ruleNames = drawingExportNames(ruleDrawing, savedRuleName, sortStore);
@@ -266,6 +592,7 @@ export class RocqRecorder {
             const hId = hArt.id;
             matchMap.set(pId, hId);
         }
+        const createdIds = traceCreatedIds(applicationResult.created);
 
         // The rule's own structure: root elements give the canonical
         // (dependency-ordered) argument order of the exported rule parameter.
@@ -320,13 +647,18 @@ export class RocqRecorder {
             ruleArtById.set(ruleArt.id, ruleArt);
         }
 
-        // A conclusion equality whose two children both match the same host
-        // artefact creates no host copy (see applyRuleConclusion), so it has no
-        // field name to source. Such an element is masked with `_` in the
-        // `destruct_sigma` pattern, but `assertName` still needs an identifier on
-        // the assert paths, and Rocq rejects both `_` there and a name already
-        // used in the goal. Mint a fresh one against the host field names.
-        const placeholderNames = new NameRegistry(hostNames.fieldNames.values());
+        // A conclusion equality may have no usable host field name: either its
+        // two children match the same host artefact, so no copy is created (see
+        // applyRuleConclusion), or it was consolidated into another equality
+        // later in the same rule application and is no longer in the host.
+        // Such an element is masked with `_` in the `destruct_sigma` pattern,
+        // but `assertName` still needs an identifier on the assert paths, and
+        // Rocq rejects both `_` there and a name already used in the goal. Mint
+        // a fresh one against all the names the host already uses.
+        const placeholderNames = new NameRegistry([
+            ...hostNames.fieldNames.values(),
+            ...[...hostNames.equalityFieldNames.values()].flat()
+        ]);
 
         const conclusionHostNames = ruleInfo.conclusionElements.map(el => {
             const ruleArt = el.artefactId ? ruleArtById.get(el.artefactId) : undefined;
@@ -345,6 +677,9 @@ export class RocqRecorder {
                 ? hostNames.equalityFieldNames.get(hostId)?.[el.eqIndex ?? 0] ?? hostNames.fieldNames.get(hostId)
                 : hostNames.fieldNames.get(hostId);
             if (!hostFieldName) {
+                if (el.kind === "equation") {
+                    return placeholderNames.unique("eq");
+                }
                 throw new Error(`Consistency Check Failed: No field name assigned for created host artefact '${el.name}' in rule '${savedRuleName}'.`);
             }
             return hostFieldName;
@@ -361,12 +696,12 @@ export class RocqRecorder {
         const assertName = conclusionHostNames[0] ?? "eq";
         const conclusionArity = ruleInfo.conclusionElements.length;
 
-        // Second-order rules: assert each premise as an inline proof whose body
-        // is the recorded proof of the derived drawing. The derived drawing is
-        // registered as its own recorded statement (a subgoal) whose real proof
-        // can be supplied later by loading and proving that drawing; when the
-        // subgoal stays unproved its inline proof degrades to `admit`. and the
-        // enclosing lemma ends with `Admitted.`.
+        // Second-order rules: pass a hole for each premise instead of asserting
+        // it beforehand. `destruct_sigma` unshelves those holes, so the recorded
+        // proof of each derived drawing is inserted as a brace block immediately
+        // after the application. The derived drawing is registered as its own
+        // recorded statement (a subgoal); when it stays unproved its inline proof
+        // degrades to `admit`. and the enclosing lemma ends with `Admitted.`.
         const rootNameToHost = new Map<string, string>();
         ruleInfo.rootElements.forEach((el, i) => rootNameToHost.set(el.name, tupleValues[i]));
 
@@ -380,74 +715,71 @@ export class RocqRecorder {
             throw new Error(`Consistency Check Failed: Premise layer mismatch in rule '${savedRuleName}'.`);
         }
 
-        const premiseProofNames: string[] = [];
+        const premiseSubgoals: Array<{ lemmaName: string }> = [];
+        const derivedSteps: DerivedDrawingTraceStep[] = [];
         for (let k = 0; k < ruleInfo.premiseLayers.length; k++) {
             const premise = ruleInfo.premiseLayers[k];
-            const proofName = `Hpremise${k + 1}`;
             const derivedName = `${hostActiveName} > ${savedRuleName} > ${premiseLayerDefs[k].name}`;
             const derivedDrawingName = (applicationResult.derivedNames && applicationResult.derivedNames[k]) || derivedName;
-            const lemmaName = `${sanitizeIdent(derivedDrawingName)}_rule`;
             const derivedDrawing = applicationResult.derived?.[k];
+            const derivedStep: DerivedDrawingTraceStep = { name: derivedDrawingName };
+            if (derivedDrawing?.created) {
+                derivedStep.created = traceCreatedIds(derivedDrawing.created);
+            }
+            derivedSteps.push(derivedStep);
+            const lemmaName = `${sanitizeIdent(derivedDrawingName)}_rule`;
 
-            let premiseType: string;
-            let lemmaType: string;
-            if (derivedDrawing) {
-                lemmaType = ruleTypeInfo(derivedDrawing.drawing, derivedDrawingName, sortStore, newExportRegistry(sortStore), {
+            const lemmaType = derivedDrawing
+                ? ruleTypeInfo(derivedDrawing.drawing, derivedDrawingName, sortStore, newExportRegistry(sortStore), {
                     reserveParam: false,
                     includePremises: false
-                }).type;
+                }).type
+                : renderPremiseLemmaType(ruleInfo.rootElements, premise.premiseElements, premise.childElements, rootNameToHost);
 
-                if (derivedDrawing.created) {
-                    const derivedExport = drawingExportNames(derivedDrawing.drawing, derivedDrawingName, sortStore);
-                    const effectiveNameMap = new Map<string, string>(rootNameToHost);
-
-                    for (const el of [...premise.premiseElements, ...premise.childElements]) {
-                        const ruleArt = el.artefactId ? ruleArtById.get(el.artefactId) : undefined;
-                        const derivedArt = ruleArt ? derivedDrawing.created.get(ruleArt) : undefined;
-                        if (derivedArt) {
-                            const derivedArtId = derivedArt.id;
-                            const derivedFieldName = el.kind === "equation"
-                                ? derivedExport.equalityFieldNames.get(derivedArtId)?.[el.eqIndex ?? 0] ?? derivedExport.fieldNames.get(derivedArtId)
-                                : derivedExport.fieldNames.get(derivedArtId);
-                            if (derivedFieldName) {
-                                effectiveNameMap.set(el.name, derivedFieldName);
-                            }
-                        }
-                    }
-
-                    const mappedPremiseElements = premise.premiseElements.map(el => ({
-                        ...el,
-                        name: effectiveNameMap.get(el.name) ?? el.name,
-                        type: substituteRuleNames(el.type, effectiveNameMap)
-                    }));
-                    const mappedChildElements = premise.childElements.map(el => ({
-                        ...el,
-                        name: effectiveNameMap.get(el.name) ?? el.name,
-                        type: substituteRuleNames(el.type, effectiveNameMap)
-                    }));
-                    premiseType = renderForallChain(mappedPremiseElements, renderSigma(mappedChildElements));
-                } else {
-                    premiseType = renderPremiseType(premise.premiseElements, premise.childElements, rootNameToHost);
+            // The inline goal is the premise type, so introduce only its own
+            // binders. When a derived drawing exists, use its artefact names so
+            // `intros_sigma_named` binds them exactly as the inlined proof body
+            // expects, without a follow-up `rename`.
+            const derivedExport = derivedDrawing?.created
+                ? drawingExportNames(derivedDrawing.drawing, derivedDrawingName, sortStore)
+                : null;
+            const introNames = computeIntroNames(premise.premiseElements, el => {
+                if (!derivedExport || !derivedDrawing?.created || el.kind === "equation") {
+                    return el;
                 }
-            } else {
-                premiseType = renderPremiseType(premise.premiseElements, premise.childElements, rootNameToHost);
-                lemmaType = renderPremiseLemmaType(ruleInfo.rootElements, premise.premiseElements, premise.childElements, rootNameToHost);
-            }
-            this.registerSubgoal(derivedDrawingName, lemmaName, lemmaType);
-            stmt.bodyLines.push(`assert (${proofName} : ${premiseType}).`);
-            stmt.inlineSubgoals.push({ index: stmt.bodyLines.length - 1, lemmaName, proofName, premiseType });
-            premiseProofNames.push(proofName);
+                const ruleArt = el.artefactId ? ruleArtById.get(el.artefactId) : undefined;
+                const derivedArt = ruleArt ? derivedDrawing.created.get(ruleArt) : undefined;
+                if (!derivedArt) {
+                    return el;
+                }
+                const derivedName = derivedExport.fieldNames.get(derivedArt.id);
+                return derivedName ? { ...el, name: derivedName, artefactId: derivedArt.id } : el;
+            });
+
+            this.registerSubgoal(derivedDrawingName, lemmaName, lemmaType, introNames);
+            premiseSubgoals.push({ lemmaName });
         }
 
-        if (premiseProofNames.length > 0) {
-            const fullArgsStr = [...tupleValues, ...premiseProofNames].join(" ");
-            if (conclusionArity === 0) {
-                stmt.bodyLines.push(`assert (${assertName} := @${ruleParam} ${fullArgsStr}).`);
-            } else if (conclusionArity === 1) {
-                stmt.bodyLines.push(`destruct_sigma (@${ruleParam} ${fullArgsStr}) as ${conclusionDestructPattern.join(" ")}.`);
-            } else {
-                stmt.bodyLines.push(`assert (${assertName} := @${ruleParam} ${fullArgsStr}); destruct_sigma ${assertName} as ${conclusionDestructPattern.join(" ")}.`);
+        if (premiseSubgoals.length > 0) {
+            const premiseHoles = premiseSubgoals.map(() => "_");
+            const fullArgsStr = [...tupleValues, ...premiseHoles].join(" ");
+            const destructPattern = conclusionDestructPattern.length > 0
+                ? conclusionDestructPattern.join(" ")
+                : "_";
+            const applyIndex = stmt.bodyLines.length;
+            stmt.bodyLines.push(`destruct_sigma (@${ruleParam} ${fullArgsStr}) as ${destructPattern}.`);
+            for (const subgoal of premiseSubgoals) {
+                stmt.inlineSubgoals.push({ index: applyIndex, lemmaName: subgoal.lemmaName });
             }
+            this.recordTraceStep({
+                kind: "ruleApply",
+                hostActiveName,
+                ruleName: reverseOf ? reverseOf.ruleName : savedRuleName,
+                reversePremiseName: reverseOf?.premiseName,
+                matched: Object.fromEntries(matchMap),
+                created: createdIds,
+                derived: derivedSteps
+            });
             return;
         }
 
@@ -456,17 +788,47 @@ export class RocqRecorder {
         } else {
             stmt.bodyLines.push(`destruct_sigma (@${ruleParam} ${argsStr}) as ${conclusionDestructPattern.join(" ")}.`);
         }
+        this.recordTraceStep({
+            kind: "ruleApply",
+            hostActiveName,
+            ruleName: reverseOf ? reverseOf.ruleName : savedRuleName,
+            reversePremiseName: reverseOf?.premiseName,
+            matched: Object.fromEntries(matchMap),
+            created: createdIds,
+            derived: derivedSteps
+        });
     }
 
+    /**
+     * Emit a binder rename into the script. Renames are not traced: the merge
+     * and label data-change steps are enough to derive them again on replay.
+     */
     public recordRename(oldFieldName: string, newFieldName: string, hostActiveName: string): void {
         const stmt = this.statementFor(hostActiveName);
         if (!stmt) {
             return;
         }
+        this.flushPendingData();
         this.revertProof(stmt);
-        if (oldFieldName !== newFieldName) {
-            stmt.bodyLines.push(`rename ${oldFieldName} into ${newFieldName}.`);
+        this.emitRename(stmt, oldFieldName, newFieldName);
+    }
+
+    /**
+     * Record a merge of two artefacts. The merge itself changes exported names;
+     * replay recomputes the resulting renames from the before/after field names.
+     */
+    public recordMerge(firstId: string, secondId: string, hostActiveName: string): void {
+        const stmt = this.statementFor(hostActiveName);
+        if (!stmt) {
+            return;
         }
+        this.flushPendingData();
+        this.recordTraceStep({
+            kind: "merge",
+            hostActiveName,
+            firstId,
+            secondId
+        });
     }
 
     public recordDuplicate(
@@ -480,6 +842,7 @@ export class RocqRecorder {
         if (!stmt) {
             return;
         }
+        this.flushPendingData();
         this.revertProof(stmt);
 
         const hostNames = drawingExportNames(hostDrawing, hostActiveName, sortStore);
@@ -502,12 +865,14 @@ export class RocqRecorder {
         }
 
         const depFieldNames: string[] = [];
+        const depIds: Record<string, string> = {};
         for (const [depKey] of Object.entries(sortDef.dependencies)) {
             const dep = created.dependencies[depKey];
             if (!dep) {
                 throw new Error(`Consistency Check Failed: Missing dependency '${depKey}' for duplicated artefact.`);
             }
             const depId = dep.id;
+            depIds[depKey] = depId;
             const depField = hostNames.fieldNames.get(depId);
             if (!depField) {
                 throw new Error(`Consistency Check Failed: No field name assigned for dependency '${depKey}' of duplicated artefact.`);
@@ -517,6 +882,15 @@ export class RocqRecorder {
 
         const typeStr = depFieldNames.length === 0 ? created.sortName : `${created.sortName} ${depFieldNames.join(" ")}`;
         stmt.bodyLines.push(`set (${createdField} := ${originalField} : ${typeStr}).`);
+        this.recordTraceStep({
+            kind: "duplicate",
+            hostActiveName,
+            originalId,
+            createdId,
+            dependencies: depIds,
+            data: JSON.parse(JSON.stringify(created.data)),
+            layerId: created.layerId
+        });
     }
 
     // Returns true when this call is the one that closed the proof, so callers
@@ -526,9 +900,22 @@ export class RocqRecorder {
         if (!stmt) {
             return false;
         }
+        this.flushPendingData();
         if (stmt.proved) {
             return false;
         }
+
+        const traceMatch = match
+            ? Object.fromEntries([...match.entries()].map(([live, parent]): [string, string] => [live.id, parent.id]))
+            : null;
+        const finishProve = (): true => {
+            this.recordTraceStep({
+                kind: "prove",
+                hostActiveName,
+                match: traceMatch
+            });
+            return true;
+        };
 
         // Subgoal statements are registered before their goal layer is known;
         // resolve it lazily from the live drawing before deciding whether the
@@ -545,11 +932,18 @@ export class RocqRecorder {
             stmt.conclusionLayerId = info.conclusionLayerId;
         }
 
+        // Do not refresh the intro names here. The proof body was recorded with
+        // the names in effect at each step, and later field-name changes already
+        // emitted explicit `rename` lines. Rewriting the intro to the final
+        // names would leave earlier body lines referring to the pre-rename
+        // binders. The closing `exact` below uses the current names, which are
+        // consistent with those renames.
+
         if (stmt.conclusionLayerId === null) {
             stmt.bodyLines.push("exact I.");
             stmt.proved = true;
             stmt.proofClosedAt = stmt.bodyLines.length - 1;
-            return true;
+            return finishProve();
         }
 
         if (layerId !== stmt.conclusionLayerId) {
@@ -590,13 +984,20 @@ export class RocqRecorder {
         stmt.bodyLines.push(`exact ${renderExactTerm(info.conclusionElements, witnessFor)}.`);
         stmt.proved = true;
         stmt.proofClosedAt = stmt.bodyLines.length - 1;
-        return true;
+        return finishProve();
     }
 
     public stop(): string {
+        return this.stopWithProofTrace().script;
+    }
+
+    public stopWithProofTrace(): { script: string; trace: ProofTrace } {
         if (!this.active) {
             throw new Error("Consistency Check Failed: Rocq recording is not active.");
         }
+        // Ordinary data edits after the last proof step are dropped below, but a
+        // label change can invalidate the proof and must still be applied.
+        this.flushPendingData({ labelsOnly: true });
         this.active = false;
 
         const byLemmaName = new Map<string, RecordedStatement>();
@@ -617,27 +1018,47 @@ export class RocqRecorder {
         // `unproved` is true whenever the statement's own goal is left open or
         // any inlined subgoal proof was admitted, in which case the enclosing
         // lemma must be closed with `Admitted.` rather than `Qed.`.
-        const renderProof = (stmt: RecordedStatement, indent: string): { lines: string[]; unproved: boolean } => {
+        const renderProof = (
+            stmt: RecordedStatement,
+            indent: string,
+            takenNames: Set<string> = new Set()
+        ): { lines: string[]; unproved: boolean } => {
             const lines: string[] = [];
             let unproved = !isClosed(stmt);
+            const visibleNames = new Set(takenNames);
             stmt.bodyLines.forEach((line, i) => {
-                const inline = stmt.inlineSubgoals.find(g => g.index === i);
-                if (!inline) {
-                    lines.push(indent + line);
-                    return;
+                const inlines = stmt.inlineSubgoals.filter(g => g.index === i);
+                let emitted = line;
+                if (i === 0) {
+                    const names = stmt.introNames.map(name => {
+                        if (name === "_") {
+                            return "_";
+                        }
+                        if (visibleNames.has(name)) {
+                            // An enclosing block already uses this name; let
+                            // the tactic freshen it instead of failing at intro.
+                            return "_";
+                        }
+                        visibleNames.add(name);
+                        return name;
+                    });
+                    emitted = renderIntroLine(names);
                 }
-                const sub = byLemmaName.get(inline.lemmaName);
-                if (!sub) {
-                    throw new Error(`Consistency Check Failed: Inline subgoal '${inline.lemmaName}' has no recorded statement.`);
+                lines.push(indent + emitted);
+                for (const inline of inlines) {
+                    const sub = byLemmaName.get(inline.lemmaName);
+                    if (!sub) {
+                        throw new Error(`Consistency Check Failed: Inline subgoal '${inline.lemmaName}' has no recorded statement.`);
+                    }
+                    const subRepr = renderProof(sub, indent + "  ", new Set(visibleNames));
+                    lines.push(indent + "{");
+                    lines.push(...subRepr.lines);
+                    if (subRepr.unproved) {
+                        lines.push(indent + "  admit.");
+                        unproved = true;
+                    }
+                    lines.push(indent + "}");
                 }
-                const subRepr = renderProof(sub, indent + "  ");
-                lines.push(indent + `assert (${inline.proofName} : ${inline.premiseType}). {`);
-                lines.push(...subRepr.lines);
-                if (subRepr.unproved) {
-                    lines.push(indent + "  admit.");
-                    unproved = true;
-                }
-                lines.push(indent + "}");
             });
             return { lines, unproved };
         };
@@ -659,10 +1080,25 @@ export class RocqRecorder {
             }
             script.push("Qed.");
         }
+        const scriptText = `Lemma ${main.lemmaName} : ${main.lemmaType}.\n${script.join("\n")}\n`;
+        // Data edited after the last proof step cannot affect the script and
+        // has no later step to belong to, so drop the trailing batch.
+        this.pendingData.clear();
+        this.pendingLabels.clear();
+        const trace: ProofTrace = {
+            version: PROOF_TRACE_VERSION,
+            drawingName: this.traceDrawingName ?? this.mainName ?? "",
+            usedRuleNames: [...this.usedRuleNames],
+            steps: JSON.parse(JSON.stringify(this.traceSteps))
+        };
         this.statements.clear();
         this.mainName = null;
         this.sortStore = null;
         this.snapshot = null;
-        return `Lemma ${main.lemmaName} : ${main.lemmaType}.\n${script.join("\n")}\n`;
+        this.traceDrawingName = null;
+        this.traceSteps = [];
+        this.pendingData.clear();
+        this.pendingLabels.clear();
+        return { script: scriptText, trace };
     }
 }

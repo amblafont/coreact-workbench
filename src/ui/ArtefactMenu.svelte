@@ -1,10 +1,13 @@
 <script lang="ts">
     import type { Artefact, SortDefinition } from '../index.svelte.ts';
-    import { sortStore, getDrawing, allArtefacts, ui, equalityChildren, sortFilterMatches, isSortConstructible } from './store.svelte.ts';
-    import { startDraftForSort } from './store.svelte.ts';
+    import { sortStore, getDrawing, allArtefacts, ui, equalityChildren, sortFilterMatches, isSortConstructible, selectedStructureSortNames } from './store.svelte.ts';
+    import { startDraftForSort, setArtefactsVisibility } from './store.svelte.ts';
     import ArtefactNode from './ArtefactNode.svelte';
 
-    let sortDefs: SortDefinition[] = $derived(sortStore.getAllSorts());
+    let structureSorts = $derived(selectedStructureSortNames());
+    let sortDefs: SortDefinition[] = $derived(
+        sortStore.getAllSorts().filter(sortDef => !structureSorts || structureSorts.has(sortDef.name))
+    );
     let grouped: Record<string, Artefact[]> = $derived(allArtefacts().reduce((acc, artefact) => {
         if (!acc[artefact.sortName]) acc[artefact.sortName] = [];
         acc[artefact.sortName].push(artefact);
@@ -65,9 +68,41 @@
         {@const shownArtefacts = equalityExtend && sortDef.name === 'Equality'
             ? artefacts.filter(a => a === equalityExtend)
             : topLevelArtefacts}
+        {@const allHidden = shownArtefacts.length > 0 && shownArtefacts.every(a => !a.visible)}
         <h3>
             <span>{sortDef.name} ({shownArtefacts.length})</span>
-            <button class="add-sort-btn" title={`Add new ${sortDef.name}`} onclick={() => startDraftForSort(sortDef)}>+</button>
+            <span class="sort-header-actions">
+                <button
+                    class="layer-btn hide-btn {allHidden ? 'active' : ''}"
+                    title={allHidden ? `Show all ${sortDef.name} artefacts` : `Hide all ${sortDef.name} artefacts`}
+                    aria-label={allHidden ? `Show all ${sortDef.name} artefacts` : `Hide all ${sortDef.name} artefacts`}
+                    disabled={shownArtefacts.length === 0}
+                    onclick={() => setArtefactsVisibility(shownArtefacts, allHidden)}
+                >
+                    <svg class="eye-icon" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                        <path
+                            d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linejoin="round"
+                        />
+                        <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2" />
+                        {#if allHidden}
+                            <line
+                                x1="2"
+                                y1="2"
+                                x2="22"
+                                y2="22"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                            />
+                        {/if}
+                    </svg>
+                </button>
+                <button class="add-sort-btn" title={`Add new ${sortDef.name}`} onclick={() => startDraftForSort(sortDef)}>+</button>
+            </span>
         </h3>
         {#each shownArtefacts as art}
             <ArtefactNode artefact={art} rootNode />

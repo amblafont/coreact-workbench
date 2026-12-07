@@ -14,7 +14,14 @@
         moveArtefactDown,
         canMoveArtefactUp,
         canMoveArtefactDown,
-        toggleEqualityExtend
+        toggleEqualityExtend,
+        startEqualityMerge,
+        cancelEqualityMerge,
+        toggleEqualityMergeChild,
+        setEqualityMergeSurvivor,
+        performEqualityMerge,
+        equalityMergeValidation,
+        toggleArtefactVisibility
     } from './store.svelte.ts';
     import ArtefactNode from './ArtefactNode.svelte';
 
@@ -39,6 +46,7 @@
     let layerObj = $derived(getDrawing().getLayer(artefact.layerId));
     let isLayerVis = $derived(layerObj ? getDrawing().isLayerVisible(layerObj.id) : true);
     let layerBadgeText = $derived(layerObj ? layerObj.name + (isLayerVis ? '' : ' (hidden)') : artefact.layerId);
+    let isEffectivelyVisible = $derived(artefact.visible && isLayerVis);
     let provablyEqualCandidate = $derived(isProvablyEqualCandidate(artefact));
     let inspectedNode = $derived(
         ui.inspectedArtefact === artefact
@@ -52,6 +60,9 @@
     let extendMode = $derived(ui.equalityExtendTarget !== null);
     let isEqualityExtendTarget = $derived(ui.equalityExtendTarget === artefact);
     let ruleFilterSelected = $derived(ui.ruleFilterArtefacts.has(artefact));
+    let equalityMergeActive = $derived(ui.equalityMergeTarget === artefact);
+    let equalityMergeChildren = $derived(artefact.sortName === 'Equality' ? equalityChildren(artefact) : []);
+    let equalityMergeState = $derived(equalityMergeActive ? equalityMergeValidation(artefact) : null);
 
     let nodeOpacity = $derived.by(() => {
         if (ui.mergeMode) {
@@ -104,10 +115,28 @@
     function onMerge(): void {
         startMergeMode(artefact);
     }
+
+    function onEqualityMerge(): void {
+        startEqualityMerge(artefact);
+    }
+
+    function mergeButtonTitle(): string {
+        return artefact.sortName === 'Equality'
+            ? 'Merge equalised artefacts'
+            : 'Merge with another artefact';
+    }
+
+    function onMergeButton(): void {
+        if (artefact.sortName === 'Equality') {
+            onEqualityMerge();
+        } else {
+            onMerge();
+        }
+    }
 </script>
 
 <div
-    class="tree-node {provablyEqualCandidate ? 'provably-equal' : ''} {inspectedNode ? 'inspected' : ''} {ruleFilterSelected ? 'rule-filter-selected' : ''}"
+    class="tree-node {provablyEqualCandidate ? 'provably-equal' : ''} {inspectedNode ? 'inspected' : ''} {ruleFilterSelected ? 'rule-filter-selected' : ''} {!isEffectivelyVisible ? 'artefact-hidden' : ''}"
     class:expanded={expanded}
     class:root-node={rootNode}
     style="opacity: {nodeOpacity};"
@@ -220,27 +249,27 @@
                 }}
             >⧉</span>
         {/if}
-        {#if rootNode && !picking && artefact.sortName !== 'Equality' && !ui.mergeMode && !extendMode}
+        {#if rootNode && !picking && !ui.mergeMode && !extendMode && !equalityMergeActive}
             <span
                 class="move-btn"
                 role="button"
                 tabindex="0"
-                title="Merge with another artefact"
-                aria-label="Merge artefact with another artefact"
+                title={mergeButtonTitle()}
+                aria-label={mergeButtonTitle()}
                 onclick={(e) => {
                     e.stopPropagation();
-                    onMerge();
+                    onMergeButton();
                 }}
                 onkeydown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
                         e.stopPropagation();
-                        onMerge();
+                        onMergeButton();
                     }
                 }}
             >⨝</span>
         {/if}
-        {#if rootNode && !picking && !ui.mergeMode && artefact.sortName === 'Equality'}
+        {#if rootNode && !picking && !ui.mergeMode && !equalityMergeActive && artefact.sortName === 'Equality'}
             <span
                 class="move-btn eq-extend-btn"
                 class:active={isEqualityExtendTarget}
@@ -260,6 +289,41 @@
                     }
                 }}
             >⊕</span>
+        {/if}
+        {#if !picking && !extendMode}
+            <button
+                class="layer-btn hide-btn {!artefact.visible ? 'active' : ''}"
+                title={artefact.visible
+                    ? (isEffectivelyVisible ? 'Hide this artefact on canvas' : 'Hide artefact (hidden by layer)')
+                    : 'Show this artefact on canvas'}
+                aria-label={artefact.visible ? 'Hide artefact' : 'Show artefact'}
+                onclick={(e) => {
+                    e.stopPropagation();
+                    toggleArtefactVisibility(artefact);
+                }}
+            >
+                <svg class="eye-icon" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                    <path
+                        d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linejoin="round"
+                    />
+                    <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2" />
+                    {#if !artefact.visible}
+                        <line
+                            x1="2"
+                            y1="2"
+                            x2="22"
+                            y2="22"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                        />
+                    {/if}
+                </svg>
+            </button>
         {/if}
         {#if rootNode && !picking && !extendMode}
             <span
@@ -282,6 +346,54 @@
             >×</span>
         {/if}
     </div>
+
+    {#if equalityMergeActive}
+        <div class="eq-merge-panel">
+            <div class="eq-merge-title">Merge equalised artefacts</div>
+            <div class="eq-merge-hint">Check the dependencies to merge, then choose the one to keep.</div>
+            {#each equalityMergeChildren as child (child.id)}
+                <div class="eq-merge-row">
+                    <input
+                        id={`eq-merge-include-${artefact.id}-${child.id}`}
+                        type="checkbox"
+                        checked={ui.equalityMergeSelection.has(child.id)}
+                        aria-label={`Merge ${getArtefactLabel(child)}`}
+                        onchange={() => toggleEqualityMergeChild(child)}
+                    />
+                    <label
+                        for={`eq-merge-include-${artefact.id}-${child.id}`}
+                        class="eq-merge-label"
+                        class:incompatible={equalityMergeState?.incompatible.has(child.id)}
+                    >{getArtefactLabel(child)} ({child.sortName})</label>
+                    <input
+                        id={`eq-merge-survivor-${artefact.id}-${child.id}`}
+                        type="radio"
+                        name={`eq-merge-survivor-${artefact.id}`}
+                        checked={ui.equalityMergeSurvivor === child.id}
+                        disabled={!ui.equalityMergeSelection.has(child.id)}
+                        aria-label={`Keep ${getArtefactLabel(child)}`}
+                        onchange={() => setEqualityMergeSurvivor(child)}
+                    />
+                    <label
+                        for={`eq-merge-survivor-${artefact.id}-${child.id}`}
+                        class="eq-merge-keep"
+                    >keep</label>
+                </div>
+            {/each}
+            {#if equalityMergeState?.error}
+                <div class="eq-merge-error">{equalityMergeState.error}</div>
+            {/if}
+            <div class="eq-merge-actions">
+                <button type="button" class="eq-merge-cancel" onclick={cancelEqualityMerge}>Cancel</button>
+                <button
+                    type="button"
+                    class="eq-merge-confirm"
+                    disabled={!!equalityMergeState?.error}
+                    onclick={performEqualityMerge}
+                >Merge</button>
+            </div>
+        </div>
+    {/if}
 
     {#if artefact && artefact.data}
         {#if Object.keys(artefact.dependencies).length > 0}

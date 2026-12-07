@@ -19,11 +19,19 @@
     let existingDrawings = $derived(plan ? indexed(plan.drawings).filter(entry => entry.row.kind === 'existing') : []);
     let identicalDrawings = $derived(existingDrawings.filter(entry => entry.row.collision === 'duplicate' && !entry.row.error));
     let dataOnlyDrawings = $derived(existingDrawings.filter(entry => entry.row.collision === 'dataOnly'));
+    let proofOnlyDrawings = $derived(existingDrawings.filter(entry => entry.row.collision === 'proofOnly'));
     let structuralDrawings = $derived(existingDrawings.filter(entry =>
-        !identicalDrawings.includes(entry) && !dataOnlyDrawings.includes(entry)
+        !identicalDrawings.includes(entry) &&
+        !dataOnlyDrawings.includes(entry) &&
+        !proofOnlyDrawings.includes(entry)
     ));
     let newDrawings = $derived(plan ? indexed(plan.drawings).filter(entry => entry.row.kind === 'new') : []);
-    let hasAnyRows = $derived(!!plan && (plan.sorts.length > 0 || plan.drawings.length > 0));
+    let changedStructures = $derived(plan ? plan.structures.filter(row => row.action !== 'keep') : []);
+    let hasAnyRows = $derived(!!plan && (
+        plan.sorts.length > 0 ||
+        plan.drawings.length > 0 ||
+        changedStructures.length > 0
+    ));
 
     /** Existing sorts that need no choice from the user. */
     let unchangedExistingSorts = $derived(existingSorts.filter(entry =>
@@ -41,6 +49,13 @@
 
     function equationList(equations: string[] | undefined): string {
         return equations && equations.length > 0 ? equations.join('; ') : '(none)';
+    }
+
+    function proofDifferenceLabel(entry: Indexed<HrxDrawingPreview>): string {
+        const parts: string[] = [];
+        if (entry.row.proofDiffers) parts.push('proof script');
+        if (entry.row.traceDiffers) parts.push('proof trace');
+        return parts.join(' and ');
     }
 
     function onKeydown(event: KeyboardEvent): void {
@@ -80,6 +95,28 @@
             <div class="hrx-preview">
                 {#if !hasAnyRows}
                     <div class="hrx-empty hrx-empty-all">Nothing to import.</div>
+                {/if}
+
+                {#if plan.structures.length > 0}
+                    <section class="hrx-group">
+                        <h4 class="hrx-group-title">Algebraic structures ({plan.structures.length})</h4>
+                        {#each plan.structures as structure (structure.name)}
+                            <div class="hrx-row">
+                                <div class="hrx-row-main">
+                                    <span class="hrx-name">{structure.name}</span>
+                                    <span class="hrx-hint">
+                                        {#if structure.action === 'keep'}
+                                            Already in the workspace
+                                        {:else if structure.action === 'replace'}
+                                            Replace · {structure.rules.length} axiom(s)
+                                        {:else}
+                                            Add · {structure.rules.length} axiom(s)
+                                        {/if}
+                                    </span>
+                                </div>
+                            </div>
+                        {/each}
+                    </section>
                 {/if}
 
                 {#if newSorts.length > 0}
@@ -258,6 +295,48 @@
                                             <input type="text" bind:value={entry.row.renameTo} spellcheck="false" />
                                         </label>
                                     {/if}
+                                    {#if issue}<div class="hrx-error">{issue}</div>{/if}
+                                </div>
+                            {/each}
+                        {/if}
+
+                        {#if proofOnlyDrawings.length > 0}
+                            <h5 class="hrx-subtitle">Only proofs differ</h5>
+                            {#each proofOnlyDrawings as entry (entry.index)}
+                                {@const issue = drawingIssue(entry)}
+                                <div class="hrx-row" class:error={!!issue}>
+                                    <div class="hrx-row-main">
+                                        <span class="hrx-name">{entry.row.requestedName}</span>
+                                        <div class="hrx-actions">
+                                            <button
+                                                type="button"
+                                                class="hrx-toggle"
+                                                class:active={!entry.row.useImportedProof}
+                                                aria-pressed={!entry.row.useImportedProof}
+                                                title="Keep the workspace proof script and trace"
+                                                disabled={!!issue}
+                                                onclick={() => {
+                                                    entry.row.useImportedProof = false;
+                                                    entry.row.decision = 'skip';
+                                                }}
+                                            >Keep existing</button>
+                                            <button
+                                                type="button"
+                                                class="hrx-toggle"
+                                                class:active={entry.row.useImportedProof}
+                                                aria-pressed={entry.row.useImportedProof}
+                                                title="Take the proof script and trace from the archive"
+                                                disabled={!!issue}
+                                                onclick={() => {
+                                                    entry.row.useImportedProof = true;
+                                                    entry.row.decision = 'replace';
+                                                }}
+                                            >Use imported</button>
+                                        </div>
+                                    </div>
+                                    <div class="hrx-hint">
+                                        {proofDifferenceLabel(entry)} differs from the workspace version.
+                                    </div>
                                     {#if issue}<div class="hrx-error">{issue}</div>{/if}
                                 </div>
                             {/each}

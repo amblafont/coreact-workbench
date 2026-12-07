@@ -7,6 +7,7 @@ import { drawingStore, sortStore, ui } from './store.svelte.ts';
 import { registerDefaultSorts } from '../default_sorts/index.ts';
 import { analyseHrxArchive, loadHrxArchive } from '../hrx/load.ts';
 import { parseHrx, serializeHrx } from '../hrx/codec.ts';
+import { PROOF_TRACE_VERSION } from '../proof_trace';
 
 const EXAMPLE = readFileSync(resolve(process.cwd(), 'examples/newformat.hrx'), 'utf8');
 
@@ -81,6 +82,18 @@ function archiveWithDrawingDataChange(): string {
 function archiveWithDifferentDrawing(): string {
     return modifiedDrawingArchive(drawing => {
         drawing.artefacts.pop();
+    });
+}
+
+function archiveWithProofChange(rocqProof = 'Lemma Example_rule : True.\nProof. exact I. Qed.\n'): string {
+    return modifiedDrawingArchive(drawing => {
+        drawing.rocqProof = rocqProof;
+        drawing.proofTrace = {
+            version: PROOF_TRACE_VERSION,
+            drawingName: 'Example',
+            usedRuleNames: [],
+            steps: []
+        };
     });
 }
 
@@ -277,6 +290,49 @@ describe('HRX import preview dialog', () => {
         input.dispatchEvent(new Event('input', { bubbles: true }));
         flushSync();
         expect(ui.hrxImport!.plan.drawings[0].renameTo).toBe('My copy');
+    });
+
+    it('offers one coupled choice for drawings that only differ in their proof', () => {
+        loadHrxArchive(EXAMPLE, sortStore, drawingStore);
+        open(archiveWithProofChange());
+        render();
+
+        expect(subsectionElements('Only proofs differ').map(element => element.textContent).join(' '))
+            .toContain('Example');
+        const row = namedRow('Example');
+        expect(buttonIn(row, 'Use imported').getAttribute('aria-pressed')).toBe('true');
+        expect(buttonIn(row, 'Keep existing').getAttribute('aria-pressed')).toBe('false');
+        expect(ui.hrxImport!.plan.drawings[0]).toMatchObject({
+            collision: 'proofOnly',
+            proofDiffers: true,
+            traceDiffers: true,
+            useImportedProof: true,
+            decision: 'replace'
+        });
+
+        buttonIn(row, 'Keep existing').click();
+        flushSync();
+        expect(buttonIn(row, 'Keep existing').getAttribute('aria-pressed')).toBe('true');
+        expect(ui.hrxImport!.plan.drawings[0]).toMatchObject({ useImportedProof: false, decision: 'skip' });
+
+        buttonIn(row, 'Use imported').click();
+        flushSync();
+        expect(buttonIn(row, 'Use imported').getAttribute('aria-pressed')).toBe('true');
+        expect(ui.hrxImport!.plan.drawings[0]).toMatchObject({ useImportedProof: true, decision: 'replace' });
+    });
+
+    it('defaults a proof-only row to keeping the workspace proof when the imported proof is empty', () => {
+        loadHrxArchive(EXAMPLE, sortStore, drawingStore);
+        open(archiveWithProofChange(''));
+        render();
+
+        const row = namedRow('Example');
+        expect(buttonIn(row, 'Keep existing').getAttribute('aria-pressed')).toBe('true');
+        expect(ui.hrxImport!.plan.drawings[0]).toMatchObject({
+            collision: 'proofOnly',
+            useImportedProof: false,
+            decision: 'skip'
+        });
     });
 
     it('distinguishes structurally different drawings', () => {

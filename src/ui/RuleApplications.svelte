@@ -98,6 +98,9 @@
     {#if entry.isEqualityRule}
         <span class="equality-badge" title="Equality rule: the child layer holds only equality artefacts, so applying it asserts equalities only">Equality</span>
     {/if}
+    {#if entry.reverseOf}
+        <span class="reversible-badge" title="Generated on demand from premise '{entry.reverseOf.premiseName}' of reversible second-order rule '{entry.reverseOf.ruleName}'">Reverse</span>
+    {/if}
 {/snippet}
 
 {#snippet applicationRow(entry: RuleAppEntry, app: RuleApplication, index: number, showName: boolean)}

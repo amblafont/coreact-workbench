@@ -33,6 +33,9 @@ export interface HrxLoadResult {
     /** Sorts whose imported equations were weaker and were discarded on approval. */
     sortsKeptWithExistingEquations: string[];
     modulesAdded: string[];
+    structuresAdded: string[];
+    structuresReplaced: string[];
+    structuresKept: string[];
     drawings: Array<{ name: string; requestedName: string; action: 'added' | 'renamed' | 'kept' | 'replaced' }>;
 }
 
@@ -67,13 +70,25 @@ export interface HrxDrawingPreview {
     decision: 'add' | 'skip' | 'replace' | 'rename';
     renameTo: string;
     sortNames: string[];
-    collision: 'new' | 'duplicate' | 'dataOnly' | 'structural';
+    collision: 'new' | 'duplicate' | 'dataOnly' | 'structural' | 'proofOnly';
+    /** Existing and imported drawings differ only in their recorded proof. */
+    proofDiffers: boolean;
+    traceDiffers: boolean;
+    /** Coupled choice for a `proofOnly` row: take proof script and trace from the archive. */
+    useImportedProof: boolean;
     error?: string;
+}
+
+export interface HrxStructurePreview {
+    name: string;
+    rules: string[];
+    action: 'add' | 'replace' | 'keep';
 }
 
 export interface HrxImportPlan {
     sorts: HrxSortPreview[];
     drawings: HrxDrawingPreview[];
+    structures: HrxStructurePreview[];
     modulesAdded: string[];
     /** Archive-wide errors (e.g. conflicting modules). */
     errors: string[];
@@ -98,6 +113,11 @@ interface HrxSortRecord {
     data: Record<string, AttributeType>;
     deps: Record<string, string>;
     equations: string[];
+}
+
+interface HrxStructureRecord {
+    name: string;
+    rules: string[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -228,6 +248,48 @@ function parseSortRecords(text: string): HrxSortRecord[] {
     });
 }
 
+function sortRecordsFrom(sections: Map<string, string>): HrxSortRecord[] {
+    const text = sections.get('sorts.json');
+    return text === undefined ? [] : parseSortRecords(text);
+}
+
+function drawingPayloadFrom(sections: Map<string, string>): unknown {
+    const text = sections.get('drawings.json');
+    return text === undefined ? { drawings: [] } : parseJsonSection(text, 'drawings.json');
+}
+
+function parseStructureRecords(text: string): HrxStructureRecord[] {
+    const parsed = parseJsonSection(text, 'structures.json');
+    if (!Array.isArray(parsed)) {
+        throw new Error('Consistency Check Failed: HRX section structures.json must contain an array.');
+    }
+    const names = new Set<string>();
+    return parsed.map((item, index) => {
+        if (!isRecord(item) || typeof item.name !== 'string' || !item.name.trim()) {
+            throw new Error(`Consistency Check Failed: Invalid structure record at index ${index} in structures.json.`);
+        }
+        const name = item.name.trim();
+        if (names.has(name)) {
+            throw new Error(`Consistency Check Failed: Duplicate structure '${name}' in structures.json.`);
+        }
+        names.add(name);
+        if (!Array.isArray(item.rules) || item.rules.some(rule => typeof rule !== 'string')) {
+            throw new Error(`Consistency Check Failed: Structure '${name}' must have an array of rule names.`);
+        }
+        const rules: string[] = [];
+        for (const rawRule of item.rules) {
+            const rule = rawRule.trim();
+            if (!rule) {
+                throw new Error(`Consistency Check Failed: Structure '${name}' contains an empty rule name.`);
+            }
+            if (!rules.includes(rule)) {
+                rules.push(rule);
+            }
+        }
+        return { name, rules };
+    });
+}
+
 function relativeSectionPaths(sections: Map<string, string>, prefix: string): string[] {
     return Array.from(sections.keys())
         .filter(path => path.startsWith(prefix) && path.endsWith('.js') && path.length > prefix.length + 3)
@@ -278,17 +340,13 @@ export function analyseHrxArchive(
     const uiMode = options.ui === true;
     const sections = parseHrx(text).sections;
 
-    const sortsJson = sections.get('sorts.json');
-    const drawingsJson = sections.get('drawings.json');
-    if (sortsJson === undefined) {
-        throw new Error('Consistency Check Failed: HRX archive has no sorts.json section.');
-    }
-    if (drawingsJson === undefined) {
-        throw new Error('Consistency Check Failed: HRX archive has no drawings.json section.');
-    }
+    const structuresJson = sections.get('structures.json');
+    const structureRecords = structuresJson !== undefined
+        ? parseStructureRecords(structuresJson)
+        : [];
 
-    const sortRecords = parseSortRecords(sortsJson);
-    const drawingPayload = parseJsonSection(drawingsJson, 'drawings.json');
+    const sortRecords = sortRecordsFrom(sections);
+    const drawingPayload = drawingPayloadFrom(sections);
     const importedSortSources = sortSourcesFrom(sections);
 
     const existingModules = sortStore.getAllModuleSources();
@@ -398,11 +456,24 @@ export function analyseHrxArchive(
             const inspected = drawingStore.inspectDrawingImport(parsed, sortStore, reservedNames);
             const inWorkspace = drawingStore.getDrawing(inspected.requestedName) !== undefined;
             let decision: HrxDrawingPreview['decision'] = inWorkspace ? 'skip' : 'add';
+            let useImportedProof = false;
             if (inWorkspace) {
                 if (inspected.collision === 'duplicate') {
                     decision = 'skip';
                 } else if (inspected.collision === 'structural') {
                     decision = uiMode ? 'skip' : 'rename';
+                } else if (inspected.collision === 'proofOnly') {
+                    // Default to the archive's proof when it has one; never let
+                    // an empty imported proof wipe a workspace proof silently.
+                    useImportedProof = uiMode
+                        ? !!(inspected.built.rocqProof && inspected.built.rocqProof.trim())
+                        : !!options.resolveDrawingConflict && !!inspected.existing &&
+                            options.resolveDrawingConflict(
+                                inspected.requestedName,
+                                inspected.existing,
+                                inspected.built
+                            ) === 'keepImported';
+                    decision = useImportedProof ? 'replace' : 'skip';
                 } else if (inspected.collision === 'dataOnly' && options.resolveDrawingConflict && inspected.existing) {
                     decision = options.resolveDrawingConflict(
                         inspected.requestedName,
@@ -418,7 +489,10 @@ export function analyseHrxArchive(
                 decision,
                 renameTo: inspected.suggestedName,
                 sortNames: inspected.built.artefacts.map(artefact => artefact.sortName),
-                collision: inspected.collision
+                collision: inspected.collision,
+                proofDiffers: inspected.proofDiffers,
+                traceDiffers: inspected.traceDiffers,
+                useImportedProof
             });
             reservedNames.add(inspected.requestedName);
             reservedNames.add(inspected.suggestedName);
@@ -431,13 +505,28 @@ export function analyseHrxArchive(
                 renameTo: rawName,
                 sortNames: [],
                 collision: 'new',
+                proofDiffers: false,
+                traceDiffers: false,
+                useImportedProof: false,
                 error: (err as Error).message
             });
             reservedNames.add(rawName);
         }
     });
 
-    return { sorts, drawings, modulesAdded, errors: generalErrors };
+    const structures: HrxStructurePreview[] = structureRecords.map(record => {
+        const existing = drawingStore.getStructure(record.name);
+        const sameRules = !!existing &&
+            existing.rules.length === record.rules.length &&
+            existing.rules.every((rule, index) => rule === record.rules[index]);
+        return {
+            name: record.name,
+            rules: [...record.rules],
+            action: !existing ? 'add' : sameRules ? 'keep' : 'replace'
+        };
+    });
+
+    return { sorts, drawings, structures, modulesAdded, errors: generalErrors };
 }
 
 /**
@@ -525,9 +614,22 @@ export function applyHrxImportPlan(
     }
 
     const sections = parseHrx(text).sections;
-    const records = parseSortRecords(sections.get('sorts.json')!);
+    const records = sortRecordsFrom(sections);
     const recordByName = new Map(records.map(record => [record.name, record]));
     const sortSources = sortSourcesFrom(sections);
+
+    const structuresAdded: string[] = [];
+    const structuresReplaced: string[] = [];
+    const structuresKept: string[] = [];
+    const structuresJson = sections.get('structures.json');
+    if (structuresJson !== undefined) {
+        for (const record of parseStructureRecords(structuresJson)) {
+            const action = drawingStore.setStructure(record.name, record.rules);
+            if (action === 'added') structuresAdded.push(record.name);
+            else if (action === 'replaced') structuresReplaced.push(record.name);
+            else structuresKept.push(record.name);
+        }
+    }
 
     for (const name of plan.modulesAdded) {
         const source = sections.get(`js/${name}.js`);
@@ -578,11 +680,19 @@ export function applyHrxImportPlan(
         }
     }
 
-    const drawingsPayload = parseJsonSection(sections.get('drawings.json')!, 'drawings.json');
-    const importedDrawings = importedDrawingList(drawingsPayload);
+    const importedDrawings = importedDrawingList(drawingPayloadFrom(sections));
     const drawings: HrxLoadResult['drawings'] = [];
     importedDrawings.forEach((parsed, index) => {
         const row = plan.drawings[index];
+        if (row.kind === 'existing' && row.collision === 'proofOnly') {
+            if (!row.useImportedProof || row.error) {
+                drawings.push({ name: row.name, requestedName: row.requestedName, action: 'kept' });
+                return;
+            }
+            const result = drawingStore.importSavedDrawingWithProofChoice(parsed, sortStore, true);
+            drawings.push({ name: result.name, requestedName: row.requestedName, action: result.action });
+            return;
+        }
         const identical = row.kind === 'existing' && row.collision === 'duplicate';
         if (identical || row.decision === 'skip' || row.error) {
             drawings.push({ name: row.name, requestedName: row.requestedName, action: 'kept' });
@@ -595,7 +705,16 @@ export function applyHrxImportPlan(
         drawings.push({ name: result.name, requestedName: row.requestedName, action: result.action });
     });
 
-    return { sortsAdded, sortsKept, sortsKeptWithExistingEquations, modulesAdded: plan.modulesAdded, drawings };
+    return {
+        sortsAdded,
+        sortsKept,
+        sortsKeptWithExistingEquations,
+        modulesAdded: plan.modulesAdded,
+        structuresAdded,
+        structuresReplaced,
+        structuresKept,
+        drawings
+    };
 }
 
 /**

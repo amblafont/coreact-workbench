@@ -3,7 +3,9 @@ import {
     Drawing,
     DrawingStore,
     SortStore,
+    applySecondOrderRule,
     findFirstOrderRuleApplications,
+    findSecondOrderRuleApplications,
     type Artefact
 } from '../index.svelte.ts';
 import { exportDrawingsToRocq } from '../rocq_export.ts';
@@ -354,7 +356,68 @@ describe('sort equations', () => {
             'Triangle t_1 t_2 t_o -> Type.'
         );
     });
+
+    it('applies a second-order rule whose premise equalities justify sort equations', () => {
+        const scenario = buildAddIsoScenario(true);
+        const applications = findSecondOrderRuleApplications(scenario.rule, scenario.host);
+        expect(applications.length).toBeGreaterThan(0);
+
+        const result = applySecondOrderRule(scenario.rule, scenario.host, applications[0]);
+        expect(scenario.host.getArtefacts().some(a => a.sortName === 'isIso')).toBe(true);
+        expect(result.derivedRules).toHaveLength(1);
+
+        const derived = result.derivedRules[0].drawing;
+        expect(derived.getArtefacts().some(a => a.sortName === 'Triangle')).toBe(true);
+        expect(() => derived.validateDrawingEquations()).not.toThrow();
+    });
+
+    it('still rejects a second-order instance whose sort equations lack the premise equality', () => {
+        const scenario = buildAddIsoScenario(false);
+        const applications = findSecondOrderRuleApplications(scenario.rule, scenario.host);
+        expect(applications.length).toBeGreaterThan(0);
+
+        expect(() => applySecondOrderRule(scenario.rule, scenario.host, applications[0]))
+            .toThrow(/violates equation '2\.target = o\.target'/);
+    });
 });
+
+/** Minimal AddIso / IdIsIso scenario with a Triangle justified by a premise equality. */
+function buildAddIsoScenario(withPremiseEquality: boolean): { rule: Drawing; host: Drawing } {
+    const sortStore = newSortStore();
+    sortStore.newSort('isIso', { arrow: 'Edge' }, {}, () => null);
+
+    const rule = new Drawing(sortStore);
+    const ra = makeVertex(rule, 'ra');
+    const rb = makeVertex(rule, 'rb');
+    const rf = makeEdge(rule, 'f', ra, rb);
+    const rfStar = makeEdge(rule, 'f*', rb, ra);
+
+    rule.addLayer('inverse', 'Inverse', 'root');
+    rule.addLayer('inverse-goal', 'Inverse Goal', 'inverse');
+    const raPrime = rule.newArtefact('Vertex', {}, { position: [0, 0], label: "ra'" }, 'inverse-goal');
+    if (withPremiseEquality) {
+        rule.newEqualityArtefact([ra, raPrime], 'inverse-goal');
+    }
+    const ida = makeEdge(rule, 'ida', ra, raPrime, 'inverse-goal');
+    rule.newArtefact('Triangle', { '1': rf, '2': rfStar, o: ida }, { bend: 0 }, 'inverse-goal', withPremiseEquality);
+
+    rule.addLayer('conclusion', 'Conclusion', 'root');
+    rule.newArtefact('isIso', { arrow: rf }, {}, 'conclusion');
+    rule.setIsRule(true);
+
+    const host = new Drawing(sortStore);
+    const ha = makeVertex(host, 'ha');
+    const hb = makeVertex(host, 'hb');
+    host.newEqualityArtefact([ha, hb], 'root');
+    const hi = makeEdge(host, 'i', ha, hb);
+    const hiStar = makeEdge(host, 'i*', hb, ha);
+    host.newArtefact('isId', { arrow: hi }, {}, 'root');
+    host.newArtefact('isId', { arrow: hiStar }, {}, 'root');
+    host.addLayer('goal', 'Goal', 'root');
+    host.newArtefact('isIso', { arrow: hi }, {}, 'goal');
+
+    return { rule, host };
+}
 
 function makeDrawingForSorts(): Drawing {
     return new Drawing(newSortStore());

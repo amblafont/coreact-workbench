@@ -422,6 +422,44 @@ describe('generating first-order reverse rules from second-order rules', () => {
     });
 });
 
+describe('Drawing.isReversible', () => {
+    it('defaults to false and can be marked on a valid second-order rule', () => {
+        const rule = buildSecondOrderRule();
+        expect(rule.isReversible).toBe(false);
+        rule.setIsReversible(true);
+        expect(rule.isReversible).toBe(true);
+    });
+
+    it('can be unmarked again', () => {
+        const rule = buildSecondOrderRule();
+        rule.setIsReversible(true);
+        rule.setIsReversible(false);
+        expect(rule.isReversible).toBe(false);
+    });
+
+    it('rejects marking a first-order rule reversible', () => {
+        const rule = buildIsMonoInChildLayerRule();
+        expect(() => rule.setIsReversible(true)).toThrowError(/Consistency Check Failed/);
+        expect(rule.isReversible).toBe(false);
+    });
+
+    it('rejects marking a drawing reversible when it is not marked as a rule', () => {
+        const rule = buildSecondOrderRule();
+        rule.setIsRule(false);
+        expect(() => rule.setIsReversible(true)).toThrowError(/not marked as a rule/);
+    });
+
+    it('unmarking the rule flag also clears the reversible flag', () => {
+        const rule = buildSecondOrderRule();
+        rule.setIsReversible(true);
+        rule.setIsRule(false);
+        expect(rule.isReversible).toBe(false);
+        // Re-marking as a rule does not resurrect the reversible flag.
+        rule.setIsRule(true);
+        expect(rule.isReversible).toBe(false);
+    });
+});
+
 describe('rules with an empty root layer', () => {
     it('matches exactly once in any drawing and applies its conclusion', () => {
         const rule = makeDrawing();
