@@ -554,14 +554,26 @@ export class RocqRecorder {
         hostDrawing: Drawing,
         applicationResult: { artefacts: Artefact[]; created: Map<Artefact, Artefact>; derivedNames?: string[]; derived?: DerivedRule[] },
         hostActiveName: string,
-        sortStore: SortStore
+        sortStore: SortStore,
+        /**
+         * Set when `ruleDrawing` is a reverse rule generated on demand from a
+         * reversible second-order rule's premise (see
+         * `generateFirstOrderReverseRules`), instead of a drawing stored under
+         * `savedRuleName`. `savedRuleName` is still the display name used to
+         * name the generated proof artifacts (so it stays
+         * `${ruleName} > ${premiseName} (reverse)`), but the trace and the
+         * structure's used-rule tracking reference the real stored rule
+         * (`reverseOf.ruleName`) plus the premise it was generated from, so
+         * replay can regenerate the exact same reverse rule again.
+         */
+        reverseOf?: { ruleName: string; premiseName: string }
     ): void {
         const stmt = this.statementFor(hostActiveName);
         if (!stmt) {
             return;
         }
         this.flushPendingData();
-        this.usedRuleNames.add(savedRuleName);
+        this.usedRuleNames.add(reverseOf ? reverseOf.ruleName : savedRuleName);
         this.revertProof(stmt);
 
         const ruleNames = drawingExportNames(ruleDrawing, savedRuleName, sortStore);
@@ -762,7 +774,8 @@ export class RocqRecorder {
             this.recordTraceStep({
                 kind: "ruleApply",
                 hostActiveName,
-                ruleName: savedRuleName,
+                ruleName: reverseOf ? reverseOf.ruleName : savedRuleName,
+                reversePremiseName: reverseOf?.premiseName,
                 matched: Object.fromEntries(matchMap),
                 created: createdIds,
                 derived: derivedSteps
@@ -778,7 +791,8 @@ export class RocqRecorder {
         this.recordTraceStep({
             kind: "ruleApply",
             hostActiveName,
-            ruleName: savedRuleName,
+            ruleName: reverseOf ? reverseOf.ruleName : savedRuleName,
+            reversePremiseName: reverseOf?.premiseName,
             matched: Object.fromEntries(matchMap),
             created: createdIds,
             derived: derivedSteps

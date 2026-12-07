@@ -538,7 +538,8 @@
         }
       ],
       "isRule": true,
-      "isFirstOrder": false
+      "isFirstOrder": false,
+      "isReversible": true
     },
     {
       "name": "UseMono",

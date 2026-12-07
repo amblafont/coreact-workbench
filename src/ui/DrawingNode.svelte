@@ -10,7 +10,7 @@
         renameDrawingName,
         markDrawingAsRule,
         deleteSelectedDrawings,
-        generateReverseRulesFor,
+        setDrawingReversible,
         duplicateDrawing,
         toggleExportSelection,
         openProofEditor,
@@ -57,8 +57,8 @@
         duplicateDrawing(entry.name);
     }
 
-    function onGenerateReverseRules(entry: StoreDrawing): void {
-        generateReverseRulesFor(entry.name);
+    function onToggleReversible(entry: StoreDrawing): void {
+        setDrawingReversible(entry.name, !entry.isReversible);
     }
 </script>
 
@@ -121,6 +121,9 @@
                 <span class="first-order-badge" title="First-order rule: root layer has only one child">1<sup>st</sup>-Order</span>
             {:else if !isChild}
                 <span class="second-order-badge" title="Second-order rule: root layer has several child layers">2<sup>nd</sup>-Order</span>
+                {#if drawing.isReversible}
+                    <span class="reversible-badge" title="This rule's reverse rules can be matched and applied directly, without generating a drawing for them">Reversible</span>
+                {/if}
             {/if}
         {/if}
     </div>
@@ -166,7 +169,14 @@
         <button class="layer-btn" title="Open drawing '{drawing.name}' to edit further" onclick={() => setActiveDrawing(drawing.name)}>Open</button>
         <button class="layer-btn" title="Rename drawing '{drawing.name}'" aria-label="Rename drawing '{drawing.name}'" onclick={() => onRename(drawing)}>✎</button>
         {#if drawing.isRule && !drawing.isFirstOrder && !isChild}
-            <button class="layer-btn gen-reverse-btn" title="Generate a first-order reverse rule for each premise layer of this second-order rule" onclick={() => onGenerateReverseRules(drawing)}>Gen Reverse</button>
+            <label class="layer-btn reversible-checkbox-label" title="Allow this second-order rule's reverse rules (one per premise layer) to be matched and applied directly, without generating a drawing for them">
+                <input
+                    type="checkbox"
+                    checked={drawing.isReversible}
+                    onchange={() => onToggleReversible(drawing)}
+                />
+                Reversible
+            </label>
         {/if}
         <button class="layer-btn" title={drawing.isRule ? 'Remove the explicit rule marking from this drawing' : 'Explicitly mark this drawing as a rule (must satisfy rule conditions)'} onclick={() => onToggleRule(drawing)}>
             {drawing.isRule ? 'Unmark Rule' : 'Mark Rule'}

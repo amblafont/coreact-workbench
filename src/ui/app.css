@@ -1155,13 +1155,26 @@ body {
     background-color: #fbfcfd;
     border-color: #dee2e6;
 }
-.gen-reverse-btn {
+.reversible-checkbox-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     border-color: #16a085;
     color: #16a085;
 }
-.gen-reverse-btn:hover {
+.reversible-checkbox-label input {
+    margin: 0;
+}
+.reversible-badge {
+    font-size: 0.7em;
+    font-weight: bold;
     background-color: #16a085;
     color: white;
+    padding: 2px 5px;
+    border-radius: 3px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-left: 4px;
 }
 .rule-app-name .first-order-badge {
     margin-left: 6px;

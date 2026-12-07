@@ -119,6 +119,36 @@ describe('HRX archive support', () => {
         expect(freshDrawings.getDrawing('Example')).toBeDefined();
     });
 
+    it('round-trips a reversible second-order rule through an HRX archive', () => {
+        const sortStore = new SortStore();
+        registerDefaultSorts(sortStore);
+        const drawingStore = new DrawingStore();
+
+        const rule = new Drawing(sortStore);
+        const v0 = rule.newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
+        const v1 = rule.newArtefact('Vertex', {}, { position: [1, 0], label: 'v1' }, 'root');
+        rule.addLayer('conclusion', 'Conclusion', 'root');
+        rule.newArtefact('Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'concl-edge' }, 'conclusion');
+        rule.addLayer('premise', 'Premise', 'root');
+        const dv = rule.newArtefact('Vertex', {}, { position: [2, 0], label: 'dv' }, 'premise');
+        rule.addLayer('premise-concl', 'Premise concl', 'premise');
+        rule.newArtefact('Edge', { source: dv, target: v1 }, { width: 2, bend: 0, label: 'premise-edge' }, 'premise-concl');
+        rule.setIsRule(true);
+        rule.setIsReversible(true);
+        drawingStore.addDrawing('Rev', rule);
+
+        const hrx = exportHrx(['Rev'], sortStore, drawingStore);
+
+        const freshSorts = new SortStore();
+        const freshDrawings = new DrawingStore();
+        loadHrxArchive(hrx, freshSorts, freshDrawings);
+
+        const reloaded = freshDrawings.getDrawing('Rev')!.drawing;
+        expect(reloaded.isRule).toBe(true);
+        expect(freshDrawings.checkIsFirstOrder(reloaded)).toBe(false);
+        expect(reloaded.isReversible).toBe(true);
+    });
+
     it('treats a sort without a data field as having empty data', () => {
         const sections = parseHrx(EXAMPLE).sections;
         const records = JSON.parse(sections.get('sorts.json')!) as Array<Record<string, unknown>>;

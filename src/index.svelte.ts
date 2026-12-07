@@ -598,6 +598,7 @@ export class Drawing {
     private layers = new SvelteMap<string, Layer>();
     private focusedLayerId = $state<string | null>(null);
     private ruleFlag = $state(false);
+    private reversibleFlag = $state(false);
     private rocqProofStr = $state<string | null>(null);
     private proofTraceStr = $state<ProofTrace | null>(null);
     private nextArtefactId: number = 1;
@@ -618,8 +619,33 @@ export class Drawing {
             if (!check.isRule) {
                 throw new Error(`Consistency Check Failed: Drawing cannot be marked as a rule: ${check.reason}`);
             }
+        } else {
+            // Reversibility only makes sense for a rule: dropping the rule
+            // marking drops it too, so the flag can never outlive it.
+            this.reversibleFlag = false;
         }
         this.ruleFlag = isRule;
+    }
+
+    /**
+     * Whether this second-order rule's reverse rules (see
+     * `generateFirstOrderReverseRules`) may be applied implicitly, without
+     * being generated and stored as their own drawings.
+     */
+    public get isReversible(): boolean {
+        return this.reversibleFlag;
+    }
+
+    public setIsReversible(isReversible: boolean): void {
+        if (isReversible) {
+            if (!this.ruleFlag) {
+                throw new Error("Consistency Check Failed: Drawing cannot be marked reversible: it is not marked as a rule.");
+            }
+            // Throws with a precise reason when the rule cannot produce a
+            // reverse rule for each of its premise layers.
+            generateFirstOrderReverseRules(this);
+        }
+        this.reversibleFlag = isReversible;
     }
 
     public get rocqProof(): string | null {
@@ -2183,6 +2209,7 @@ export interface SavedDrawing {
     artefacts: ArtefactData[];
     isRule: boolean;
     isFirstOrder: boolean;
+    isReversible: boolean;
     parentName?: string;
     proved?: boolean;
     rocqProof?: string;
@@ -2316,6 +2343,7 @@ export class DrawingStore {
             artefacts: artefactsData,
             isRule: markedAsRule,
             isFirstOrder: markedAsRule && DrawingStore.firstOrderFromLayers(layersData),
+            isReversible: drawing.isReversible,
             rocqProof: drawing.rocqProof ?? undefined,
             proofTrace: drawing.proofTrace ?? undefined
         };
@@ -2371,6 +2399,7 @@ export class DrawingStore {
         // match equation order; validate once the whole drawing exists.
         drawing.validateDrawingEquations();
         drawing.setIsRule(savedDrawing.isRule);
+        drawing.setIsReversible(savedDrawing.isReversible);
         drawing.setRocqProof(savedDrawing.rocqProof ?? null);
         drawing.setProofTrace(savedDrawing.proofTrace ?? null);
         return drawing;
@@ -2496,6 +2525,7 @@ export class DrawingStore {
             })),
             isRule: markedAsRule,
             isFirstOrder: markedAsRule && DrawingStore.firstOrderFromLayers(p.layers),
+            isReversible: markedAsRule && !!p.isReversible,
             parentName: typeof p.parentName === 'string' ? p.parentName : undefined,
             proved: p.proved === true,
             rocqProof: typeof p.rocqProof === 'string' ? p.rocqProof : undefined,
@@ -4554,6 +4584,39 @@ export function applySecondOrderRule(rule: Drawing, host: Drawing, application: 
 export interface ReverseRule {
     premiseName: string;
     drawing: Drawing;
+}
+
+/**
+ * Display/export name of a rule applied through a premise's reverse rule,
+ * generated on demand for a reversible second-order rule (see
+ * `generateFirstOrderReverseRules`). Shared by the UI (virtual rule-application
+ * entries), Rocq export (the synthesized admitted axiom per premise) and
+ * proof-trace replay (reconstructing the same virtual name), so it must stay
+ * deterministic given only the base rule's saved name and premise name.
+ */
+export function reverseRuleEntryName(ruleName: string, premiseName: string): string {
+    return `${ruleName} > ${premiseName} (reverse)`;
+}
+
+/**
+ * Names of the premise layers a reversible second-order rule would generate a
+ * reverse rule for, read directly off the layer structure. Cheap: unlike
+ * `generateFirstOrderReverseRules`, it never copies artefacts, so it is safe
+ * to call on every keystroke of the rule-name filter.
+ */
+export function reversiblePremiseLayerNames(rule: Drawing): string[] {
+    const layers = rule.getAllLayers();
+    const rootLayers = layers.filter(l => l.parentId === null);
+    if (rootLayers.length !== 1) {
+        return [];
+    }
+    const root = rootLayers[0];
+    const childLayers = layers.filter(l => l.parentId === root.id);
+    const conclusion = childLayers.find(child => layers.filter(l => l.parentId === child.id).length === 0);
+    if (!conclusion) {
+        return [];
+    }
+    return childLayers.filter(child => child !== conclusion).map(child => child.name);
 }
 
 export function generateFirstOrderReverseRules(rule: Drawing): ReverseRule[] {

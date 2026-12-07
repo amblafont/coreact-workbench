@@ -1,3 +1,4 @@
+import { generateFirstOrderReverseRules, reverseRuleEntryName } from "./index.svelte.ts";
 import type { Artefact, Drawing, Layer, SortDefinition, SortStore } from "./index.svelte.ts";
 
 export interface RocqDrawingRef {
@@ -837,14 +838,34 @@ export function exportDrawingsToRocq(drawings: Array<{ name: string; drawing: Dr
         const proof = ref.drawing.rocqProof;
         if (proof && proof.trim()) {
             lines.push(proof.trim());
-            continue;
+        } else {
+            const registry = newExportRegistry(sortStore);
+            const info = ruleTypeInfo(ref.drawing, ref.name, sortStore, registry, { reserveParam: true, includePremises: true });
+            if (!info.paramName) {
+                throw new Error(`Consistency Check Failed: Rule drawing '${ref.name}' has no rule parameter.`);
+            }
+            lines.push(`Parameter ${info.paramName} : ${info.type}.`);
         }
-        const registry = newExportRegistry(sortStore);
-        const info = ruleTypeInfo(ref.drawing, ref.name, sortStore, registry, { reserveParam: true, includePremises: true });
-        if (!info.paramName) {
-            throw new Error(`Consistency Check Failed: Rule drawing '${ref.name}' has no rule parameter.`);
+
+        // A reversible rule's reverse rules are new axioms in their own
+        // right (see `generateFirstOrderReverseRules`), not something derived
+        // from the rule's own parameter above, so they get their own
+        // admitted Parameter whenever the rule they were generated from is
+        // exported, whether or not a recorded proof actually applies one.
+        if (ref.drawing.isReversible) {
+            for (const result of generateFirstOrderReverseRules(ref.drawing)) {
+                const reverseName = reverseRuleEntryName(ref.name, result.premiseName);
+                const reverseRegistry = newExportRegistry(sortStore);
+                const reverseInfo = ruleTypeInfo(result.drawing, reverseName, sortStore, reverseRegistry, {
+                    reserveParam: true,
+                    includePremises: true
+                });
+                if (!reverseInfo.paramName) {
+                    throw new Error(`Consistency Check Failed: Reverse rule '${reverseName}' has no rule parameter.`);
+                }
+                lines.push(`Parameter ${reverseInfo.paramName} : ${reverseInfo.type}.`);
+            }
         }
-        lines.push(`Parameter ${info.paramName} : ${info.type}.`);
     }
 
     return lines.join("\n") + "\n";

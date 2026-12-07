@@ -12,6 +12,8 @@ import {
     applyFirstOrderRule,
     applySecondOrderRule,
     generateFirstOrderReverseRules,
+    reverseRuleEntryName,
+    reversiblePremiseLayerNames,
     filterRedundantRuleApplications,
     filterNoProgressRuleApplications,
     filterSolvesGoalRuleApplications,
@@ -452,13 +454,15 @@ export function allLayers(): Layer[] {
 export interface StoreDrawing extends DrawingStoreEntry {
     isRule: boolean;
     isFirstOrder: boolean;
+    isReversible: boolean;
 }
 
 export function allDrawings(): StoreDrawing[] {
     return drawingStore.getAllDrawings().map(entry => ({
         ...entry,
         isRule: entry.drawing.isRule,
-        isFirstOrder: drawingStore.checkIsFirstOrder(entry.drawing)
+        isFirstOrder: drawingStore.checkIsFirstOrder(entry.drawing),
+        isReversible: entry.drawing.isReversible
     }));
 }
 
@@ -481,8 +485,19 @@ export function unmarkInvalidRules(): void {
         if (!target.isRule) continue;
         const check = target.checkRuleConditions();
         if (!check.isRule) {
+            // setIsRule(false) also clears isReversible: a rule and its
+            // reverse rules cannot outlive the rule marking itself.
             target.setIsRule(false);
             pushToast('info', `Drawing '${entry.name}' is no longer a valid rule and has been unmarked: ${check.reason ?? 'unknown reason'}`);
+            continue;
+        }
+        if (target.isReversible) {
+            try {
+                generateFirstOrderReverseRules(target);
+            } catch (err) {
+                target.setIsReversible(false);
+                pushToast('info', `Drawing '${entry.name}' can no longer generate reverse rules and is no longer reversible: ${(err as Error).message}`);
+            }
         }
     }
 }
@@ -2414,13 +2429,23 @@ export function ruleNameMatches(name: string, query: string): boolean {
 // Cheap: reads rule names only, never runs the rule matcher.
 export function matchingRuleNames(query: string): string[] {
     const available = selectedStructureRuleNames();
-    return drawingStore.getAllDrawings()
-        .filter(entry =>
-            entry.drawing.isRule &&
-            (!available || available.has(entry.name)) &&
-            ruleNameMatches(entry.name, query)
-        )
-        .map(entry => entry.name);
+    const names: string[] = [];
+    for (const entry of drawingStore.getAllDrawings()) {
+        if (!entry.drawing.isRule) continue;
+        if (available && !available.has(entry.name)) continue;
+        if (ruleNameMatches(entry.name, query)) {
+            names.push(entry.name);
+        }
+        if (entry.drawing.isReversible) {
+            for (const premiseName of reversiblePremiseLayerNames(entry.drawing)) {
+                const virtualName = reverseRuleEntryName(entry.name, premiseName);
+                if (ruleNameMatches(virtualName, query)) {
+                    names.push(virtualName);
+                }
+            }
+        }
+    }
+    return names;
 }
 
 export function commitRuleNameFilter(): void {
@@ -2451,6 +2476,12 @@ export interface RuleAppEntry {
     hiddenRedundant: number;
     hiddenNoProgress: number;
     hiddenSolvesGoal: number;
+    /**
+     * Set when this entry applies the reverse rule generated on demand from a
+     * premise of a reversible second-order rule, instead of a stored drawing.
+     * `drawing` is then a freshly generated (not stored) first-order rule.
+     */
+    reverseOf?: { ruleName: string; premiseName: string };
 }
 
 export function setRuleGroupExpanded(name: string, expanded: boolean): void {
@@ -2498,14 +2529,15 @@ export function computeRuleMatches(
     };
     const available = selectedStructureRuleNames();
     const entries: RuleAppEntry[] = [];
-    for (const entry of drawingStore.getAllDrawings()) {
-        const ruleDrawing = entry.drawing;
-        if (!ruleDrawing.isRule) continue;
-        if (available && !available.has(entry.name)) continue;
-        if (includeRule && !includeRule(entry.name)) continue;
+
+    const matchEntry = (
+        name: string,
+        ruleDrawing: Drawing,
+        isFirstOrder: boolean,
+        reverseOf?: { ruleName: string; premiseName: string }
+    ): void => {
         let applications: RuleApplication[];
-        const isFirstOrder = drawingStore.checkIsFirstOrder(ruleDrawing);
-        const requestedLimit = limitForRule?.(entry.name);
+        const requestedLimit = limitForRule?.(name);
         const maxApplications = requestedLimit !== undefined
             && Number.isFinite(requestedLimit)
             && requestedLimit > 0
@@ -2516,11 +2548,11 @@ export function computeRuleMatches(
                 ? findFirstOrderRuleApplications(ruleDrawing, drawing, options, maxApplications)
                 : findSecondOrderRuleApplications(ruleDrawing, drawing, options, maxApplications));
         } catch {
-            continue;
+            return;
         }
 
         entries.push({
-            name: entry.name,
+            name,
             drawing: ruleDrawing,
             isFirstOrder,
             isEqualityRule: isFirstOrder && isEqualityRule(ruleDrawing),
@@ -2529,8 +2561,37 @@ export function computeRuleMatches(
             truncated: maxApplications !== undefined && applications.length >= maxApplications,
             hiddenRedundant: 0,
             hiddenNoProgress: 0,
-            hiddenSolvesGoal: 0
+            hiddenSolvesGoal: 0,
+            reverseOf
         });
+    };
+
+    for (const entry of drawingStore.getAllDrawings()) {
+        const ruleDrawing = entry.drawing;
+        if (!ruleDrawing.isRule) continue;
+        if (available && !available.has(entry.name)) continue;
+        const isFirstOrder = drawingStore.checkIsFirstOrder(ruleDrawing);
+
+        if (!includeRule || includeRule(entry.name)) {
+            matchEntry(entry.name, ruleDrawing, isFirstOrder);
+        }
+
+        // Reverse rules are generated on demand from a reversible second-order
+        // rule's premises, matched and applied exactly like a stored
+        // first-order rule, but never persisted as their own drawing.
+        if (ruleDrawing.isReversible) {
+            let reverseResults: ReturnType<typeof generateFirstOrderReverseRules>;
+            try {
+                reverseResults = generateFirstOrderReverseRules(ruleDrawing);
+            } catch {
+                reverseResults = [];
+            }
+            for (const result of reverseResults) {
+                const virtualName = reverseRuleEntryName(entry.name, result.premiseName);
+                if (includeRule && !includeRule(virtualName)) continue;
+                matchEntry(virtualName, result.drawing, true, { ruleName: entry.name, premiseName: result.premiseName });
+            }
+        }
     }
     return entries;
 }
@@ -2743,7 +2804,8 @@ function applyRuleEntry(entry: RuleAppEntry, app: RuleApplication): boolean {
                         drawing,
                         result,
                         activeName,
-                        sortStore
+                        sortStore,
+                        entry.reverseOf
                     );
                 });
             }
@@ -2762,38 +2824,15 @@ function applyRuleEntry(entry: RuleAppEntry, app: RuleApplication): boolean {
     });
 }
 
-export function generateReverseRulesFor(savedRuleName: string): void {
+export function setDrawingReversible(savedRuleName: string, isReversible: boolean): void {
     const entry = drawingStore.getDrawing(savedRuleName);
     if (!entry) {
         pushToast('error', `Drawing '${savedRuleName}' does not exist.`);
         return;
     }
-    if (!entry.drawing.isRule || drawingStore.checkIsFirstOrder(entry.drawing)) {
-        pushToast('error', `Drawing '${savedRuleName}' is not a second-order rule.`);
-        return;
-    }
     try {
-        const results = generateFirstOrderReverseRules(entry.drawing);
-        if (results.length === 0) {
-            pushToast('info', `Second-order rule '${savedRuleName}' has no premise layers; nothing generated.`);
-            return;
-        }
-        const createdNames: string[] = [];
-        for (const result of results) {
-            let name = `${savedRuleName} > ${result.premiseName} (reverse)`;
-            let suffix = 2;
-            while (drawingStore.getDrawing(name)) {
-                name = `${savedRuleName} > ${result.premiseName} (reverse) (${suffix})`;
-                suffix++;
-            }
-            drawingStore.addDrawing(name, result.drawing);
-            drawingStore.setDrawingParent(name, savedRuleName);
-            createdNames.push(name);
-            console.log(`Generated reverse rule '${name}': isRule=${result.drawing.isRule}, artefacts=${result.drawing.getArtefacts().length}.`);
-        }
-        pushToast('info', `Generated ${createdNames.length} reverse rule(s) for '${savedRuleName}':\n- ${createdNames.join('\n- ')}`);
-
+        entry.drawing.setIsReversible(isReversible);
     } catch (err) {
-        pushToast('error', `Error generating reverse rules for '${savedRuleName}':\n${(err as Error).message}`);
+        pushToast('error', (err as Error).message);
     }
 }

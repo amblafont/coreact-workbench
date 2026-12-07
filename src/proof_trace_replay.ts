@@ -1,4 +1,4 @@
-import { DrawingStore, applyFirstOrderRule, applySecondOrderRule, getFirstOrderStatementChildLayer } from "./index.svelte.ts";
+import { DrawingStore, applyFirstOrderRule, applySecondOrderRule, generateFirstOrderReverseRules, getFirstOrderStatementChildLayer, reverseRuleEntryName } from "./index.svelte.ts";
 import type { Artefact, Drawing, RuleApplication, SortStore } from "./index.svelte.ts";
 import { RocqRecorder } from "./rocq_recording.svelte.ts";
 import { drawingExportNames, fieldNameSnapshot, planFieldRenames } from "./rocq_export";
@@ -115,7 +115,25 @@ export function replayRocqProofTrace(
                         `Replay step ${index + 1}: rule '${step.ruleName}' is missing from the archive.`
                     );
                 }
-                const rule = ruleEntry.drawing;
+                let rule = ruleEntry.drawing;
+                // The recorded/exported name: the rule's own name, or the
+                // reverse rule's display name when this step applied a
+                // reverse rule regenerated on demand (see `reverseOf` below).
+                let recordedName = step.ruleName;
+                let reverseOf: { ruleName: string; premiseName: string } | undefined;
+                if (step.reversePremiseName !== undefined) {
+                    const reverseResults = generateFirstOrderReverseRules(rule);
+                    const match = reverseResults.find(r => r.premiseName === step.reversePremiseName);
+                    if (!match) {
+                        throw new Error(
+                            `Replay step ${index + 1}: rule '${step.ruleName}' no longer has a reverse rule ` +
+                            `for premise '${step.reversePremiseName}'.`
+                        );
+                    }
+                    rule = match.drawing;
+                    recordedName = reverseRuleEntryName(step.ruleName, step.reversePremiseName);
+                    reverseOf = { ruleName: step.ruleName, premiseName: step.reversePremiseName };
+                }
                 const hostDrawing = requireHost(hosts, step.hostActiveName, index);
                 const matched = new Map<Artefact, Artefact>();
                 for (const [ruleId, hostId] of Object.entries(step.matched)) {
@@ -138,17 +156,18 @@ export function replayRocqProofTrace(
                     );
                     recorder.recordRuleApply(
                         rule,
-                        step.ruleName,
+                        recordedName,
                         application,
                         hostDrawing,
                         { artefacts: result.artefacts, created: result.created },
                         step.hostActiveName,
-                        sortStore
+                        sortStore,
+                        reverseOf
                     );
                 } else {
                     const result = applySecondOrderRule(rule, hostDrawing, application, {
                         hostName: step.hostActiveName,
-                        ruleName: step.ruleName
+                        ruleName: recordedName
                     });
                     assertCreatedIds(
                         result.hostCreated,
@@ -176,7 +195,7 @@ export function replayRocqProofTrace(
                     });
                     recorder.recordRuleApply(
                         rule,
-                        step.ruleName,
+                        recordedName,
                         application,
                         hostDrawing,
                         {
@@ -186,7 +205,8 @@ export function replayRocqProofTrace(
                             derived: result.derivedRules
                         },
                         step.hostActiveName,
-                        sortStore
+                        sortStore,
+                        reverseOf
                     );
                 }
                 break;

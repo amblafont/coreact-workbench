@@ -21,6 +21,13 @@ export interface RuleApplyTraceStep {
     kind: "ruleApply";
     hostActiveName: string;
     ruleName: string;
+    /**
+     * Set when this step applied the reverse rule generated on demand from
+     * this premise of `ruleName` (a reversible second-order rule), instead of
+     * `ruleName` itself. Replay regenerates the same reverse rule via
+     * `generateFirstOrderReverseRules(ruleName's drawing)` and reapplies it.
+     */
+    reversePremiseName?: string;
     /** Map from rule artefact id to matched host artefact id. */
     matched: Record<string, string>;
     /** Map from rule artefact id to newly created host artefact id. */
@@ -178,6 +185,7 @@ function isProofTraceStep(value: unknown): value is ProofTraceStep {
         case "ruleApply":
             return typeof value.hostActiveName === "string" &&
                 typeof value.ruleName === "string" &&
+                (value.reversePremiseName === undefined || typeof value.reversePremiseName === "string") &&
                 isStringMap(value.matched) &&
                 isStringMap(value.created) &&
                 isDerivedDrawingTraceArray(value.derived);
@@ -212,6 +220,7 @@ function normalizeStep(value: unknown): ProofTraceStep | null {
         case "ruleApply": {
             if (typeof value.hostActiveName !== "string" ||
                 typeof value.ruleName !== "string" ||
+                (value.reversePremiseName !== undefined && typeof value.reversePremiseName !== "string") ||
                 !isStringMap(value.created) ||
                 !isDerivedDrawingTraceArray(value.derived)) {
                 return null;
@@ -224,6 +233,7 @@ function normalizeStep(value: unknown): ProofTraceStep | null {
                 kind: "ruleApply",
                 hostActiveName: value.hostActiveName,
                 ruleName: value.ruleName,
+                ...(typeof value.reversePremiseName === "string" ? { reversePremiseName: value.reversePremiseName } : {}),
                 matched: matched.value!,
                 created: { ...value.created },
                 derived: value.derived.map(item => item.created
