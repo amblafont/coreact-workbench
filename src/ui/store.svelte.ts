@@ -1233,7 +1233,7 @@ export function setSelectedStructure(name: string | null): void {
 export function selectedStructureRuleNames(): Set<string> | null {
     const name = ui.selectedStructure;
     if (!name || !drawingStore.getStructure(name)) return null;
-    return drawingStore.getStructureRuleNames(name);
+    return drawingStore.getStructureRuleNames(name, sortStore);
 }
 
 /** Sorts shown for the selected structure, or null when unrestricted. */

@@ -2870,72 +2870,107 @@ export class DrawingStore {
     }
 
     /**
-     * Rules available in a structure: the listed axioms plus every rule whose
-     * recorded proof only uses rules that are already available. Rules without
-     * a proof trace are available only when explicitly listed.
+     * Closes a structure over its listed axioms, proof traces, and reversible
+     * second-order rules. A reversible rule is available as soon as every sort
+     * outside its conclusion layer is available; making it available also makes
+     * its conclusion sorts available, so definitions can introduce new sorts.
+     * Proof-derived rules do not contribute sorts, matching the historical
+     * "listed axioms only" behaviour of `getStructureSortNames`.
      */
-    public getStructureRuleNames(name: string): Set<string> {
+    private computeStructureAvailability(name: string, sortStore?: SortStore): {
+        ruleNames: Set<string>;
+        sortNames: Set<string>;
+    } {
+        const ruleNames = new Set<string>();
+        const sortNames = new Set<string>(["Equality"]);
         const structure = this.structures.get(name);
         if (!structure) {
-            return new Set();
+            return { ruleNames, sortNames };
         }
+
         const rules = this.getAllDrawings().filter(entry => entry.drawing.isRule);
-        const ruleNames = new Set(rules.map(entry => entry.name));
-        const available = new Set<string>();
+        const rulesByName = new Map(rules.map(entry => [entry.name, entry]));
         for (const ruleName of structure.rules) {
-            if (ruleNames.has(ruleName)) {
-                available.add(ruleName);
+            const entry = rulesByName.get(ruleName);
+            if (!entry) continue;
+            ruleNames.add(ruleName);
+            for (const artefact of entry.drawing.getArtefacts()) {
+                sortNames.add(artefact.sortName);
             }
         }
 
+        const expandSortDependencies = (): boolean => {
+            if (!sortStore) return false;
+            let added = false;
+            const pending = [...sortNames];
+            while (pending.length > 0) {
+                const sortName = pending.pop()!;
+                const definition = sortStore.getSort(sortName);
+                if (!definition) continue;
+                for (const dependency of Object.values(definition.dependencies)) {
+                    if (!sortNames.has(dependency)) {
+                        sortNames.add(dependency);
+                        pending.push(dependency);
+                        added = true;
+                    }
+                }
+            }
+            return added;
+        };
+
         let changed = true;
         while (changed) {
-            changed = false;
+            changed = expandSortDependencies();
             for (const entry of rules) {
-                if (available.has(entry.name)) continue;
+                if (ruleNames.has(entry.name)) continue;
+
+                // Check the reversible condition first: a rule that qualifies
+                // must contribute its conclusion sorts even when it also has
+                // an already-satisfied proof trace.
+                if (entry.drawing.isReversible) {
+                    const requiredSorts = reversibleNonConclusionSortNames(entry.drawing);
+                    if (requiredSorts &&
+                        [...requiredSorts].every(sortName => sortNames.has(sortName))) {
+                        ruleNames.add(entry.name);
+                        // Everything outside the conclusion was already
+                        // available, so this effectively adds the conclusion's
+                        // sort(s).
+                        for (const artefact of entry.drawing.getArtefacts()) {
+                            sortNames.add(artefact.sortName);
+                        }
+                        changed = true;
+                        continue;
+                    }
+                }
+
                 const trace = entry.drawing.proofTrace;
-                if (!trace) continue;
-                if (trace.usedRuleNames.every(used => available.has(used))) {
-                    available.add(entry.name);
+                if (trace && trace.usedRuleNames.every(used => ruleNames.has(used))) {
+                    ruleNames.add(entry.name);
                     changed = true;
                 }
             }
         }
-        return available;
+        expandSortDependencies();
+        return { ruleNames, sortNames };
     }
 
     /**
-     * Sorts shown in the artefact panel for a structure. This deliberately uses
-     * the listed axioms only (not the proof closure), plus their transitive
-     * sort dependencies. Equality is always available.
+     * Rules available in a structure: the listed axioms, every rule whose
+     * recorded proof only uses available rules, and every reversible
+     * second-order rule whose non-conclusion sorts are all available.
+     */
+    public getStructureRuleNames(name: string, sortStore?: SortStore): Set<string> {
+        return this.computeStructureAvailability(name, sortStore).ruleNames;
+    }
+
+    /**
+     * Sorts shown in the artefact panel for a structure: those introduced by
+     * the listed axioms and by automatically available reversible rules, plus
+     * their transitive dependencies. Proof-derived rules do not add sorts.
+     * Equality is always available.
      */
     public getStructureSortNames(name: string, sortStore: SortStore): Set<string> {
-        const structure = this.structures.get(name);
-        const sorts = new Set<string>(["Equality"]);
-        if (!structure) {
-            return sorts;
-        }
-        for (const ruleName of structure.rules) {
-            const entry = this.drawings.get(ruleName);
-            if (!entry || !entry.isRule) continue;
-            for (const artefact of entry.getArtefacts()) {
-                sorts.add(artefact.sortName);
-            }
-        }
-
-        const pending = [...sorts];
-        while (pending.length > 0) {
-            const sortName = pending.pop()!;
-            const definition = sortStore.getSort(sortName);
-            if (!definition) continue;
-            for (const dependency of Object.values(definition.dependencies)) {
-                if (!sorts.has(dependency)) {
-                    sorts.add(dependency);
-                    pending.push(dependency);
-                }
-            }
-        }
-        return sorts;
+        return this.computeStructureAvailability(name, sortStore).sortNames;
     }
 
     // Drawings are displayed as a forest: roots first, then each drawing's
@@ -4596,6 +4631,39 @@ export interface ReverseRule {
  */
 export function reverseRuleEntryName(ruleName: string, premiseName: string): string {
     return `${ruleName} > ${premiseName} (reverse)`;
+}
+
+/**
+ * Sorts occurring outside the conclusion layer of a reversible second-order
+ * rule, i.e. everything the rule needs before it can be applied. Returns null
+ * when the drawing does not have the second-order rule shape (one root, at
+ * least two child layers, one childless conclusion layer).
+ */
+export function reversibleNonConclusionSortNames(rule: Drawing): Set<string> | null {
+    const layers = rule.getAllLayers();
+    const rootLayers = layers.filter(l => l.parentId === null);
+    if (rootLayers.length !== 1) {
+        return null;
+    }
+    const root = rootLayers[0];
+    const childLayers = layers.filter(l => l.parentId === root.id);
+    if (childLayers.length < 2) {
+        return null;
+    }
+    const conclusionLayers = childLayers.filter(child =>
+        !layers.some(layer => layer.parentId === child.id)
+    );
+    if (conclusionLayers.length !== 1) {
+        return null;
+    }
+    const conclusion = conclusionLayers[0];
+    const sorts = new Set<string>();
+    for (const artefact of rule.getArtefacts()) {
+        if (artefact.layerId !== conclusion.id) {
+            sorts.add(artefact.sortName);
+        }
+    }
+    return sorts;
 }
 
 /**

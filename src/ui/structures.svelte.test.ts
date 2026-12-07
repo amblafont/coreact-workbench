@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Drawing } from '../index.svelte.ts';
 import { PROOF_TRACE_VERSION } from '../proof_trace';
 import { registerDefaultSorts } from '../demo/buildDemo';
-import { makeDrawing, makeEdge, makeVertex } from '../demo/helpers';
+import { buildSecondOrderRule, makeDrawing, makeEdge, makeVertex } from '../demo/helpers';
 import {
     computeRuleMatches,
     drawingStore,
@@ -107,6 +107,79 @@ describe('algebraic structures', () => {
 
         expect([...selectedStructureRuleNames()!]).toEqual(['Base', 'Mid', 'Top']);
         expect(matchingRuleNames('*')).toEqual(['Base', 'Mid', 'Top']);
+    });
+
+    it('makes a reversible rule available when its non-conclusion sorts are available', () => {
+        addRule('EdgesAxiom', ['Edge']);
+        const reversible = buildSecondOrderRule();
+        reversible.setIsReversible(true);
+        drawingStore.addDrawing('Reversible', reversible);
+        drawingStore.setStructure('Mono', ['EdgesAxiom']);
+
+        setSelectedStructure('Mono');
+
+        expect([...selectedStructureRuleNames()!].sort()).toEqual(['EdgesAxiom', 'Reversible']);
+        expect(matchingRuleNames('*')).toContain('Reversible > Premise A (reverse)');
+        expect([...selectedStructureSortNames()!].sort()).toEqual([
+            'Edge',
+            'Equality',
+            'Vertex',
+            'isMono'
+        ]);
+    });
+
+    it('adds conclusion sorts for a reversible rule whose proof trace is already satisfied', () => {
+        addRule('EdgesAxiom', ['Edge']);
+        const reversible = buildSecondOrderRule();
+        reversible.setIsReversible(true);
+        reversible.setProofTrace({
+            version: PROOF_TRACE_VERSION,
+            drawingName: 'Host',
+            usedRuleNames: ['EdgesAxiom'],
+            steps: []
+        });
+        drawingStore.addDrawing('Reversible', reversible);
+        drawingStore.setStructure('Mono', ['EdgesAxiom']);
+
+        setSelectedStructure('Mono');
+
+        expect([...selectedStructureRuleNames()!].sort()).toEqual(['EdgesAxiom', 'Reversible']);
+        expect([...selectedStructureSortNames()!].sort()).toEqual([
+            'Edge',
+            'Equality',
+            'Vertex',
+            'isMono'
+        ]);
+    });
+
+    it('does not make a reversible rule available when a non-conclusion sort is missing', () => {
+        addRule('VertexAxiom', ['Vertex']);
+        const reversible = buildSecondOrderRule();
+        reversible.setIsReversible(true);
+        drawingStore.addDrawing('Reversible', reversible);
+        drawingStore.setStructure('Mono', ['VertexAxiom']);
+
+        setSelectedStructure('Mono');
+
+        expect([...selectedStructureRuleNames()!]).toEqual(['VertexAxiom']);
+        expect([...selectedStructureSortNames()!].sort()).toEqual(['Equality', 'Vertex']);
+    });
+
+    it('closes proof traces over automatically available reversible rules', () => {
+        addRule('EdgesAxiom', ['Edge']);
+        const reversible = buildSecondOrderRule();
+        reversible.setIsReversible(true);
+        drawingStore.addDrawing('Reversible', reversible);
+        addRule('Derived', ['isMono'], ['Reversible']);
+        drawingStore.setStructure('Mono', ['EdgesAxiom']);
+
+        setSelectedStructure('Mono');
+
+        expect([...selectedStructureRuleNames()!].sort()).toEqual([
+            'Derived',
+            'EdgesAxiom',
+            'Reversible'
+        ]);
     });
 
     it('shows sorts from the listed axioms only, plus their dependencies', () => {
