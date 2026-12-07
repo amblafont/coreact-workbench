@@ -48,7 +48,10 @@
         void ui.visibilityTick;
         if (mergeOn || hasFilterOverlay || hasRuleHover || menuHover || inspected || focusedId) {
             redraw();
-            untrack(applyOverlays);
+            // Keep this tracked: swapping one selected artefact for another
+            // leaves the overlay booleans unchanged, but the contents must
+            // still repaint.
+            applyOverlays();
         } else {
             redraw();
         }

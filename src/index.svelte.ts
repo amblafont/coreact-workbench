@@ -2483,8 +2483,17 @@ export class DrawingStore {
 
         return {
             name: trimmedName,
-            layers: p.layers,
-            artefacts: p.artefacts,
+            // Older archives omit `visible`; hydration treats a missing flag as
+            // visible, so normalize here too or canonical comparisons would
+            // mistake such drawings for structurally different ones.
+            layers: (p.layers as LayerData[]).map(layer => ({
+                ...layer,
+                visible: layer.visible ?? true
+            })),
+            artefacts: (p.artefacts as ArtefactData[]).map(art => ({
+                ...art,
+                visible: art.visible ?? true
+            })),
             isRule: markedAsRule,
             isFirstOrder: markedAsRule && DrawingStore.firstOrderFromLayers(p.layers),
             parentName: typeof p.parentName === 'string' ? p.parentName : undefined,
