@@ -1,10 +1,13 @@
 <script lang="ts">
     import type { Artefact, SortDefinition } from '../index.svelte.ts';
-    import { sortStore, getDrawing, allArtefacts, ui, equalityChildren, sortFilterMatches, isSortConstructible } from './store.svelte.ts';
+    import { sortStore, getDrawing, allArtefacts, ui, equalityChildren, sortFilterMatches, isSortConstructible, selectedStructureSortNames } from './store.svelte.ts';
     import { startDraftForSort, setArtefactsVisibility } from './store.svelte.ts';
     import ArtefactNode from './ArtefactNode.svelte';
 
-    let sortDefs: SortDefinition[] = $derived(sortStore.getAllSorts());
+    let structureSorts = $derived(selectedStructureSortNames());
+    let sortDefs: SortDefinition[] = $derived(
+        sortStore.getAllSorts().filter(sortDef => !structureSorts || structureSorts.has(sortDef.name))
+    );
     let grouped: Record<string, Artefact[]> = $derived(allArtefacts().reduce((acc, artefact) => {
         if (!acc[artefact.sortName]) acc[artefact.sortName] = [];
         acc[artefact.sortName].push(artefact);

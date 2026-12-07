@@ -379,6 +379,9 @@ export const ui = $state({
     // Restrict the panel to sorts whose dependencies can be picked from the
     // drawing already; checked by default so unusable sorts stay out of the way.
     constructibleSortsOnly: true,
+    // Selected algebraic structure. `null` means no restriction: every rule and
+    // sort is available.
+    selectedStructure: null as string | null,
     // Bumped when artefact/layer visibility changes so the canvas redraws.
     visibilityTick: 0
 });
@@ -1200,6 +1203,32 @@ export function isSortConstructible(sortDef: SortDefinition, presentSorts: Set<s
 }
 
 // ---------------------------------------------------------------------------
+// Algebraic structures
+// ---------------------------------------------------------------------------
+
+export function structureNames(): string[] {
+    return drawingStore.getStructures().map(structure => structure.name);
+}
+
+export function setSelectedStructure(name: string | null): void {
+    ui.selectedStructure = name && drawingStore.getStructure(name) ? name : null;
+}
+
+/** Available rules for the selected structure, or null when unrestricted. */
+export function selectedStructureRuleNames(): Set<string> | null {
+    const name = ui.selectedStructure;
+    if (!name || !drawingStore.getStructure(name)) return null;
+    return drawingStore.getStructureRuleNames(name);
+}
+
+/** Sorts shown for the selected structure, or null when unrestricted. */
+export function selectedStructureSortNames(): Set<string> | null {
+    const name = ui.selectedStructure;
+    if (!name || !drawingStore.getStructure(name)) return null;
+    return drawingStore.getStructureSortNames(name, sortStore);
+}
+
+// ---------------------------------------------------------------------------
 // Drawing / rule helpers used by the UI
 // ---------------------------------------------------------------------------
 
@@ -1909,6 +1938,12 @@ export function applyHrxImport(): void {
         if (result.modulesAdded.length > 0) {
             parts.push(`added modules: ${result.modulesAdded.join(', ')}`);
         }
+        if (result.structuresAdded.length > 0) {
+            parts.push(`added structures: ${result.structuresAdded.join(', ')}`);
+        }
+        if (result.structuresReplaced.length > 0) {
+            parts.push(`replaced structures: ${result.structuresReplaced.join(', ')}`);
+        }
         for (const drawing of result.drawings) {
             if (drawing.action === 'kept') continue;
             if (drawing.action === 'replaced') {
@@ -2378,8 +2413,13 @@ export function ruleNameMatches(name: string, query: string): boolean {
 
 // Cheap: reads rule names only, never runs the rule matcher.
 export function matchingRuleNames(query: string): string[] {
+    const available = selectedStructureRuleNames();
     return drawingStore.getAllDrawings()
-        .filter(entry => entry.drawing.isRule && ruleNameMatches(entry.name, query))
+        .filter(entry =>
+            entry.drawing.isRule &&
+            (!available || available.has(entry.name)) &&
+            ruleNameMatches(entry.name, query)
+        )
         .map(entry => entry.name);
 }
 
@@ -2456,10 +2496,12 @@ export function computeRuleMatches(
         flexible: ui.filterFlexibleMatches,
         mustInvolve: [...ui.ruleFilterArtefacts]
     };
+    const available = selectedStructureRuleNames();
     const entries: RuleAppEntry[] = [];
     for (const entry of drawingStore.getAllDrawings()) {
         const ruleDrawing = entry.drawing;
         if (!ruleDrawing.isRule) continue;
+        if (available && !available.has(entry.name)) continue;
         if (includeRule && !includeRule(entry.name)) continue;
         let applications: RuleApplication[];
         const isFirstOrder = drawingStore.checkIsFirstOrder(ruleDrawing);

@@ -2189,6 +2189,16 @@ export interface SavedDrawing {
     proofTrace?: ProofTrace;
 }
 
+/**
+ * A named algebraic structure. Only its axioms are stored; rules that are
+ * provable from them are derived on demand from their proof traces.
+ */
+export interface StructureDefinition {
+    name: string;
+    /** Names of the rule drawings that form the axioms of the structure. */
+    rules: string[];
+}
+
 /** A resumable copy of one drawing-store entry, used by proof undo. */
 export interface DrawingStoreSnapshotEntry {
     name: string;
@@ -2208,6 +2218,7 @@ export class DrawingStore {
     private drawings = new SvelteMap<string, Drawing>();
     private meta = new SvelteMap<string, { parentName?: string }>();
     private proved = new SvelteMap<string, boolean>();
+    private structures = new SvelteMap<string, StructureDefinition>();
 
     public checkIsRule(drawing: Drawing): { isRule: boolean; reason?: string } {
         return drawing.checkRuleConditions();
@@ -2763,6 +2774,131 @@ export class DrawingStore {
         return Array.from(this.drawings.keys());
     }
 
+    private static normalizeStructureRules(rules: string[]): string[] {
+        if (!Array.isArray(rules) || rules.some(rule => typeof rule !== "string")) {
+            throw new Error("Consistency Check Failed: Structure rules must be an array of strings.");
+        }
+        const seen = new Set<string>();
+        const normalized: string[] = [];
+        for (const rule of rules) {
+            const trimmed = rule.trim();
+            if (!trimmed) {
+                throw new Error("Consistency Check Failed: Structure rule names cannot be empty.");
+            }
+            if (!seen.has(trimmed)) {
+                seen.add(trimmed);
+                normalized.push(trimmed);
+            }
+        }
+        return normalized;
+    }
+
+    public getStructures(): StructureDefinition[] {
+        return Array.from(this.structures.values()).map(structure => ({
+            name: structure.name,
+            rules: [...structure.rules]
+        }));
+    }
+
+    public getStructure(name: string): StructureDefinition | undefined {
+        const structure = this.structures.get(name);
+        return structure
+            ? { name: structure.name, rules: [...structure.rules] }
+            : undefined;
+    }
+
+    /**
+     * Add or replace a structure. Returns whether the definition was added,
+     * replaced, or was already present unchanged.
+     */
+    public setStructure(name: string, rules: string[]): "added" | "replaced" | "kept" {
+        const trimmedName = name.trim();
+        if (!trimmedName) {
+            throw new Error("Consistency Check Failed: Structure name cannot be empty.");
+        }
+        const normalizedRules = DrawingStore.normalizeStructureRules(rules);
+        const existing = this.structures.get(trimmedName);
+        if (!existing) {
+            this.structures.set(trimmedName, { name: trimmedName, rules: normalizedRules });
+            return "added";
+        }
+        const unchanged = existing.rules.length === normalizedRules.length &&
+            existing.rules.every((rule, index) => rule === normalizedRules[index]);
+        if (!unchanged) {
+            this.structures.set(trimmedName, { name: trimmedName, rules: normalizedRules });
+        }
+        return unchanged ? "kept" : "replaced";
+    }
+
+    /**
+     * Rules available in a structure: the listed axioms plus every rule whose
+     * recorded proof only uses rules that are already available. Rules without
+     * a proof trace are available only when explicitly listed.
+     */
+    public getStructureRuleNames(name: string): Set<string> {
+        const structure = this.structures.get(name);
+        if (!structure) {
+            return new Set();
+        }
+        const rules = this.getAllDrawings().filter(entry => entry.drawing.isRule);
+        const ruleNames = new Set(rules.map(entry => entry.name));
+        const available = new Set<string>();
+        for (const ruleName of structure.rules) {
+            if (ruleNames.has(ruleName)) {
+                available.add(ruleName);
+            }
+        }
+
+        let changed = true;
+        while (changed) {
+            changed = false;
+            for (const entry of rules) {
+                if (available.has(entry.name)) continue;
+                const trace = entry.drawing.proofTrace;
+                if (!trace) continue;
+                if (trace.usedRuleNames.every(used => available.has(used))) {
+                    available.add(entry.name);
+                    changed = true;
+                }
+            }
+        }
+        return available;
+    }
+
+    /**
+     * Sorts shown in the artefact panel for a structure. This deliberately uses
+     * the listed axioms only (not the proof closure), plus their transitive
+     * sort dependencies. Equality is always available.
+     */
+    public getStructureSortNames(name: string, sortStore: SortStore): Set<string> {
+        const structure = this.structures.get(name);
+        const sorts = new Set<string>(["Equality"]);
+        if (!structure) {
+            return sorts;
+        }
+        for (const ruleName of structure.rules) {
+            const entry = this.drawings.get(ruleName);
+            if (!entry || !entry.isRule) continue;
+            for (const artefact of entry.getArtefacts()) {
+                sorts.add(artefact.sortName);
+            }
+        }
+
+        const pending = [...sorts];
+        while (pending.length > 0) {
+            const sortName = pending.pop()!;
+            const definition = sortStore.getSort(sortName);
+            if (!definition) continue;
+            for (const dependency of Object.values(definition.dependencies)) {
+                if (!sorts.has(dependency)) {
+                    sorts.add(dependency);
+                    pending.push(dependency);
+                }
+            }
+        }
+        return sorts;
+    }
+
     // Drawings are displayed as a forest: roots first, then each drawing's
     // children. Ordering therefore only makes sense among siblings, so a
     // missing parent is treated as a root (matching the drawings panel).
@@ -2874,6 +3010,7 @@ export class DrawingStore {
         this.drawings.clear();
         this.meta.clear();
         this.proved.clear();
+        this.structures.clear();
     }
 
     /** Serialize every drawing-store entry, including its tree metadata. */

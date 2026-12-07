@@ -70,6 +70,11 @@ export function exportHrx(names: string[], sortStore: SortStore, drawingStore: D
         sections.set(`js/${name}.js`, `${module.source.replace(/\s+$/, '')}\n`);
     }
 
+    const structures = drawingStore.getStructures();
+    if (structures.length > 0) {
+        sections.set('structures.json', `${JSON.stringify(structures, null, 2)}\n`);
+    }
+
     sections.set('drawings.json', `${drawingsJson}\n`);
 
     return serializeHrx(sections);

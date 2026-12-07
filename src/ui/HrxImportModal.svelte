@@ -26,7 +26,12 @@
         !proofOnlyDrawings.includes(entry)
     ));
     let newDrawings = $derived(plan ? indexed(plan.drawings).filter(entry => entry.row.kind === 'new') : []);
-    let hasAnyRows = $derived(!!plan && (plan.sorts.length > 0 || plan.drawings.length > 0));
+    let changedStructures = $derived(plan ? plan.structures.filter(row => row.action !== 'keep') : []);
+    let hasAnyRows = $derived(!!plan && (
+        plan.sorts.length > 0 ||
+        plan.drawings.length > 0 ||
+        changedStructures.length > 0
+    ));
 
     /** Existing sorts that need no choice from the user. */
     let unchangedExistingSorts = $derived(existingSorts.filter(entry =>
@@ -90,6 +95,28 @@
             <div class="hrx-preview">
                 {#if !hasAnyRows}
                     <div class="hrx-empty hrx-empty-all">Nothing to import.</div>
+                {/if}
+
+                {#if plan.structures.length > 0}
+                    <section class="hrx-group">
+                        <h4 class="hrx-group-title">Algebraic structures ({plan.structures.length})</h4>
+                        {#each plan.structures as structure (structure.name)}
+                            <div class="hrx-row">
+                                <div class="hrx-row-main">
+                                    <span class="hrx-name">{structure.name}</span>
+                                    <span class="hrx-hint">
+                                        {#if structure.action === 'keep'}
+                                            Already in the workspace
+                                        {:else if structure.action === 'replace'}
+                                            Replace · {structure.rules.length} axiom(s)
+                                        {:else}
+                                            Add · {structure.rules.length} axiom(s)
+                                        {/if}
+                                    </span>
+                                </div>
+                            </div>
+                        {/each}
+                    </section>
                 {/if}
 
                 {#if newSorts.length > 0}

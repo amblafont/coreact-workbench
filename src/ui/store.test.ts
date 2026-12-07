@@ -13,7 +13,7 @@ import { getDrawing, drawingStore, ui, sortStore, rocqRecorder, syncProvedStatus
     performEqualityMerge, equalityMergeValidation,
     setArtefactLayer, setRuleGroupExpanded, RULE_APPLICATION_GROUP_THRESHOLD, RULE_APPLICATION_PREVIEW_LIMIT,
     toggleRuleFilterPicking, toggleRuleFilterArtefact, clearRuleFilterArtefacts, selectedRuleFilterArtefacts,
-    setArtefactDataField, setInspectedLabel
+    setArtefactDataField, setInspectedLabel, setSelectedStructure
 } from './store.svelte.ts';
 import { Artefact, Drawing, DrawingStore, getFirstOrderStatementChildLayer } from '../index.svelte.ts';
 import { registerDefaultSorts } from '../demo/buildDemo';
@@ -1710,6 +1710,7 @@ describe('auto-apply equality rules', () => {
         ui.filterFlexibleMatches = false;
         ui.ruleFilterArtefacts.clear();
         ui.ruleFilterPicking = false;
+        ui.selectedStructure = null;
     });
 
     afterEach(() => {
@@ -1718,6 +1719,7 @@ describe('auto-apply equality rules', () => {
         ui.autoApplyEqualityRules = false;
         ui.ruleFilterArtefacts.clear();
         ui.ruleFilterPicking = false;
+        ui.selectedStructure = null;
     });
 
     it('is off by default, so a rule application asserts no equality of its own', () => {
@@ -1740,6 +1742,27 @@ describe('auto-apply equality rules', () => {
 
         expect(ui.autoApplyEqualityRules).toBe(true);
         expect(equalities()).toHaveLength(1);
+    });
+
+    it('only auto-applies equality rules available in the selected structure', () => {
+        drawingStore.addDrawing('Eq', buildEqualityOnlyRule());
+        buildHostDrawing();
+        drawingStore.setStructure('NoEquality', []);
+
+        setSelectedStructure('NoEquality');
+        toggleAutoApplyEqualityRules();
+
+        expect(ui.autoApplyEqualityRules).toBe(true);
+        expect(equalities()).toHaveLength(0);
+        expect(ui.toasts.filter(t => t.message.startsWith('Auto-applied'))).toHaveLength(0);
+
+        // Back to an unrestricted workspace: the same pass now finds the rule.
+        setSelectedStructure(null);
+        toggleAutoApplyEqualityRules();
+        toggleAutoApplyEqualityRules();
+
+        expect(equalities()).toHaveLength(1);
+        expect(ui.toasts.filter(t => t.message.startsWith('Auto-applied'))).toHaveLength(1);
     });
 
     it('ignores the artefact filter', () => {

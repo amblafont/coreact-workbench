@@ -7,6 +7,7 @@ import {
     getDrawing,
     isSortConstructible,
     resetInteractionState,
+    setSelectedStructure,
     sortFilterMatches,
     sortStore,
     startDraftForSort,
@@ -14,7 +15,7 @@ import {
     ui
 } from './store.svelte.ts';
 import { registerDefaultSorts } from '../demo/buildDemo';
-import { makeEdge, makeVertex } from '../demo/helpers';
+import { makeDrawing, makeEdge, makeVertex } from '../demo/helpers';
 
 describe('artefact menu sort filter', () => {
     let component: ReturnType<typeof mount> | undefined;
@@ -59,6 +60,7 @@ describe('artefact menu sort filter', () => {
         resetInteractionState();
         ui.artefactSortFilter = '*';
         ui.constructibleSortsOnly = true;
+        ui.selectedStructure = null;
     });
 
     afterEach(() => {
@@ -70,6 +72,7 @@ describe('artefact menu sort filter', () => {
         resetInteractionState();
         ui.artefactSortFilter = '*';
         ui.constructibleSortsOnly = true;
+        ui.selectedStructure = null;
     });
 
     it('starts with "*" and shows only sorts used by the drawing when cleared', () => {
@@ -132,6 +135,27 @@ describe('artefact menu sort filter', () => {
         typeInSortFilter('  *  ');
 
         expect(sortHeaders()).toEqual(sortStore.getAllSorts().map(sort => sort.name));
+    });
+
+    it('limits the sort list to the selected structure', () => {
+        const axiom = makeDrawing();
+        const v0 = makeVertex(axiom, 'rv0');
+        const v1 = makeVertex(axiom, 'rv1');
+        makeEdge(axiom, 're', v0, v1);
+        axiom.addLayer('conclusion', 'Conclusion', 'root');
+        axiom.setIsRule(true);
+        drawingStore.addDrawing('EdgesAxiom', axiom);
+        drawingStore.setStructure('Edges', ['EdgesAxiom']);
+
+        buildDrawing();
+        render();
+        setConstructibleOnly(false);
+        expect(sortHeaders()).toContain('Triangle');
+
+        setSelectedStructure('Edges');
+        flushSync();
+
+        expect(sortHeaders()).toEqual(['Equality', 'Vertex', 'Edge']);
     });
 
     it('matches sort names by case-insensitive substring, including unused sorts', () => {
