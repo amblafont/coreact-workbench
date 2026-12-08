@@ -1,6 +1,19 @@
+<===> sorts.json
+[
+{ "name": "Vertex2", "copyOf": "Vertex"},
+{ "name": "Edge2", "copyOf": "Edge", "remap": {"Vertex":"Vertex2"}},
+{ "name": "Triangle2", "copyOf": "Triangle", "remap": {"Edge":"Edge2"}},
+{ "name": "isMono2", "copyOf": "isMono", "remap": {"Edge":"Edge2"}}
+]
 <===> structures.json
 [
 { "name": "category",
   "rules": ["Assoc", "Comp"]
+},
+{ "name": "doublecategory",
+  "rules": ["Assoc", "Comp", 
+{"copyOf": "Assoc", "remap": {"Edge": "Edge2", "Vertex":"Vertex2", "Triangle":"Triangle2"}},
+{"copyOf": "Comp", "remap": {"Edge": "Edge2", "Vertex":"Vertex2", "Triangle":"Triangle2"}}
+]
 }
 ]
