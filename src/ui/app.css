@@ -608,6 +608,33 @@ body {
     align-items: center;
     gap: 4px;
 }
+.structure-group, .substructure-group {
+    margin-top: 6px;
+    margin-bottom: 6px;
+}
+.structure-group-title, .substructure-group-title {
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #4b6584;
+    cursor: pointer;
+    padding: 3px 6px;
+    background: #eef2f5;
+    border-radius: 4px;
+    user-select: none;
+}
+.substructure-group {
+    margin-left: 8px;
+}
+.substructure-group-title {
+    background: #f7f9fa;
+    color: #576574;
+    font-size: 0.75rem;
+}
+.structure-group-content, .substructure-group-content {
+    padding-left: 2px;
+}
 .tree-node.artefact-hidden > .node-header {
     opacity: 0.65;
     background-color: #f2f2f2;

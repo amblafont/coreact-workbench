@@ -52,18 +52,6 @@
         return entry.row.error ?? validation?.structureErrors[entry.index] ?? '';
     }
 
-    function structureRuleLabel(rule: unknown): string {
-        if (typeof rule === 'string') return rule;
-        if (rule && typeof rule === 'object' && 'copyOf' in rule) {
-            const copy = rule as { copyOf: string; remap: Record<string, string> };
-            const remap = Object.entries(copy.remap)
-                .map(([from, to]) => `${from}→${to}`)
-                .join(', ');
-            return `${copy.copyOf}${remap ? ` [${remap}]` : ''}`;
-        }
-        return String(rule);
-    }
-
     function equationList(equations: string[] | undefined): string {
         return equations && equations.length > 0 ? equations.join('; ') : '(none)';
     }
@@ -132,9 +120,14 @@
                                         {/if}
                                     </span>
                                 </div>
-                                {#if entry.row.rules.some(rule => typeof rule !== 'string')}
+                                {#if entry.row.substructures && Object.keys(entry.row.substructures).length > 0}
                                     <div class="hrx-compact">
-                                        {entry.row.rules.map(structureRuleLabel).join(', ')}
+                                        Substructures: {Object.entries(entry.row.substructures).map(([sub, sorts]) => `${sub}: [${sorts.join(', ')}]`).join('; ')}
+                                    </div>
+                                {/if}
+                                {#if entry.row.rules.length > 0}
+                                    <div class="hrx-compact">
+                                        Rules: {entry.row.rules.join(', ')}
                                     </div>
                                 {/if}
                                 {#if issue}<div class="hrx-error">{issue}</div>{/if}

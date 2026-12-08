@@ -13,6 +13,8 @@ import {
     getFirstOrderStatementChildLayer,
     isEqualityRule,
     computeProved,
+    formatSortNameForStructure,
+    getAllSubstructureRuleInstances,
     type Drawing,
     type Artefact,
     type RuleInstanceRef,
@@ -62,6 +64,11 @@ export function selectedStructureSortNames(): Set<string> | null {
     const name = ui.selectedStructure;
     if (!name || !drawingStore.getStructure(name)) return null;
     return drawingStore.getStructureSortNames(name, sortStore);
+}
+
+/** Format a sort name for display in the current structure context. */
+export function displaySortName(sortName: string): string {
+    return formatSortNameForStructure(sortName, ui.selectedStructure);
 }
 
 export function toggleFilterRedundantMatches(): void {
@@ -136,16 +143,43 @@ export function matchingRuleNames(query: string): string[] {
     }
 
     const names: string[] = [];
+    const seen = new Set<string>();
+    const push = (name: string): void => {
+        if (!seen.has(name)) {
+            seen.add(name);
+            names.push(name);
+        }
+    };
     for (const entry of drawingStore.getAllDrawings()) {
         if (!entry.drawing.isRule) continue;
         if (ruleNameMatches(entry.name, query)) {
-            names.push(entry.name);
+            push(entry.name);
         }
         if (entry.drawing.isReversible) {
             for (const premiseName of reversiblePremiseLayerNames(entry.drawing)) {
                 const virtualName = reverseRuleEntryName(entry.name, premiseName);
                 if (ruleNameMatches(virtualName, query)) {
-                    names.push(virtualName);
+                    push(virtualName);
+                }
+            }
+        }
+    }
+    const globalSubInstances = getAllSubstructureRuleInstances(
+        drawingStore.getStructures(),
+        () => drawingStore.getAllDrawings(),
+        sortStore
+    );
+    for (const ref of globalSubInstances.values()) {
+        if (ruleNameMatches(ref.displayName, query) || ruleNameMatches(ref.name, query)) {
+            push(ref.displayName);
+        }
+        const source = drawingStore.getDrawing(ref.sourceName)?.drawing;
+        if (source?.isReversible) {
+            for (const premiseName of reversiblePremiseLayerNames(source)) {
+                const virtualDisplayName = reverseRuleEntryName(ref.displayName, premiseName);
+                const virtualName = reverseRuleEntryName(ref.name, premiseName);
+                if (ruleNameMatches(virtualDisplayName, query) || ruleNameMatches(virtualName, query)) {
+                    push(virtualDisplayName);
                 }
             }
         }
@@ -174,8 +208,8 @@ export interface RuleAppEntry {
     name: string;
     /** Name shown in the panel; the source rule name for a virtual copy. */
     displayName: string;
-    /** Set when this entry is a remapped copy of a stored rule. */
-    copyOf?: { source: string; remap: Record<string, string> };
+    /** Set when this entry is a substructure-remapped instance of a stored rule. */
+    substructure?: { structure: string; name: string; source: string };
     drawing: Drawing;
     isFirstOrder: boolean;
     isEqualityRule: boolean;
@@ -247,7 +281,7 @@ export function computeRuleMatches(
         ruleDrawing: Drawing,
         isFirstOrder: boolean,
         reverseOf?: { ruleName: string; premiseName: string },
-        copyOf?: { source: string; remap: Record<string, string> }
+        substructure?: { structure: string; name: string; source: string }
     ): void => {
         let applications: RuleApplication[];
         const requestedLimit = limitForRule?.(name);
@@ -267,7 +301,7 @@ export function computeRuleMatches(
         entries.push({
             name,
             displayName,
-            copyOf,
+            substructure,
             drawing: ruleDrawing,
             isFirstOrder,
             isEqualityRule: isFirstOrder && isEqualityRule(ruleDrawing),
@@ -288,7 +322,7 @@ export function computeRuleMatches(
         name: string,
         displayName: string,
         ruleDrawing: Drawing,
-        copyOf?: { source: string; remap: Record<string, string> }
+        substructure?: { structure: string; name: string; source: string }
     ): void => {
         if (!ruleDrawing.isReversible) return;
         let reverseResults: ReturnType<typeof generateFirstOrderReverseRules>;
@@ -307,7 +341,7 @@ export function computeRuleMatches(
                 result.drawing,
                 true,
                 { ruleName: name, premiseName: result.premiseName },
-                copyOf
+                substructure
             );
         }
     };
@@ -321,9 +355,11 @@ export function computeRuleMatches(
                 continue;
             }
             if (!ruleDrawing?.isRule) continue;
-            const copyOf = ref.remap
-                ? { source: ref.sourceName, remap: { ...ref.remap } }
-                : undefined;
+            const sub = ref.substructure ? {
+                structure: ref.substructure.structure,
+                name: ref.substructure.name,
+                source: ref.substructure.source
+            } : undefined;
             // A name filter may target the base rule or one of its virtual
             // reverse rules; `matchReverseRules` checks the reverse names.
             if (!includeRule || includeRule(ref.name) || includeRule(ref.displayName)) {
@@ -333,10 +369,10 @@ export function computeRuleMatches(
                     ruleDrawing,
                     drawingStore.checkIsFirstOrder(ruleDrawing),
                     undefined,
-                    copyOf
+                    sub
                 );
             }
-            matchReverseRules(ref.name, ref.displayName, ruleDrawing, copyOf);
+            matchReverseRules(ref.name, ref.displayName, ruleDrawing, sub);
         }
         return entries;
     }
@@ -350,6 +386,37 @@ export function computeRuleMatches(
             matchEntry(entry.name, entry.name, ruleDrawing, isFirstOrder);
         }
         matchReverseRules(entry.name, entry.name, ruleDrawing);
+    }
+
+    const globalSubInstances = getAllSubstructureRuleInstances(
+        drawingStore.getStructures(),
+        () => drawingStore.getAllDrawings(),
+        sortStore
+    );
+    for (const ref of globalSubInstances.values()) {
+        let ruleDrawing: Drawing | undefined;
+        try {
+            ruleDrawing = drawingStore.instantiateRule(ref, sortStore);
+        } catch {
+            continue;
+        }
+        if (!ruleDrawing?.isRule) continue;
+        const sub = ref.substructure ? {
+            structure: ref.substructure.structure,
+            name: ref.substructure.name,
+            source: ref.substructure.source
+        } : undefined;
+        if (!includeRule || includeRule(ref.name) || includeRule(ref.displayName)) {
+            matchEntry(
+                ref.name,
+                ref.displayName,
+                ruleDrawing,
+                drawingStore.checkIsFirstOrder(ruleDrawing),
+                undefined,
+                sub
+            );
+        }
+        matchReverseRules(ref.name, ref.displayName, ruleDrawing, sub);
     }
     return entries;
 }

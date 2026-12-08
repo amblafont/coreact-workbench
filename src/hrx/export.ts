@@ -1,4 +1,5 @@
 import type { DrawingStore, SortStore } from '../index.svelte.ts';
+import { parseStructureRule } from '../index.svelte.ts';
 import { serializeHrx } from './codec';
 import { collectModuleClosure } from './moduleRuntime';
 
@@ -10,20 +11,21 @@ import { collectModuleClosure } from './moduleRuntime';
  * transitively through `//!Require` directives.
  */
 export function exportHrx(names: string[], sortStore: SortStore, drawingStore: DrawingStore): string {
-    // Explicitly declared structure rule copies are virtual, but their source
-    // drawings must travel with the archive so the shorthand can be resolved.
+    // Declared structure rules must travel with the archive so the structure
+    // rules can be resolved.
     const structures = drawingStore.getStructures();
     const exportNames = [...names];
     const seenNames = new Set(exportNames);
     for (const structure of structures) {
-        for (const ruleRef of structure.rules) {
-            if (typeof ruleRef === 'string') continue;
-            if (!drawingStore.getDrawing(ruleRef.copyOf)) {
-                throw new Error(`Consistency Check Failed: Rule copy source '${ruleRef.copyOf}' does not exist.`);
+        for (const rawRule of structure.rules) {
+            const parsed = parseStructureRule(rawRule, structure.substructures);
+            if (!parsed.substructure) continue;
+            if (!drawingStore.getDrawing(parsed.sourceName)) {
+                throw new Error(`Consistency Check Failed: Rule source '${parsed.sourceName}' does not exist.`);
             }
-            if (!seenNames.has(ruleRef.copyOf)) {
-                seenNames.add(ruleRef.copyOf);
-                exportNames.push(ruleRef.copyOf);
+            if (!seenNames.has(parsed.sourceName)) {
+                seenNames.add(parsed.sourceName);
+                exportNames.push(parsed.sourceName);
             }
         }
     }
@@ -38,12 +40,11 @@ export function exportHrx(names: string[], sortStore: SortStore, drawingStore: D
         if (!def) {
             throw new Error(`Consistency Check Failed: Cannot export unknown sort '${name}'.`);
         }
-        neededSorts.add(name);
-        // A copy's source must be reconstructible even when the copy remapped
-        // away all of its dependencies.
-        if (def.copyOf) {
-            visitSort(def.copyOf.source);
+        if (def.substructureOf) {
+            visitSort(def.substructureOf.source);
+            return;
         }
+        neededSorts.add(name);
         for (const depSort of Object.values(def.dependencies)) {
             visitSort(depSort);
         }
@@ -54,28 +55,21 @@ export function exportHrx(names: string[], sortStore: SortStore, drawingStore: D
         }
     }
     for (const structure of structures) {
-        for (const ruleRef of structure.rules) {
-            if (typeof ruleRef === 'string') continue;
-            for (const target of Object.values(ruleRef.remap)) {
-                visitSort(target);
+        if (structure.substructures) {
+            for (const sortList of Object.values(structure.substructures)) {
+                for (const sortName of sortList) {
+                    visitSort(sortName);
+                }
             }
         }
     }
 
-    const sortNames = sortStore.getSortNames().filter(name => neededSorts.has(name));
+    const sortNames = sortStore.getSortNames().filter(name => neededSorts.has(name) && !sortStore.getSort(name)?.substructureOf);
     const sortRecords: Array<Record<string, unknown>> = [];
     const sortBodies = new Map<string, string>();
 
     for (const name of sortNames) {
         const def = sortStore.getSort(name)!;
-        if (def.copyOf) {
-            sortRecords.push({
-                name,
-                copyOf: def.copyOf.source,
-                remap: def.copyOf.remap
-            });
-            continue;
-        }
         const source = sortStore.getSortSource(name);
         sortRecords.push({
             name,

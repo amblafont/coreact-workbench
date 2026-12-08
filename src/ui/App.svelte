@@ -18,7 +18,9 @@
         undoProofStep,
         pendingProofCount,
         structureNames,
-        setSelectedStructure
+        setSelectedStructure,
+        drawingStore,
+        sortStore
     } from './store.svelte.ts';
 
     // Drop a selection whose structure disappeared (for example after the
@@ -47,6 +49,10 @@
 
     $effect(() => {
         unmarkInvalidRules();
+    });
+
+    $effect(() => {
+        drawingStore.syncStructureSorts(sortStore);
     });
 
 </script>

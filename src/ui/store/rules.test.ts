@@ -3,7 +3,7 @@ import {
     Drawing,
     Artefact,
     reverseRuleEntryName,
-    ruleCopyName
+    substructureRuleName
 } from '../../index.svelte.ts';
 import { registerDefaultSorts } from '../../demo/buildDemo';
 import {
@@ -1054,33 +1054,38 @@ describe('algebraic structures', () => {
         ]);
     });
 
-    it('makes remapped copies available under the source name and applies them', () => {
-        if (!sortStore.getSort('Vertex2')) sortStore.newSortCopy('Vertex2', 'Vertex');
-        if (!sortStore.getSort('Edge2')) sortStore.newSortCopy('Edge2', 'Edge', { Vertex: 'Vertex2' });
-
+    it('makes substructure remapped rules available and applies them', () => {
         const { rule } = buildComposableEdgesRule();
         drawingStore.addDrawing('Comp', rule);
-        const remap = { Vertex: 'Vertex2', Edge: 'Edge2' };
-        drawingStore.setStructure('Mono', [{ copyOf: 'Comp', remap }]);
+        drawingStore.setStructure(
+            'doublecategory',
+            ['vertical.Comp'],
+            { vertical: ['Edge', 'Triangle'] },
+            sortStore
+        );
 
-        setSelectedStructure('Mono');
-        const name = ruleCopyName('Comp', remap);
+        setSelectedStructure('doublecategory');
+        const name = substructureRuleName('doublecategory', 'vertical', 'Comp');
 
         const host = getDrawing();
-        const v0 = host.newArtefact('Vertex2', {}, { position: [0, 0], label: 'h0' }, 'root');
-        const v1 = host.newArtefact('Vertex2', {}, { position: [1, 0], label: 'h1' }, 'root');
-        const v2 = host.newArtefact('Vertex2', {}, { position: [2, 0], label: 'h2' }, 'root');
-        host.newArtefact('Edge2', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e1' }, 'root');
-        host.newArtefact('Edge2', { source: v1, target: v2 }, { width: 2, bend: 0, label: 'e2' }, 'root');
+        const v0 = host.newArtefact('Vertex', {}, { position: [0, 0], label: 'h0' }, 'root');
+        const v1 = host.newArtefact('Vertex', {}, { position: [1, 0], label: 'h1' }, 'root');
+        const v2 = host.newArtefact('Vertex', {}, { position: [2, 0], label: 'h2' }, 'root');
+        host.newArtefact('doublecategory.vertical.Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e1' }, 'root');
+        host.newArtefact('doublecategory.vertical.Edge', { source: v1, target: v2 }, { width: 2, bend: 0, label: 'e2' }, 'root');
         drawingStore.addDrawing('Host', host);
         ui.activeDrawingName = 'Host';
 
         expect([...selectedStructureRuleNames()!]).toEqual([name]);
-        expect(matchingRuleNames('*')).toEqual(['Comp']);
+        expect(matchingRuleNames('*')).toEqual(['vertical.Comp']);
 
         const entry = computeRuleMatches().find(match => match.name === name)!;
-        expect(entry.displayName).toBe('Comp');
-        expect(entry.copyOf).toEqual({ source: 'Comp', remap: { Edge: 'Edge2', Vertex: 'Vertex2' } });
+        expect(entry.displayName).toBe('vertical.Comp');
+        expect(entry.substructure).toEqual({
+            structure: 'doublecategory',
+            name: 'vertical',
+            source: 'Comp'
+        });
         expect(entry.applications.length).toBeGreaterThan(0);
 
         applyRuleAt(name, 0);
@@ -1088,27 +1093,28 @@ describe('algebraic structures', () => {
         expect(getDrawing().getArtefacts().length).toBe(6);
     });
 
-    it('exposes reverse rules of remapped reversible copies', () => {
-        if (!sortStore.getSort('Vertex2')) sortStore.newSortCopy('Vertex2', 'Vertex');
-        if (!sortStore.getSort('Edge2')) sortStore.newSortCopy('Edge2', 'Edge', { Vertex: 'Vertex2' });
-        if (!sortStore.getSort('isMono2')) sortStore.newSortCopy('isMono2', 'isMono', { Edge: 'Edge2' });
-
+    it('exposes reverse rules of substructure reversible rules', () => {
         const reversible = buildSecondOrderRule();
         reversible.setIsReversible(true);
         drawingStore.addDrawing('Reversible', reversible);
-        const remap = { Vertex: 'Vertex2', Edge: 'Edge2', isMono: 'isMono2' };
-        drawingStore.setStructure('Mono', [{ copyOf: 'Reversible', remap }]);
-        setSelectedStructure('Mono');
+        drawingStore.setStructure(
+            'doublecategory',
+            ['vertical.Reversible'],
+            { vertical: ['Edge', 'Triangle'] },
+            sortStore
+        );
+        setSelectedStructure('doublecategory');
 
-        const name = ruleCopyName('Reversible', remap);
+        const name = substructureRuleName('doublecategory', 'vertical', 'Reversible');
         const reverseName = reverseRuleEntryName(name, 'Premise A');
         const reverse = computeRuleMatches().find(entry => entry.name === reverseName);
 
-        expect(reverse?.displayName).toBe(reverseRuleEntryName('Reversible', 'Premise A'));
+        expect(reverse?.displayName).toBe(reverseRuleEntryName('vertical.Reversible', 'Premise A'));
         expect(reverse?.reverseOf).toEqual({ ruleName: name, premiseName: 'Premise A' });
-        expect(reverse?.copyOf).toEqual({
-            source: 'Reversible',
-            remap: { Edge: 'Edge2', Vertex: 'Vertex2', isMono: 'isMono2' }
+        expect(reverse?.substructure).toEqual({
+            structure: 'doublecategory',
+            name: 'vertical',
+            source: 'Reversible'
         });
     });
 

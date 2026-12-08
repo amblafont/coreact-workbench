@@ -1,7 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { Artefact, Drawing, DrawingStore, SortStore } from "./index.svelte.ts";
 import type { DataAttributeValue, DerivedRule } from "./index.svelte.ts";
-import { drawingExportNames, ruleTypeInfo, newExportRegistry, NameRegistry, planFieldRenames, renderExactTerm, renderForallChain, renderSigma, sanitizeIdent } from "./rocq_export";
+import { drawingExportNames, ruleTypeInfo, newExportRegistry, NameRegistry, planFieldRenames, renderExactTerm, renderForallChain, renderSigma, sanitizeIdent, rocqSortIdent } from "./rocq_export";
 import type { FieldNameSnapshot, LayerElement, RuleTypeInfo } from "./rocq_export";
 import { isSafeDataField, isTraceDataValue, PROOF_TRACE_VERSION } from "./proof_trace";
 import type { DataChangeTraceStep, DerivedDrawingTraceStep, ProofTrace, ProofTraceStep } from "./proof_trace";
@@ -880,7 +880,7 @@ export class RocqRecorder {
             depFieldNames.push(depField);
         }
 
-        const typeStr = depFieldNames.length === 0 ? created.sortName : `${created.sortName} ${depFieldNames.join(" ")}`;
+        const typeStr = depFieldNames.length === 0 ? rocqSortIdent(created.sortName) : `${rocqSortIdent(created.sortName)} ${depFieldNames.join(" ")}`;
         stmt.bodyLines.push(`set (${createdField} := ${originalField} : ${typeStr}).`);
         this.recordTraceStep({
             kind: "duplicate",

@@ -111,27 +111,13 @@ export interface SortDefinition {
     /** Source text for HRX export; absent for sorts without a known source. */
     source?: SortSource;
     /**
-     * Set for a sort declared as a copy of another sort. The definition is
-     * materialized eagerly, but HRX export keeps this shorthand instead of
-     * emitting a derived `sorts/<Name>.js`.
+     * Provenance when this sort was instantiated as part of a structure substructure.
      */
-    copyOf?: { source: string; remap: Record<string, string> };
-}
-
-/** Return a remap with its keys sorted, rejecting non-string entries. */
-export function normalizeSortRemap(remap: Record<string, string>): Record<string, string> {
-    if (!remap || typeof remap !== "object" || Array.isArray(remap)) {
-        throw new Error("Consistency Check Failed: A sort remap must be an object of sort names.");
-    }
-    const normalized: Record<string, string> = {};
-    for (const key of Object.keys(remap).sort()) {
-        const value = remap[key];
-        if (typeof key !== "string" || !key.trim() || typeof value !== "string" || !value.trim()) {
-            throw new Error("Consistency Check Failed: A sort remap must map non-empty sort names to non-empty sort names.");
-        }
-        normalized[key] = value;
-    }
-    return normalized;
+    substructureOf?: {
+        structure: string;
+        substructure: string;
+        source: string;
+    };
 }
 
 /** Apply a sort remap to a sort name, leaving unmapped sorts untouched. */
@@ -273,57 +259,9 @@ export class SortStore {
         return this; // Enable chaining
     }
 
-    /**
-     * Declare `name` as a copy of an existing sort. The copy is materialized
-     * immediately (attributes, dependencies, equations, draw function and
-     * source), and keeps its provenance so HRX export can emit shorthand.
-     */
-    newSortCopy(name: string, sourceName: string, remap: Record<string, string> = {}): this {
-        if (this.sorts.has(name)) {
-            throw new Error(`Consistency Check Failed: Sort '${name}' is already defined.`);
-        }
-        if (sourceName === "Equality") {
-            throw new Error("Consistency Check Failed: The built-in Equality sort cannot be copied.");
-        }
-        const source = this.sorts.get(sourceName);
-        if (!source) {
-            throw new Error(`Consistency Check Failed: Cannot copy unknown sort '${sourceName}'.`);
-        }
-        const normalizedRemap = normalizeSortRemap(remap);
-        const dependencySorts = new Set(Object.values(source.dependencies));
-        for (const key of Object.keys(normalizedRemap)) {
-            if (!dependencySorts.has(key)) {
-                throw new Error(`Consistency Check Failed: Remap key '${key}' is not a dependency sort of '${sourceName}'.`);
-            }
-        }
-        for (const target of Object.values(normalizedRemap)) {
-            if (!this.sorts.has(target)) {
-                throw new Error(`Consistency Check Failed: Remap target sort '${target}' is not defined.`);
-            }
-        }
-
-        const dependencies: Record<string, string> = {};
-        for (const [depKey, depSortName] of Object.entries(source.dependencies)) {
-            dependencies[depKey] = remapSortName(depSortName, normalizedRemap);
-        }
-
-        this.newSort(
-            name,
-            dependencies,
-            JSON.parse(JSON.stringify(source.attributes)) as Record<string, AttributeType>,
-            source.drawFunction,
-            source.initContext,
-            source.equations.map(equation => equation.raw)
-        );
-        const definition = this.sorts.get(name)!;
-        definition.copyOf = { source: sourceName, remap: normalizedRemap };
-        if (source.source) {
-            definition.source = {
-                drawBody: source.source.drawBody,
-                requires: [...source.source.requires]
-            };
-        }
-        return this;
+    removeSort(name: string): boolean {
+        if (name === "Equality") return false;
+        return this.sorts.delete(name);
     }
 
     getSort(name: string): SortDefinition | undefined {

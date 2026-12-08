@@ -32,6 +32,10 @@ export function sanitizeIdent(raw: string): string {
     return s;
 }
 
+export function rocqSortIdent(sortName: string): string {
+    return sanitizeIdent(sortName);
+}
+
 export function ruleParamBaseName(drawingName: string): string {
     return `${sanitizeIdent(drawingName || "Drawing")}_rule`;
 }
@@ -266,7 +270,7 @@ function sortHeaderType(sortStore: SortStore, def: SortDefinition): string {
     const dependencyType = (sortName: string, prefix: DependencyPath): string => {
         const current = getSort(sortStore, sortName);
         const args = Object.keys(current.dependencies).map(depKey => resolveName([...prefix, depKey]));
-        return args.length === 0 ? sortName : `${sortName} ${args.join(" ")}`;
+        return args.length === 0 ? rocqSortIdent(sortName) : `${rocqSortIdent(sortName)} ${args.join(" ")}`;
     };
 
     for (const [depKey, depSortName] of deps) {
@@ -404,7 +408,7 @@ function fieldType(model: DrawingModel, sortStore: SortStore, art: Artefact): st
         }
         depRefs.push(refFrom(model, art.layerId, depValue.id));
     }
-    return depRefs.length === 0 ? art.sortName : `${art.sortName} ${depRefs.join(" ")}`;
+    return depRefs.length === 0 ? rocqSortIdent(art.sortName) : `${rocqSortIdent(art.sortName)} ${depRefs.join(" ")}`;
 }
 
 function equalityFieldName(model: DrawingModel, art: Artefact): string {
@@ -786,7 +790,7 @@ export function ruleTypeInfo(
 export function newExportRegistry(sortStore: SortStore): NameRegistry {
     const registry = new NameRegistry();
     for (const sortName of sortStore.getSortNames()) {
-        registry.reserve(sortName);
+        registry.reserve(rocqSortIdent(sortName));
     }
     registry.reserve("Equality");
     return registry;
@@ -831,7 +835,7 @@ export function exportDrawingsToRocq(
 
     for (const sortName of sortStore.getSortNames()) {
         const def = getSort(sortStore, sortName);
-        lines.push(`Parameter ${def.name} : ${sortHeaderType(sortStore, def)}.`);
+        lines.push(`Parameter ${rocqSortIdent(def.name)} : ${sortHeaderType(sortStore, def)}.`);
     }
 
     const rules = drawings.filter(ref => ref.drawing.isRule);
@@ -885,7 +889,7 @@ export function exportDrawingsToRocq(
                 continue;
             }
             for (const ref of instances.values()) {
-                if (!ref.remap || emitted.has(ref.name)) continue;
+                if (!ref.substructure || emitted.has(ref.name)) continue;
                 let ruleDrawing: Drawing | undefined;
                 try {
                     ruleDrawing = drawingStore.instantiateRule(ref, sortStore);
@@ -1024,7 +1028,7 @@ export function drawingExportNames(drawing: Drawing, name: string, sortStore: So
     const registry = new NameRegistry();
 
     for (const sortName of sortStore.getSortNames()) {
-        registry.reserve(sortName);
+        registry.reserve(rocqSortIdent(sortName));
     }
     registry.reserve("Equality");
     if (drawing.isRule) {

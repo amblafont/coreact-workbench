@@ -1,11 +1,20 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { normalizeProofTrace, proofTracesEqual } from '../proof_trace';
 import type { ProofTrace } from '../proof_trace';
-import { normalizeSortRemap, remapSortName } from './sorts';
 import type { SortStore } from './sorts';
 import { processWhenReady } from './artefact.svelte.ts';
 import type { Artefact } from './artefact.svelte.ts';
-import { Drawing, checkRuleStructure, reversibleNonConclusionSortNames } from './drawing.svelte.ts';
+import { Drawing, checkRuleStructure } from './drawing.svelte.ts';
+import {
+    type StructureDefinition,
+    type StructureSubstructures,
+    type RuleInstanceRef,
+    normalizeStructureDefinition,
+    computeStructureAvailability,
+    instantiateRuleInstance,
+    syncStructuresToSortStore,
+    parseStructureRule
+} from './structures';
 
 export interface LayerData {
     id: string;
@@ -38,80 +47,15 @@ export interface SavedDrawing {
     proofTrace?: ProofTrace;
 }
 
-/**
- * A remapped rule inside a structure. The rule is resolved on demand from a
- * stored drawing; no copy is persisted in the drawing store.
- */
-export interface StructureRuleCopy {
-    copyOf: string;
-    remap: Record<string, string>;
-}
-
-/** A structure rule: a stored rule name, or a remapped virtual copy. */
-export type StructureRuleRef = string | StructureRuleCopy;
-
-/** A concrete rule instance available inside a structure. */
-export interface RuleInstanceRef {
-    /** Internal, deterministic name used by matching, traces and export. */
-    name: string;
-    /** Name shown in the UI (the source rule's name for a copy). */
-    displayName: string;
-    /** Stored drawing this instance is resolved from. */
-    sourceName: string;
-    /** Sort remap for a virtual copy; absent for a stored rule. */
-    remap?: Record<string, string>;
-}
-
-/**
- * A named algebraic structure. Only its axioms are stored; rules that are
- * provable from them are derived on demand from their proof traces.
- */
-export interface StructureDefinition {
-    name: string;
-    /** Axioms of the structure, including any virtual remapped copies. */
-    rules: StructureRuleRef[];
-}
-
-/** Canonical key for a structure rule reference, used for deduplication. */
-export function structureRuleRefKey(ref: StructureRuleRef): string {
-    if (typeof ref === "string") return ref;
-    const remap = normalizeSortRemap(ref.remap);
-    return `${ref.copyOf}${JSON.stringify(remap)}`;
-}
-
-/**
- * Deterministic internal name of a remapped rule instance. The source name is
- * kept as a prefix so the rule-name filter still matches it, and the remap is
- * canonical so imports, traces and exports agree.
- */
-export function ruleCopyName(sourceName: string, remap: Record<string, string>): string {
-    const normalized = normalizeSortRemap(remap);
-    const entries = Object.entries(normalized);
-    if (entries.length === 0) return sourceName;
-    return `${sourceName} [${entries.map(([from, to]) => `${from}→${to}`).join(", ")}]`;
-}
-
-/** Normalize a structure rule reference and reject malformed copies. */
-export function normalizeStructureRuleRef(ref: StructureRuleRef): StructureRuleRef {
-    if (typeof ref === "string") {
-        const trimmed = ref.trim();
-        if (!trimmed) {
-            throw new Error("Consistency Check Failed: Structure rule names cannot be empty.");
-        }
-        return trimmed;
-    }
-    if (!ref || typeof ref !== "object") {
-        throw new Error("Consistency Check Failed: Structure rules must be strings or { copyOf, remap } objects.");
-    }
-    if (typeof ref.copyOf !== "string" || !ref.copyOf.trim()) {
-        throw new Error("Consistency Check Failed: A structure rule copy must name its source rule in 'copyOf'.");
-    }
-    const remap = normalizeSortRemap(ref.remap ?? {});
-    if (Object.keys(remap).length === 0) {
-        return ref.copyOf.trim();
-    }
-    return { copyOf: ref.copyOf.trim(), remap };
-}
+export type { StructureDefinition, StructureSubstructures, RuleInstanceRef } from './structures';
+export {
+    substructureSortName,
+    substructureRuleName,
+    parseSubstructureSortName,
+    formatSortNameForStructure,
+    formatRuleNameForStructure,
+    parseStructureRule
+} from './structures';
 
 /** A resumable copy of one drawing-store entry, used by proof undo. */
 export interface DrawingStoreSnapshotEntry {
@@ -701,26 +645,11 @@ export class DrawingStore {
     }
 
     /**
-     * Materialize a rule instance. Stored rules are returned as-is; a virtual
-     * copy is cloned from its source with every artefact sort remapped. The
-     * clone is intentionally not added to the store.
+     * Materialize a rule instance. Plain rules are returned as-is; a virtual
+     * substructure instance is cloned from its source with its artefact sorts remapped.
      */
     public instantiateRule(ref: RuleInstanceRef, sortStore: SortStore): Drawing | undefined {
-        const source = this.drawings.get(ref.sourceName);
-        if (!source) return undefined;
-        if (!ref.remap || Object.keys(ref.remap).length === 0) {
-            return source;
-        }
-        const saved = DrawingStore.drawingToSavedDrawing(ref.name, source);
-        saved.artefacts = saved.artefacts.map(artefact => ({
-            ...artefact,
-            sortName: remapSortName(artefact.sortName, ref.remap)
-        }));
-        // The source script and trace name the original sorts and rules, so
-        // they are not inherited by the remapped instance.
-        saved.rocqProof = undefined;
-        saved.proofTrace = undefined;
-        return DrawingStore.hydrateDrawing(saved, sortStore);
+        return instantiateRuleInstance(ref, name => this.drawings.get(name), sortStore);
     }
 
     /**
@@ -739,288 +668,95 @@ export class DrawingStore {
         return undefined;
     }
 
-    private static normalizeStructureRules(rules: StructureRuleRef[]): StructureRuleRef[] {
-        if (!Array.isArray(rules)) {
-            throw new Error("Consistency Check Failed: Structure rules must be an array.");
-        }
-        const seen = new Set<string>();
-        const normalized: StructureRuleRef[] = [];
-        for (const rule of rules) {
-            const normalizedRule = normalizeStructureRuleRef(rule);
-            const key = structureRuleRefKey(normalizedRule);
-            if (!seen.has(key)) {
-                seen.add(key);
-                normalized.push(normalizedRule);
-            }
-        }
-        return normalized;
-    }
-
-    private static copyStructureRules(rules: StructureRuleRef[]): StructureRuleRef[] {
-        return rules.map(rule => typeof rule === "string"
-            ? rule
-            : { copyOf: rule.copyOf, remap: { ...rule.remap } });
-    }
-
     public getStructures(): StructureDefinition[] {
-        return Array.from(this.structures.values()).map(structure => ({
-            name: structure.name,
-            rules: DrawingStore.copyStructureRules(structure.rules)
+        return Array.from(this.structures.values()).map(s => ({
+            name: s.name,
+            substructures: s.substructures ? JSON.parse(JSON.stringify(s.substructures)) : undefined,
+            rules: [...s.rules]
         }));
     }
 
     public getStructure(name: string): StructureDefinition | undefined {
-        const structure = this.structures.get(name);
-        return structure
-            ? { name: structure.name, rules: DrawingStore.copyStructureRules(structure.rules) }
-            : undefined;
+        const s = this.structures.get(name);
+        return s ? {
+            name: s.name,
+            substructures: s.substructures ? JSON.parse(JSON.stringify(s.substructures)) : undefined,
+            rules: [...s.rules]
+        } : undefined;
     }
 
     /**
-     * Add or replace a structure. Returns whether the definition was added,
-     * replaced, or was already present unchanged.
+     * Add or replace a structure.
      */
-    public setStructure(name: string, rules: StructureRuleRef[]): "added" | "replaced" | "kept" {
-        const trimmedName = name.trim();
-        if (!trimmedName) {
-            throw new Error("Consistency Check Failed: Structure name cannot be empty.");
-        }
-        const normalizedRules = DrawingStore.normalizeStructureRules(rules);
-        for (const ruleRef of normalizedRules) {
-            if (typeof ruleRef === "string") continue;
-            const source = this.drawings.get(ruleRef.copyOf);
-            if (!source) {
-                throw new Error(`Consistency Check Failed: Rule copy source '${ruleRef.copyOf}' does not exist.`);
-            }
-            if (!source.isRule) {
-                throw new Error(`Consistency Check Failed: Rule copy source '${ruleRef.copyOf}' is not a rule.`);
-            }
-            const usedSorts = new Set(source.getArtefacts().map(artefact => artefact.sortName));
-            for (const [from, to] of Object.entries(ruleRef.remap)) {
-                if (from === "Equality" || to === "Equality") {
-                    throw new Error("Consistency Check Failed: The built-in Equality sort cannot be remapped.");
-                }
-                if (!usedSorts.has(from)) {
-                    throw new Error(`Consistency Check Failed: Rule '${ruleRef.copyOf}' does not use sort '${from}'.`);
+    public setStructure(
+        name: string,
+        rules: string[],
+        substructures?: StructureSubstructures,
+        sortStore?: SortStore
+    ): "added" | "replaced" | "kept" {
+        const def = normalizeStructureDefinition({ name, rules, substructures });
+        if (def.substructures) {
+            for (const rawRule of def.rules) {
+                const parsed = parseStructureRule(rawRule, def.substructures);
+                if (parsed.substructure) {
+                    const source = this.drawings.get(parsed.sourceName);
+                    if (source && !source.isRule) {
+                        throw new Error(`Consistency Check Failed: Rule '${parsed.sourceName}' is not a rule.`);
+                    }
                 }
             }
         }
-        const existing = this.structures.get(trimmedName);
+        const existing = this.structures.get(def.name);
+        let result: "added" | "replaced" | "kept";
         if (!existing) {
-            this.structures.set(trimmedName, { name: trimmedName, rules: normalizedRules });
-            return "added";
+            this.structures.set(def.name, def);
+            result = "added";
+        } else {
+            const sameSub = JSON.stringify(existing.substructures ?? {}) === JSON.stringify(def.substructures ?? {});
+            const sameRules = existing.rules.length === def.rules.length &&
+                existing.rules.every((r, i) => r === def.rules[i]);
+            if (sameSub && sameRules) {
+                result = "kept";
+            } else {
+                this.structures.set(def.name, def);
+                result = "replaced";
+            }
         }
-        const unchanged = existing.rules.length === normalizedRules.length &&
-            existing.rules.every((rule, index) =>
-                structureRuleRefKey(rule) === structureRuleRefKey(normalizedRules[index]));
-        if (!unchanged) {
-            this.structures.set(trimmedName, { name: trimmedName, rules: normalizedRules });
+        if (sortStore) {
+            this.syncStructureSorts(sortStore);
         }
-        return unchanged ? "kept" : "replaced";
+        return result;
     }
 
     /**
-     * Closes a structure over its listed axioms, proof traces, and reversible
-     * second-order rules. A reversible rule is available as soon as every sort
-     * outside its conclusion layer is available; making it available also makes
-     * its conclusion sorts available, so definitions can introduce new sorts.
-     * Proof-derived rules do not contribute sorts, matching the historical
-     * "listed axioms only" behaviour of `getStructureSortNames`.
-     *
-     * An explicitly declared rule copy seeds a remap family: every stored rule
-     * that mentions a remapped sort also has a virtual instance under the same
-     * remap, available by the usual proof-trace and reversibility closure.
+     * Synchronize substructure sorts of all structures into the given SortStore.
      */
-    private computeStructureAvailability(name: string, sortStore?: SortStore): {
-        ruleNames: Set<string>;
-        sortNames: Set<string>;
-        instances: Map<string, RuleInstanceRef>;
-    } {
-        const ruleNames = new Set<string>();
-        const sortNames = new Set<string>(["Equality"]);
-        const instances = new Map<string, RuleInstanceRef>();
-        const structure = this.structures.get(name);
-        if (!structure) {
-            return { ruleNames, sortNames, instances };
-        }
-
-        const rules = this.getAllDrawings().filter(entry => entry.drawing.isRule);
-        const rulesByName = new Map(rules.map(entry => [entry.name, entry]));
-        const remappedSorts = (drawing: Drawing, remap: Record<string, string>): string[] =>
-            drawing.getArtefacts().map(artefact => remapSortName(artefact.sortName, remap));
-        const mentionsAny = (drawing: Drawing, sorts: Set<string>): boolean =>
-            drawing.getArtefacts().some(artefact => sorts.has(artefact.sortName));
-
-        const addInstance = (ref: RuleInstanceRef, contributeSorts: boolean): boolean => {
-            const inserted = !instances.has(ref.name);
-            if (inserted) {
-                instances.set(ref.name, ref);
-                ruleNames.add(ref.name);
+    public syncStructureSorts(sortStore: SortStore): void {
+        const inUse = (sortName: string): boolean => {
+            for (const entry of this.drawings.values()) {
+                if (entry.getArtefacts().some(a => a.sortName === sortName)) return true;
             }
-            if (contributeSorts) {
-                const entry = rulesByName.get(ref.sourceName);
-                if (entry) {
-                    for (const sortName of remappedSorts(entry.drawing, ref.remap ?? {})) {
-                        sortNames.add(sortName);
-                    }
-                }
-            }
-            return inserted;
+            return false;
         };
-
-        // Explicitly listed stored rules.
-        for (const ruleRef of structure.rules) {
-            if (typeof ruleRef !== "string") continue;
-            const entry = rulesByName.get(ruleRef);
-            if (!entry) continue;
-            addInstance({
-                name: ruleRef,
-                displayName: ruleRef,
-                sourceName: ruleRef
-            }, true);
-        }
-
-        // Remap families seeded by explicit copies. Each family knows every
-        // stored rule it can instantiate, but nothing is cloned until used.
-        const families = structure.rules
-            .filter((ruleRef): ruleRef is StructureRuleCopy => typeof ruleRef !== "string")
-            .map(ruleRef => {
-                const remap = normalizeSortRemap(ruleRef.remap);
-                const domain = new Set(Object.keys(remap));
-                const familyRefs = new Map<string, RuleInstanceRef>();
-                for (const entry of rules) {
-                    if (!mentionsAny(entry.drawing, domain)) continue;
-                    familyRefs.set(entry.name, {
-                        name: ruleCopyName(entry.name, remap),
-                        displayName: entry.name,
-                        sourceName: entry.name,
-                        remap
-                    });
-                }
-                return { sourceName: ruleRef.copyOf, remap, familyRefs };
-            });
-
-        for (const family of families) {
-            const entry = rulesByName.get(family.sourceName);
-            if (!entry) continue;
-            addInstance({
-                name: ruleCopyName(family.sourceName, family.remap),
-                displayName: family.sourceName,
-                sourceName: family.sourceName,
-                remap: family.remap
-            }, true);
-        }
-
-        const expandSortDependencies = (): boolean => {
-            if (!sortStore) return false;
-            let added = false;
-            const pending = [...sortNames];
-            while (pending.length > 0) {
-                const sortName = pending.pop()!;
-                const definition = sortStore.getSort(sortName);
-                if (!definition) continue;
-                for (const dependency of Object.values(definition.dependencies)) {
-                    if (!sortNames.has(dependency)) {
-                        sortNames.add(dependency);
-                        pending.push(dependency);
-                        added = true;
-                    }
-                }
-            }
-            return added;
-        };
-
-        type RemapFamily = (typeof families)[number];
-        const transportUsed = (used: string, family: RemapFamily): string =>
-            family.familyRefs.get(used)?.name ?? used;
-
-        let changed = true;
-        while (changed) {
-            changed = expandSortDependencies();
-            for (const entry of rules) {
-                if (ruleNames.has(entry.name)) continue;
-
-                // Check the reversible condition first: a rule that qualifies
-                // must contribute its conclusion sorts even when it also has
-                // an already-satisfied proof trace.
-                if (entry.drawing.isReversible) {
-                    const requiredSorts = reversibleNonConclusionSortNames(entry.drawing);
-                    if (requiredSorts &&
-                        [...requiredSorts].every(sortName => sortNames.has(sortName))) {
-                        addInstance({
-                            name: entry.name,
-                            displayName: entry.name,
-                            sourceName: entry.name
-                        }, true);
-                        changed = true;
-                        continue;
-                    }
-                }
-
-                const trace = entry.drawing.proofTrace;
-                if (trace && trace.usedRuleNames.every(used => ruleNames.has(used))) {
-                    if (addInstance({
-                        name: entry.name,
-                        displayName: entry.name,
-                        sourceName: entry.name
-                    }, false)) {
-                        changed = true;
-                    }
-                }
-            }
-
-            for (const family of families) {
-                for (const [sourceName, ref] of family.familyRefs) {
-                    if (ruleNames.has(ref.name)) continue;
-                    const entry = rulesByName.get(sourceName)!;
-                    if (entry.drawing.isReversible) {
-                        const requiredSorts = reversibleNonConclusionSortNames(entry.drawing);
-                        if (requiredSorts &&
-                            [...requiredSorts]
-                                .map(sortName => remapSortName(sortName, family.remap))
-                                .every(sortName => sortNames.has(sortName))) {
-                            addInstance(ref, true);
-                            changed = true;
-                            continue;
-                        }
-                    }
-                    const trace = entry.drawing.proofTrace;
-                    if (trace &&
-                        trace.usedRuleNames.every(used =>
-                            ruleNames.has(transportUsed(used, family)))) {
-                        if (addInstance(ref, false)) {
-                            changed = true;
-                        }
-                    }
-                }
-            }
-        }
-        expandSortDependencies();
-        return { ruleNames, sortNames, instances };
+        syncStructuresToSortStore(Array.from(this.structures.values()), () => this.getAllDrawings(), sortStore, inUse);
     }
 
-    /**
-     * Rules available in a structure: the listed axioms, every rule whose
-     * recorded proof only uses available rules, and every reversible
-     * second-order rule whose non-conclusion sorts are all available.
-     */
     public getStructureRuleNames(name: string, sortStore?: SortStore): Set<string> {
-        return this.computeStructureAvailability(name, sortStore).ruleNames;
+        const s = this.structures.get(name);
+        if (!s) return new Set();
+        return computeStructureAvailability(s, () => this.getAllDrawings(), sortStore).ruleNames;
     }
 
-    /** Available rule instances, including virtual remapped copies. */
     public getStructureRuleInstances(name: string, sortStore?: SortStore): Map<string, RuleInstanceRef> {
-        return this.computeStructureAvailability(name, sortStore).instances;
+        const s = this.structures.get(name);
+        if (!s) return new Map();
+        return computeStructureAvailability(s, () => this.getAllDrawings(), sortStore).instances;
     }
 
-    /**
-     * Sorts shown in the artefact panel for a structure: those introduced by
-     * the listed axioms and by automatically available reversible rules, plus
-     * their transitive dependencies. Proof-derived rules do not add sorts.
-     * Equality is always available.
-     */
     public getStructureSortNames(name: string, sortStore: SortStore): Set<string> {
-        return this.computeStructureAvailability(name, sortStore).sortNames;
+        const s = this.structures.get(name);
+        if (!s) return new Set(["Equality"]);
+        return computeStructureAvailability(s, () => this.getAllDrawings(), sortStore).sortNames;
     }
 
     // Drawings are displayed as a forest: roots first, then each drawing's

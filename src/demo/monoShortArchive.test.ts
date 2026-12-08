@@ -54,6 +54,33 @@ describe('examples/mono-short.json (default archive)', () => {
         ]);
     });
 
+    it('makes vertical.AddMono and horizontal.AddMono available in doublecategory from examples/cat.hrx', () => {
+        const sortStore = new SortStore();
+        registerDefaultSorts(sortStore);
+        const drawingStore = new DrawingStore();
+        drawingStore.importDrawingsJSON(MONO_SHORT, sortStore);
+        loadHrxArchive(CAT, sortStore, drawingStore);
+
+        expect([...drawingStore.getStructureRuleNames('doublecategory', sortStore)].sort()).toEqual([
+            'doublecategory.horizontal.AddMono',
+            'doublecategory.horizontal.Assoc',
+            'doublecategory.horizontal.Comp',
+            'doublecategory.vertical.AddMono',
+            'doublecategory.vertical.Assoc',
+            'doublecategory.vertical.Comp'
+        ]);
+        expect([...drawingStore.getStructureSortNames('doublecategory', sortStore)].sort()).toEqual([
+            'Equality',
+            'Vertex',
+            'doublecategory.horizontal.Edge',
+            'doublecategory.horizontal.Triangle',
+            'doublecategory.horizontal.isMono',
+            'doublecategory.vertical.Edge',
+            'doublecategory.vertical.Triangle',
+            'doublecategory.vertical.isMono'
+        ]);
+    });
+
     it('preserves isReversible through a JSON export/import round trip', () => {
         const sortStore = new SortStore();
         registerDefaultSorts(sortStore);

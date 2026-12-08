@@ -1,6 +1,6 @@
 export {
     getAttributeType, getSliderMeta, getRelativePositionMeta, parseSortEquations,
-    normalizeSortRemap, remapSortName, withSliderDefaults, SortStore, sortRankMap
+    remapSortName, withSliderDefaults, SortStore, sortRankMap
 } from './core/sorts';
 export type {
     SliderAttribute, RelativePositionAttribute, AttributeType,
@@ -17,12 +17,35 @@ export {
 } from './core/drawing.svelte.ts';
 
 export {
-    DrawingStore, structureRuleRefKey, ruleCopyName, normalizeStructureRuleRef
+    DrawingStore
 } from './core/drawingStore';
 export type {
-    LayerData, ArtefactData, SavedDrawing, StructureRuleCopy, StructureRuleRef,
-    RuleInstanceRef, StructureDefinition, DrawingStoreSnapshotEntry, DrawingStoreEntry
+    LayerData, ArtefactData, SavedDrawing,
+    DrawingStoreSnapshotEntry, DrawingStoreEntry
 } from './core/drawingStore';
+
+export {
+    substructureSortName,
+    substructureRuleName,
+    parseSubstructureSortName,
+    formatSortNameForStructure,
+    formatRuleNameForStructure,
+    parseStructureRule,
+    normalizeStructureDefinition,
+    computeStructureAvailability,
+    syncStructuresToSortStore,
+    getAllSubstructureRuleInstances,
+    instantiateRuleInstance
+} from './core/structures';
+export type {
+    StructureDefinition,
+    StructureSubstructures,
+    ParsedStructureRule,
+    RuleInstanceRef,
+    SubstructureInfo,
+    DerivedSubstructureSort,
+    StructureAvailability
+} from './core/structures';
 
 export {
     orderPatternBySort,

@@ -13,7 +13,7 @@ import {
     ui
 } from './store.svelte.ts';
 import { registerDefaultSorts } from '../demo/buildDemo';
-import { makeDrawing, makeEdge, makeVertex } from '../demo/helpers';
+import { buildComposableEdgesRule, makeDrawing, makeEdge, makeVertex } from '../demo/helpers';
 
 describe('artefact menu sort filter', () => {
     let component: ReturnType<typeof mount> | undefined;
@@ -154,6 +154,67 @@ describe('artefact menu sort filter', () => {
         flushSync();
 
         expect(sortHeaders()).toEqual(['Equality', 'Vertex', 'Edge']);
+    });
+
+    it('groups sorts by substructure inside a selected structure', () => {
+        const { rule } = buildComposableEdgesRule();
+        drawingStore.addDrawing('Comp', rule);
+        drawingStore.setStructure(
+            'doublecategory',
+            ['vertical.Comp', 'horizontal.Comp'],
+            {
+                vertical: ['Edge', 'Triangle'],
+                horizontal: ['Edge', 'Triangle']
+            },
+            sortStore
+        );
+
+        buildDrawing();
+        render();
+        setConstructibleOnly(false);
+
+        setSelectedStructure('doublecategory');
+        flushSync();
+
+        // Substructure group headers
+        const subTitles = [...document.querySelectorAll('.substructure-group-title')]
+            .map(el => el.textContent?.trim());
+        expect(subTitles).toEqual(['vertical', 'horizontal']);
+
+        // All visible sorts under their headers
+        expect(sortHeaders()).toEqual([
+            'Equality',
+            'Vertex',
+            'Edge',
+            'Edge'
+        ]);
+    });
+
+    it('groups substructure sorts by structure and substructure when no structure is selected', () => {
+        const { rule } = buildComposableEdgesRule();
+        drawingStore.addDrawing('Comp', rule);
+        drawingStore.setStructure(
+            'doublecategory',
+            ['vertical.Comp', 'horizontal.Comp'],
+            {
+                vertical: ['Edge', 'Triangle'],
+                horizontal: ['Edge', 'Triangle']
+            },
+            sortStore
+        );
+
+        buildDrawing();
+        render();
+        setConstructibleOnly(false);
+
+        // Outside any structure
+        const structTitles = [...document.querySelectorAll('.structure-group-title')]
+            .map(el => el.textContent?.trim());
+        expect(structTitles).toEqual(['doublecategory']);
+
+        const subTitles = [...document.querySelectorAll('.substructure-group-title')]
+            .map(el => el.textContent?.trim());
+        expect(subTitles).toEqual(['vertical', 'horizontal']);
     });
 
     it('matches sort names by case-insensitive substring, including unused sorts', () => {

@@ -160,6 +160,7 @@ export {
     selectedStructureRuleNames,
     selectedStructureRuleInstances,
     selectedStructureSortNames,
+    displaySortName,
     toggleFilterRedundantMatches,
     toggleFilterNoProgressMatches,
     toggleFilterInjectiveMatches,
