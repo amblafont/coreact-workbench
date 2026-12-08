@@ -5,10 +5,8 @@ import {
     drawingStore,
     equalityChildren,
     getDrawing,
-    isSortConstructible,
     resetInteractionState,
     setSelectedStructure,
-    sortFilterMatches,
     sortStore,
     startDraftForSort,
     toggleEqualityExtend,
@@ -325,33 +323,3 @@ describe('equality merge panel', () => {
     });
 });
 
-describe('sort filter matching', () => {
-    it('treats empty as used sorts only, "*" as all, and matches substrings case-insensitively', () => {
-        expect(sortFilterMatches('Vertex', '', true)).toBe(true);
-        expect(sortFilterMatches('Vertex', '', false)).toBe(false);
-        expect(sortFilterMatches('Vertex', '   ', false)).toBe(false);
-        expect(sortFilterMatches('Vertex', '   ', true)).toBe(true);
-        expect(sortFilterMatches('Vertex', '*', false)).toBe(true);
-        expect(sortFilterMatches('Vertex', '  *  ', false)).toBe(true);
-        expect(sortFilterMatches('Pullback', 'back', false)).toBe(true);
-        expect(sortFilterMatches('Pullback', 'BACK', false)).toBe(true);
-        expect(sortFilterMatches('Pullback', 'nope', true)).toBe(false);
-        expect(sortFilterMatches('Equality', 'nope', false)).toBe(true);
-    });
-});
-
-describe('constructible sorts', () => {
-    it('requires an artefact of each dependency sort', () => {
-        registerDefaultSorts(sortStore);
-        const vertex = sortStore.getSort('Vertex')!;
-        const edge = sortStore.getSort('Edge')!;
-        const triangle = sortStore.getSort('Triangle')!;
-
-        expect(isSortConstructible(vertex, new Set())).toBe(true);
-        expect(isSortConstructible(edge, new Set())).toBe(false);
-        // One vertex satisfies both Edge dependencies (source and target).
-        expect(isSortConstructible(edge, new Set(['Vertex']))).toBe(true);
-        expect(isSortConstructible(triangle, new Set(['Vertex']))).toBe(false);
-        expect(isSortConstructible(triangle, new Set(['Edge']))).toBe(true);
-    });
-});

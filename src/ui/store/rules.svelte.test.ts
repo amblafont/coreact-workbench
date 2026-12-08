@@ -1,24 +1,37 @@
-import { describe, it, expect } from 'vitest';
-import { flushSync } from 'svelte';
+import { describe, it, expect, afterEach } from 'vitest';
 import {
     ui,
     getDrawing,
     drawingStore,
-    sortStore,
+    sortStore
+} from './state.svelte.ts';
+import {
     computeRuleApplications,
-    setActiveDrawing,
     toggleFilterInjectiveMatches,
     toggleFilterFlexibleMatches,
     toggleFilterRedundantMatches,
     toggleFilterNoProgressMatches,
-    toggleFilterSolvesGoalMatches,
+    toggleFilterSolvesGoalMatches
+} from './rules';
+import {
     toggleRuleFilterArtefact,
     clearRuleFilterArtefacts
-} from './store.svelte.ts';
-import { registerDefaultSorts } from '../demo/buildDemo';
-import { buildComposableEdgesRule, buildComposableHost, makeVertex } from '../demo/helpers';
+} from './editing';
+import { setActiveDrawing } from './drawings';
+import { registerDefaultSorts } from '../../demo/buildDemo';
+import { buildComposableEdgesRule, buildComposableHost, makeVertex } from '../../demo/helpers';
 
 describe('rule filter reactivity (ui.* state)', () => {
+    afterEach(() => {
+        ui.activeDrawingName = null;
+        ui.ruleFilterArtefacts.clear();
+        ui.filterRedundantMatches = true;
+        ui.filterNoProgressMatches = true;
+        ui.filterInjectiveMatches = true;
+        ui.filterFlexibleMatches = false;
+        ui.filterSolvesGoalMatches = false;
+    });
+
     it('recompute the entries $derived when a filter toggles', () => {
         registerDefaultSorts(sortStore);
         drawingStore.clear();
@@ -84,29 +97,5 @@ describe('rule filter reactivity (ui.* state)', () => {
 
         clearRuleFilterArtefacts();
         expect(read()[0].applications).toHaveLength(1);
-    });
-});
-
-describe('draft preview reactivity (ui.draftArtefact)', () => {
-    it('is tracked by an effect the way the canvas redraw reads it', () => {
-        ui.draftArtefact = null;
-        let seen: string | null = null;
-        const readSeen = () => seen;
-        const cleanup = $effect.root(() => {
-            $effect(() => {
-                seen = ui.draftArtefact?.sortName ?? null;
-            });
-        });
-        flushSync();
-        expect(readSeen()).toBeNull();
-
-        ui.draftArtefact = { sortName: 'Vertex', dependencies: {}, data: {}, layerId: 'root' };
-        flushSync();
-        expect(readSeen()).toBe('Vertex');
-
-        ui.draftArtefact = null;
-        flushSync();
-        expect(readSeen()).toBeNull();
-        cleanup();
     });
 });

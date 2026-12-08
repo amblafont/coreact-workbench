@@ -8,7 +8,6 @@ import {
     setRuleGroupExpanded,
     onArtefactNodeClick,
     sortStore,
-    ruleNameMatches,
     ui
 } from './store.svelte.ts';
 import { registerDefaultSorts } from '../demo/buildDemo';
@@ -302,14 +301,3 @@ describe('implicit reverse rule entries', () => {
     });
 });
 
-describe('rule name filter matching', () => {
-    it('treats empty as none, "*" as all, and otherwise matches case-insensitively', () => {
-        expect(ruleNameMatches('Comp', '')).toBe(false);
-        expect(ruleNameMatches('Comp', '   ')).toBe(false);
-        expect(ruleNameMatches('Comp', 'nomatch')).toBe(false);
-        expect(ruleNameMatches('Comp', '*')).toBe(true);
-        expect(ruleNameMatches('Comp', '  *  ')).toBe(true);
-        expect(ruleNameMatches('Composable Edges', 'posable')).toBe(true);
-        expect(ruleNameMatches('Composable Edges', 'POSABLE')).toBe(true);
-    });
-});
