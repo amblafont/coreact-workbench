@@ -53,8 +53,7 @@ export {
     substructureRuleName,
     parseSubstructureSortName,
     formatSortNameForStructure,
-    formatRuleNameForStructure,
-    parseStructureRule
+    formatRuleNameForStructure
 } from './structures';
 
 /** A resumable copy of one drawing-store entry, used by proof undo. */
@@ -695,13 +694,18 @@ export class DrawingStore {
         sortStore?: SortStore
     ): "added" | "replaced" | "kept" {
         const def = normalizeStructureDefinition({ name, rules, substructures });
+        for (const sourceName of def.rules) {
+            const source = this.drawings.get(sourceName);
+            if (source && !source.isRule) {
+                throw new Error(`Consistency Check Failed: Rule '${sourceName}' is not a rule.`);
+            }
+        }
         if (def.substructures) {
-            for (const rawRule of def.rules) {
-                const parsed = parseStructureRule(rawRule, def.substructures);
-                if (parsed.substructure) {
-                    const source = this.drawings.get(parsed.sourceName);
+            for (const subDef of Object.values(def.substructures)) {
+                for (const sourceName of (subDef.rules ?? [])) {
+                    const source = this.drawings.get(sourceName);
                     if (source && !source.isRule) {
-                        throw new Error(`Consistency Check Failed: Rule '${parsed.sourceName}' is not a rule.`);
+                        throw new Error(`Consistency Check Failed: Rule '${sourceName}' is not a rule.`);
                     }
                 }
             }

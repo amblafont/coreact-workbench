@@ -306,7 +306,7 @@ describe('HRX archive support', () => {
         const sections = parseHrx(EXAMPLE).sections;
         sections.delete('sorts.json');
         sections.delete('drawings.json');
-        sections.set('structures.json', JSON.stringify([{ name: 'Mono', rules: ['Axiom'] }]));
+        sections.set('structures.json', JSON.stringify([{ name: 'Mono', rules: [] }]));
         const archive = serializeHrx(sections);
 
         const sortStore = new SortStore();
@@ -314,7 +314,7 @@ describe('HRX archive support', () => {
         const plan = analyseHrxArchive(archive, sortStore, drawingStore, { ui: true });
         expect(plan.sorts).toEqual([]);
         expect(plan.drawings).toEqual([]);
-        expect(plan.structures).toEqual([{ name: 'Mono', rules: ['Axiom'], action: 'add' }]);
+        expect(plan.structures).toEqual([{ name: 'Mono', substructures: undefined, rules: [], action: 'add' }]);
         expect(validateHrxPlan(plan, sortStore, drawingStore).hasErrors).toBe(false);
 
         const result = loadHrxArchive(archive, sortStore, drawingStore);

@@ -161,10 +161,10 @@ describe('artefact menu sort filter', () => {
         drawingStore.addDrawing('Comp', rule);
         drawingStore.setStructure(
             'doublecategory',
-            ['vertical.Comp', 'horizontal.Comp'],
+            [],
             {
-                vertical: ['Edge', 'Triangle'],
-                horizontal: ['Edge', 'Triangle']
+                vertical: { sorts: ['Edge', 'Triangle'], rules: ['Comp'] },
+                horizontal: { sorts: ['Edge', 'Triangle'], rules: ['Comp'] }
             },
             sortStore
         );
@@ -195,10 +195,10 @@ describe('artefact menu sort filter', () => {
         drawingStore.addDrawing('Comp', rule);
         drawingStore.setStructure(
             'doublecategory',
-            ['vertical.Comp', 'horizontal.Comp'],
+            [],
             {
-                vertical: ['Edge', 'Triangle'],
-                horizontal: ['Edge', 'Triangle']
+                vertical: { sorts: ['Edge', 'Triangle'], rules: ['Comp'] },
+                horizontal: { sorts: ['Edge', 'Triangle'], rules: ['Comp'] }
             },
             sortStore
         );

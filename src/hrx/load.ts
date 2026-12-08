@@ -8,7 +8,6 @@ import type {
 } from '../index.svelte.ts';
 import {
     normalizeStructureDefinition,
-    parseStructureRule,
     substructureSortName
 } from '../index.svelte.ts';
 import { parseHrx } from './codec';
@@ -628,8 +627,8 @@ export function validateHrxPlan(
 
     for (const st of activeStructures) {
         if (st.substructures) {
-            for (const [subName, sortList] of Object.entries(st.substructures)) {
-                for (const baseSort of sortList) {
+            for (const [subName, subDef] of Object.entries(st.substructures)) {
+                for (const baseSort of subDef.sorts) {
                     if (availableSorts.has(baseSort)) {
                         availableSorts.add(substructureSortName(st.name, subName, baseSort));
                     }
@@ -685,10 +684,22 @@ export function validateHrxPlan(
     for (const [index, structure] of plan.structures.entries()) {
         if (structure.action === 'keep') continue;
         if (structure.substructures) {
-            for (const [subName, sortList] of Object.entries(structure.substructures)) {
-                for (const sortName of sortList) {
+            for (const [subName, subDef] of Object.entries(structure.substructures)) {
+                for (const sortName of subDef.sorts) {
                     if (!availableSorts.has(sortName)) {
                         structureErrors[index] = `Substructure sort '${sortName}' for '${subName}' is not available; choose Add for it.`;
+                        break;
+                    }
+                }
+                if (structureErrors[index]) break;
+                for (const sourceName of (subDef.rules ?? [])) {
+                    const source = availableDrawings.get(sourceName);
+                    if (!source) {
+                        structureErrors[index] = `Rule source '${sourceName}' for '${subName}' is not available; choose Add for it.`;
+                        break;
+                    }
+                    if (!source.isRule) {
+                        structureErrors[index] = `Rule source '${sourceName}' for '${subName}' is not a rule.`;
                         break;
                     }
                 }
@@ -697,19 +708,8 @@ export function validateHrxPlan(
         }
         if (structureErrors[index]) continue;
 
-        for (const rawRule of structure.rules) {
-            const parsed = parseStructureRule(rawRule, structure.substructures);
-            if (!parsed.substructure) continue;
-            const source = availableDrawings.get(parsed.sourceName);
-            if (!source) {
-                structureErrors[index] = `Rule source '${parsed.sourceName}' is not available; choose Add for it.`;
-                break;
-            }
-            if (!source.isRule) {
-                structureErrors[index] = `Rule source '${parsed.sourceName}' is not a rule.`;
-                break;
-            }
-        }
+        // Top-level plain rules are not validated for existence here (they may be added later
+        // or be plain references resolved at availability time), matching previous behavior.
     }
 
     const hasErrors = plan.errors.length > 0 ||

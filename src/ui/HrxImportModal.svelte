@@ -122,7 +122,7 @@
                                 </div>
                                 {#if entry.row.substructures && Object.keys(entry.row.substructures).length > 0}
                                     <div class="hrx-compact">
-                                        Substructures: {Object.entries(entry.row.substructures).map(([sub, sorts]) => `${sub}: [${sorts.join(', ')}]`).join('; ')}
+                                        Substructures: {Object.entries(entry.row.substructures).map(([sub, def]) => `${sub}: sorts [${def.sorts.join(', ')}]${def.rules?.length ? ` rules [${def.rules.join(', ')}]` : ''}`).join('; ')}
                                     </div>
                                 {/if}
                                 {#if entry.row.rules.length > 0}

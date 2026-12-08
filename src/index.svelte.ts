@@ -30,7 +30,6 @@ export {
     parseSubstructureSortName,
     formatSortNameForStructure,
     formatRuleNameForStructure,
-    parseStructureRule,
     normalizeStructureDefinition,
     computeStructureAvailability,
     syncStructuresToSortStore,
@@ -40,7 +39,7 @@ export {
 export type {
     StructureDefinition,
     StructureSubstructures,
-    ParsedStructureRule,
+    StructureSubstructureDef,
     RuleInstanceRef,
     SubstructureInfo,
     DerivedSubstructureSort,

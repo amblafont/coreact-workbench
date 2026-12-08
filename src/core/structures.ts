@@ -2,7 +2,12 @@ import type { SortStore, SortDefinition } from './sorts';
 import { Drawing, reversibleNonConclusionSortNames } from './drawing.svelte.ts';
 import { DrawingStore } from './drawingStore';
 
-export type StructureSubstructures = Record<string, string[]>;
+export interface StructureSubstructureDef {
+    sorts: string[];
+    rules?: string[];
+}
+
+export type StructureSubstructures = Record<string, StructureSubstructureDef>;
 
 export interface StructureDefinition {
     name: string;
@@ -96,20 +101,6 @@ export function formatRuleNameForStructure(ruleName: string, selectedStructure: 
     return ruleName;
 }
 
-/** Parse a structure rule string like `"vertical.Comp"` or `"Comp"`. */
-export function parseStructureRule(rawRule: string, substructures?: StructureSubstructures): ParsedStructureRule {
-    const trimmed = rawRule.trim();
-    const dotIndex = trimmed.indexOf('.');
-    if (dotIndex > 0) {
-        const prefix = trimmed.slice(0, dotIndex);
-        const sourceName = trimmed.slice(dotIndex + 1);
-        if (substructures && Object.prototype.hasOwnProperty.call(substructures, prefix)) {
-            return { raw: trimmed, sourceName, substructure: prefix };
-        }
-    }
-    return { raw: trimmed, sourceName: trimmed };
-}
-
 /** Normalize a structure definition, rejecting invalid names. */
 export function normalizeStructureDefinition(def: StructureDefinition): StructureDefinition {
     if (!def || typeof def !== 'object') {
@@ -126,7 +117,7 @@ export function normalizeStructureDefinition(def: StructureDefinition): Structur
     let substructures: StructureSubstructures | undefined;
     if (def.substructures && typeof def.substructures === 'object') {
         substructures = {};
-        for (const [subKey, sortList] of Object.entries(def.substructures)) {
+        for (const [subKey, rawSub] of Object.entries(def.substructures as Record<string, unknown>)) {
             const trimmedKey = subKey.trim();
             if (!trimmedKey) {
                 throw new Error("Consistency Check Failed: Substructure name cannot be empty.");
@@ -134,12 +125,16 @@ export function normalizeStructureDefinition(def: StructureDefinition): Structur
             if (trimmedKey.includes('.')) {
                 throw new Error("Consistency Check Failed: Substructure name cannot contain dots.");
             }
-            if (!Array.isArray(sortList)) {
+            if (!rawSub || typeof rawSub !== 'object' || Array.isArray(rawSub)) {
+                throw new Error(`Consistency Check Failed: Substructure '${trimmedKey}' must be an object with 'sorts' and optional 'rules'.`);
+            }
+            const subObj = rawSub as Record<string, unknown>;
+            if (!Array.isArray(subObj.sorts)) {
                 throw new Error(`Consistency Check Failed: Substructure '${trimmedKey}' must have an array of sort names.`);
             }
             const seenSorts = new Set<string>();
             const cleanedSorts: string[] = [];
-            for (const s of sortList) {
+            for (const s of subObj.sorts) {
                 if (typeof s !== 'string' || !s.trim()) {
                     throw new Error(`Consistency Check Failed: Substructure '${trimmedKey}' contains an invalid sort name.`);
                 }
@@ -152,7 +147,23 @@ export function normalizeStructureDefinition(def: StructureDefinition): Structur
                     cleanedSorts.push(sortTrimmed);
                 }
             }
-            substructures[trimmedKey] = cleanedSorts;
+            const rawRules = subObj.rules ?? [];
+            if (!Array.isArray(rawRules)) {
+                throw new Error(`Consistency Check Failed: Substructure '${trimmedKey}' rules must be an array of rule names.`);
+            }
+            const seenSubRules = new Set<string>();
+            const cleanedSubRules: string[] = [];
+            for (const r of rawRules) {
+                if (typeof r !== 'string' || !r.trim()) {
+                    throw new Error(`Consistency Check Failed: Substructure '${trimmedKey}' contains an invalid rule name.`);
+                }
+                const trimmedRule = r.trim();
+                if (!seenSubRules.has(trimmedRule)) {
+                    seenSubRules.add(trimmedRule);
+                    cleanedSubRules.push(trimmedRule);
+                }
+            }
+            substructures[trimmedKey] = { sorts: cleanedSorts, rules: cleanedSubRules };
         }
     }
 
@@ -169,10 +180,6 @@ export function normalizeStructureDefinition(def: StructureDefinition): Structur
             throw new Error(`Consistency Check Failed: Structure '${name}' contains an empty rule name.`);
         }
         const trimmedRule = r.trim();
-        const parsed = parseStructureRule(trimmedRule, substructures);
-        if (parsed.substructure && !parsed.sourceName) {
-            throw new Error(`Consistency Check Failed: Rule '${trimmedRule}' has an empty rule name.`);
-        }
         if (!seenRules.has(trimmedRule)) {
             seenRules.add(trimmedRule);
             cleanedRules.push(trimmedRule);
@@ -242,9 +249,9 @@ export function computeStructureAvailability(
     // Map each substructure name to a map of baseSort -> canonical substructure sort name
     const substructureRemaps = new Map<string, Map<string, string>>();
     if (structure.substructures) {
-        for (const [subName, sortList] of Object.entries(structure.substructures)) {
+        for (const [subName, subDef] of Object.entries(structure.substructures)) {
             const remap = new Map<string, string>();
-            for (const baseSort of sortList) {
+            for (const baseSort of subDef.sorts) {
                 const fullName = substructureSortName(structure.name, subName, baseSort);
                 remap.set(baseSort, fullName);
             }
@@ -286,57 +293,64 @@ export function computeStructureAvailability(
         return inserted;
     };
 
-    // Explicitly listed rules
+    // Explicitly listed top-level rules
     for (const rawRule of structure.rules) {
-        const parsed = parseStructureRule(rawRule, structure.substructures);
-        const entry = rulesByName.get(parsed.sourceName);
+        const sourceName = rawRule.trim();
+        const entry = rulesByName.get(sourceName);
         if (!entry) continue;
+        addInstance({
+            name: sourceName,
+            displayName: sourceName,
+            sourceName
+        }, true);
+    }
 
-        if (parsed.substructure) {
-            const subRemap = substructureRemaps.get(parsed.substructure);
+    // Explicitly listed substructure rules
+    if (structure.substructures) {
+        for (const [subName, subDef] of Object.entries(structure.substructures)) {
+            const subRemap = substructureRemaps.get(subName);
             if (!subRemap) continue;
+            for (const rawRule of (subDef.rules ?? [])) {
+                const sourceName = rawRule.trim();
+                const entry = rulesByName.get(sourceName);
+                if (!entry) continue;
 
-            if (entry.drawing.isReversible) {
-                const conclusionSorts = reversibleConclusionSortNames(entry.drawing);
-                if (conclusionSorts) {
-                    for (const cSort of conclusionSorts) {
-                        if (!subRemap.has(cSort)) {
-                            const fullName = substructureSortName(structure.name, parsed.substructure, cSort);
-                            subRemap.set(cSort, fullName);
-                            const cDef = sortStore?.getSort(cSort);
-                            const deps = cDef ? buildSubstructureDeps(cDef, subRemap) : {};
-                            derivedSorts.set(fullName, {
-                                fullName,
-                                structure: structure.name,
-                                substructure: parsed.substructure,
-                                sourceSort: cSort,
-                                deps
-                            });
-                            sortNames.add(fullName);
+                if (entry.drawing.isReversible) {
+                    const conclusionSorts = reversibleConclusionSortNames(entry.drawing);
+                    if (conclusionSorts) {
+                        for (const cSort of conclusionSorts) {
+                            if (!subRemap.has(cSort)) {
+                                const fullName = substructureSortName(structure.name, subName, cSort);
+                                subRemap.set(cSort, fullName);
+                                const cDef = sortStore?.getSort(cSort);
+                                const deps = cDef ? buildSubstructureDeps(cDef, subRemap) : {};
+                                derivedSorts.set(fullName, {
+                                    fullName,
+                                    structure: structure.name,
+                                    substructure: subName,
+                                    sourceSort: cSort,
+                                    deps
+                                });
+                                sortNames.add(fullName);
+                            }
                         }
                     }
                 }
-            }
 
-            const canonicalName = substructureRuleName(structure.name, parsed.substructure, parsed.sourceName);
-            const displayName = `${parsed.substructure}.${parsed.sourceName}`;
-            addInstance({
-                name: canonicalName,
-                displayName,
-                sourceName: parsed.sourceName,
-                substructure: {
-                    structure: structure.name,
-                    name: parsed.substructure,
-                    source: parsed.sourceName,
-                    remap: Object.fromEntries(subRemap)
-                }
-            }, true);
-        } else {
-            addInstance({
-                name: parsed.sourceName,
-                displayName: parsed.sourceName,
-                sourceName: parsed.sourceName
-            }, true);
+                const canonicalName = substructureRuleName(structure.name, subName, sourceName);
+                const displayName = `${subName}.${sourceName}`;
+                addInstance({
+                    name: canonicalName,
+                    displayName,
+                    sourceName,
+                    substructure: {
+                        structure: structure.name,
+                        name: subName,
+                        source: sourceName,
+                        remap: Object.fromEntries(subRemap)
+                    }
+                }, true);
+            }
         }
     }
 

@@ -27,10 +27,10 @@ function setupDoublecategory(sortStore: SortStore, drawingStore: DrawingStore): 
     drawingStore.addDrawing('Comp', rule);
     drawingStore.setStructure(
         'doublecategory',
-        ['vertical.Comp', 'horizontal.Comp'],
+        [],
         {
-            vertical: ['Edge', 'Triangle'],
-            horizontal: ['Edge', 'Triangle']
+            vertical: { sorts: ['Edge', 'Triangle'], rules: ['Comp'] },
+            horizontal: { sorts: ['Edge', 'Triangle'], rules: ['Comp'] }
         },
         sortStore
     );
@@ -87,7 +87,7 @@ describe('structure substructures and sort materialization', () => {
             drawingStore.setStructure(
                 'invalid',
                 [],
-                { sub: ['Equality'] },
+                { sub: { sorts: ['Equality'] } },
                 sortStore
             );
         }).toThrow(/Equality/);
@@ -96,7 +96,7 @@ describe('structure substructures and sort materialization', () => {
             drawingStore.setStructure(
                 'inv.alid',
                 [],
-                { sub: ['Edge'] },
+                { sub: { sorts: ['Edge'] } },
                 sortStore
             );
         }).toThrow(/dots/);
@@ -190,10 +190,10 @@ describe('HRX archive round-trip with substructures', () => {
             {
                 name: 'doublecategory',
                 substructures: {
-                    vertical: ['Edge', 'Triangle'],
-                    horizontal: ['Edge', 'Triangle']
+                    vertical: { sorts: ['Edge', 'Triangle'], rules: ['Comp'] },
+                    horizontal: { sorts: ['Edge', 'Triangle'], rules: ['Comp'] }
                 },
-                rules: ['vertical.Comp', 'horizontal.Comp']
+                rules: []
             }
         ]);
 
@@ -221,7 +221,7 @@ describe('HRX archive round-trip with substructures', () => {
             JSON.stringify([
                 {
                     name: 'Bad',
-                    substructures: { sub: ['Nonexistent'] },
+                    substructures: { sub: { sorts: ['Nonexistent'], rules: [] } },
                     rules: []
                 }
             ])

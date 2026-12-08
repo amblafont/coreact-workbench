@@ -5,14 +5,10 @@
 },
 { "name": "doublecategory",
   "substructures": {
-    "vertical": ["Edge", "Triangle"],
-    "horizontal": ["Edge", "Triangle"]
+    "vertical": {"sorts": ["Edge", "Triangle"], "rules": ["Assoc", "Comp"]},
+    "horizontal": {"sorts": ["Edge", "Triangle"], "rules": ["Assoc", "Comp"]}
   },
   "rules": [
-    "vertical.Assoc",
-    "vertical.Comp",
-    "horizontal.Assoc",
-    "horizontal.Comp"
   ]
 }
 ]

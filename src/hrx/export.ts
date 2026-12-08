@@ -1,5 +1,4 @@
 import type { DrawingStore, SortStore } from '../index.svelte.ts';
-import { parseStructureRule } from '../index.svelte.ts';
 import { serializeHrx } from './codec';
 import { collectModuleClosure } from './moduleRuntime';
 
@@ -17,15 +16,17 @@ export function exportHrx(names: string[], sortStore: SortStore, drawingStore: D
     const exportNames = [...names];
     const seenNames = new Set(exportNames);
     for (const structure of structures) {
-        for (const rawRule of structure.rules) {
-            const parsed = parseStructureRule(rawRule, structure.substructures);
-            if (!parsed.substructure) continue;
-            if (!drawingStore.getDrawing(parsed.sourceName)) {
-                throw new Error(`Consistency Check Failed: Rule source '${parsed.sourceName}' does not exist.`);
+        const ruleSources: string[] = [];
+        for (const subDef of Object.values(structure.substructures ?? {})) {
+            for (const ruleName of subDef.rules ?? []) ruleSources.push(ruleName);
+        }
+        for (const sourceName of ruleSources) {
+            if (!drawingStore.getDrawing(sourceName)) {
+                throw new Error(`Consistency Check Failed: Rule source '${sourceName}' does not exist.`);
             }
-            if (!seenNames.has(parsed.sourceName)) {
-                seenNames.add(parsed.sourceName);
-                exportNames.push(parsed.sourceName);
+            if (!seenNames.has(sourceName)) {
+                seenNames.add(sourceName);
+                exportNames.push(sourceName);
             }
         }
     }
@@ -56,8 +57,8 @@ export function exportHrx(names: string[], sortStore: SortStore, drawingStore: D
     }
     for (const structure of structures) {
         if (structure.substructures) {
-            for (const sortList of Object.values(structure.substructures)) {
-                for (const sortName of sortList) {
+            for (const subDef of Object.values(structure.substructures)) {
+                for (const sortName of subDef.sorts) {
                     visitSort(sortName);
                 }
             }

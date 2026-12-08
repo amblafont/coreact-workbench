@@ -1059,8 +1059,8 @@ describe('algebraic structures', () => {
         drawingStore.addDrawing('Comp', rule);
         drawingStore.setStructure(
             'doublecategory',
-            ['vertical.Comp'],
-            { vertical: ['Edge', 'Triangle'] },
+            [],
+            { vertical: { sorts: ['Edge', 'Triangle'], rules: ['Comp'] } },
             sortStore
         );
 
@@ -1099,8 +1099,8 @@ describe('algebraic structures', () => {
         drawingStore.addDrawing('Reversible', reversible);
         drawingStore.setStructure(
             'doublecategory',
-            ['vertical.Reversible'],
-            { vertical: ['Edge', 'Triangle'] },
+            [],
+            { vertical: { sorts: ['Edge', 'Triangle'], rules: ['Reversible'] } },
             sortStore
         );
         setSelectedStructure('doublecategory');
