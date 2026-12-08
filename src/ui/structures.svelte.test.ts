@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Drawing } from '../index.svelte.ts';
+import { ruleCopyName, reverseRuleEntryName } from '../index.svelte.ts';
 import { PROOF_TRACE_VERSION } from '../proof_trace';
 import { registerDefaultSorts } from '../demo/buildDemo';
-import { buildSecondOrderRule, makeDrawing, makeEdge, makeVertex } from '../demo/helpers';
+import { buildComposableEdgesRule, buildSecondOrderRule, makeDrawing, makeEdge, makeVertex } from '../demo/helpers';
 import {
+    applyRuleAt,
     computeRuleMatches,
     drawingStore,
     getDrawing,
@@ -180,6 +182,64 @@ describe('algebraic structures', () => {
             'EdgesAxiom',
             'Reversible'
         ]);
+    });
+
+    it('makes remapped copies available under the source name and applies them', () => {
+        if (!sortStore.getSort('Vertex2')) sortStore.newSortCopy('Vertex2', 'Vertex');
+        if (!sortStore.getSort('Edge2')) sortStore.newSortCopy('Edge2', 'Edge', { Vertex: 'Vertex2' });
+
+        const { rule } = buildComposableEdgesRule();
+        drawingStore.addDrawing('Comp', rule);
+        const remap = { Vertex: 'Vertex2', Edge: 'Edge2' };
+        drawingStore.setStructure('Mono', [{ copyOf: 'Comp', remap }]);
+
+        setSelectedStructure('Mono');
+        const name = ruleCopyName('Comp', remap);
+
+        const host = getDrawing();
+        const v0 = host.newArtefact('Vertex2', {}, { position: [0, 0], label: 'h0' }, 'root');
+        const v1 = host.newArtefact('Vertex2', {}, { position: [1, 0], label: 'h1' }, 'root');
+        const v2 = host.newArtefact('Vertex2', {}, { position: [2, 0], label: 'h2' }, 'root');
+        host.newArtefact('Edge2', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e1' }, 'root');
+        host.newArtefact('Edge2', { source: v1, target: v2 }, { width: 2, bend: 0, label: 'e2' }, 'root');
+        drawingStore.addDrawing('Host', host);
+        ui.activeDrawingName = 'Host';
+
+        expect([...selectedStructureRuleNames()!]).toEqual([name]);
+        expect(matchingRuleNames('*')).toEqual(['Comp']);
+
+        const entry = computeRuleMatches().find(match => match.name === name)!;
+        expect(entry.displayName).toBe('Comp');
+        expect(entry.copyOf).toEqual({ source: 'Comp', remap: { Edge: 'Edge2', Vertex: 'Vertex2' } });
+        expect(entry.applications.length).toBeGreaterThan(0);
+
+        applyRuleAt(name, 0);
+
+        expect(getDrawing().getArtefacts().length).toBe(6);
+    });
+
+    it('exposes reverse rules of remapped reversible copies', () => {
+        if (!sortStore.getSort('Vertex2')) sortStore.newSortCopy('Vertex2', 'Vertex');
+        if (!sortStore.getSort('Edge2')) sortStore.newSortCopy('Edge2', 'Edge', { Vertex: 'Vertex2' });
+        if (!sortStore.getSort('isMono2')) sortStore.newSortCopy('isMono2', 'isMono', { Edge: 'Edge2' });
+
+        const reversible = buildSecondOrderRule();
+        reversible.setIsReversible(true);
+        drawingStore.addDrawing('Reversible', reversible);
+        const remap = { Vertex: 'Vertex2', Edge: 'Edge2', isMono: 'isMono2' };
+        drawingStore.setStructure('Mono', [{ copyOf: 'Reversible', remap }]);
+        setSelectedStructure('Mono');
+
+        const name = ruleCopyName('Reversible', remap);
+        const reverseName = reverseRuleEntryName(name, 'Premise A');
+        const reverse = computeRuleMatches().find(entry => entry.name === reverseName);
+
+        expect(reverse?.displayName).toBe(reverseRuleEntryName('Reversible', 'Premise A'));
+        expect(reverse?.reverseOf).toEqual({ ruleName: name, premiseName: 'Premise A' });
+        expect(reverse?.copyOf).toEqual({
+            source: 'Reversible',
+            remap: { Edge: 'Edge2', Vertex: 'Vertex2', isMono: 'isMono2' }
+        });
     });
 
     it('shows sorts from the listed axioms only, plus their dependencies', () => {

@@ -109,13 +109,12 @@ export function replayRocqProofTrace(
     trace.steps.forEach((step, index) => {
         switch (step.kind) {
             case "ruleApply": {
-                const ruleEntry = drawings.getDrawing(step.ruleName);
-                if (!ruleEntry) {
+                let rule = drawings.resolveRuleInstanceByName(step.ruleName, sortStore);
+                if (!rule) {
                     throw new Error(
                         `Replay step ${index + 1}: rule '${step.ruleName}' is missing from the archive.`
                     );
                 }
-                let rule = ruleEntry.drawing;
                 // The recorded/exported name: the rule's own name, or the
                 // reverse rule's display name when this step applied a
                 // reverse rule regenerated on demand (see `reverseOf` below).

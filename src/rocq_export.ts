@@ -1,5 +1,5 @@
 import { generateFirstOrderReverseRules, reverseRuleEntryName } from "./index.svelte.ts";
-import type { Artefact, Drawing, Layer, SortDefinition, SortStore } from "./index.svelte.ts";
+import type { Artefact, Drawing, DrawingStore, Layer, SortDefinition, SortStore } from "./index.svelte.ts";
 
 export interface RocqDrawingRef {
     name: string;
@@ -792,7 +792,11 @@ export function newExportRegistry(sortStore: SortStore): NameRegistry {
     return registry;
 }
 
-export function exportDrawingsToRocq(drawings: Array<{ name: string; drawing: Drawing }>, sortStore: SortStore): string {
+export function exportDrawingsToRocq(
+    drawings: Array<{ name: string; drawing: Drawing }>,
+    sortStore: SortStore,
+    drawingStore?: DrawingStore
+): string {
     if (drawings.length === 0) {
         throw new Error("Consistency Check Failed: No drawings selected for export.");
     }
@@ -864,6 +868,55 @@ export function exportDrawingsToRocq(drawings: Array<{ name: string; drawing: Dr
                     throw new Error(`Consistency Check Failed: Reverse rule '${reverseName}' has no rule parameter.`);
                 }
                 lines.push(`Parameter ${reverseInfo.paramName} : ${reverseInfo.type}.`);
+            }
+        }
+    }
+
+    // Virtual remapped rule instances are not stored as drawings, so a proof
+    // that applies one needs its own admitted parameter unless the selected
+    // drawings already provide it under another name.
+    if (drawingStore) {
+        const emitted = new Set(drawings.map(ref => ref.name));
+        for (const structure of drawingStore.getStructures()) {
+            let instances;
+            try {
+                instances = drawingStore.getStructureRuleInstances(structure.name, sortStore);
+            } catch {
+                continue;
+            }
+            for (const ref of instances.values()) {
+                if (!ref.remap || emitted.has(ref.name)) continue;
+                let ruleDrawing: Drawing | undefined;
+                try {
+                    ruleDrawing = drawingStore.instantiateRule(ref, sortStore);
+                } catch {
+                    continue;
+                }
+                if (!ruleDrawing?.isRule) continue;
+                emitted.add(ref.name);
+                const registry = newExportRegistry(sortStore);
+                const info = ruleTypeInfo(ruleDrawing, ref.name, sortStore, registry, {
+                    reserveParam: true,
+                    includePremises: true
+                });
+                if (!info.paramName) {
+                    throw new Error(`Consistency Check Failed: Rule drawing '${ref.name}' has no rule parameter.`);
+                }
+                lines.push(`Parameter ${info.paramName} : ${info.type}.`);
+                if (ruleDrawing.isReversible) {
+                    for (const result of generateFirstOrderReverseRules(ruleDrawing)) {
+                        const reverseName = reverseRuleEntryName(ref.name, result.premiseName);
+                        const reverseRegistry = newExportRegistry(sortStore);
+                        const reverseInfo = ruleTypeInfo(result.drawing, reverseName, sortStore, reverseRegistry, {
+                            reserveParam: true,
+                            includePremises: true
+                        });
+                        if (!reverseInfo.paramName) {
+                            throw new Error(`Consistency Check Failed: Reverse rule '${reverseName}' has no rule parameter.`);
+                        }
+                        lines.push(`Parameter ${reverseInfo.paramName} : ${reverseInfo.type}.`);
+                    }
+                }
             }
         }
     }

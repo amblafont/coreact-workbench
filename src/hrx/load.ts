@@ -1,4 +1,11 @@
-import type { AttributeType, DrawingStore, SavedDrawing, SortStore } from '../index.svelte.ts';
+import type {
+    AttributeType,
+    DrawingStore,
+    SavedDrawing,
+    SortStore,
+    StructureRuleRef
+} from '../index.svelte.ts';
+import { normalizeSortRemap, structureRuleRefKey } from '../index.svelte.ts';
 import { parseHrx } from './codec';
 import {
     buildModuleApi,
@@ -43,6 +50,9 @@ export interface HrxLoadResult {
 export interface HrxSortPreview {
     name: string;
     kind: 'new' | 'existing';
+    /** Set when the archive declares this sort as a copy. */
+    copyOf?: string;
+    remap?: Record<string, string>;
     /** Only meaningful for new sorts; existing sorts use the two toggles below. */
     decision: 'add' | 'skip';
     /** Existing sort: keep the locally declared equations when the archive's are weaker. */
@@ -70,6 +80,8 @@ export interface HrxDrawingPreview {
     decision: 'add' | 'skip' | 'replace' | 'rename';
     renameTo: string;
     sortNames: string[];
+    /** Whether the imported drawing is a rule; used to validate structure copies. */
+    isRule: boolean;
     collision: 'new' | 'duplicate' | 'dataOnly' | 'structural' | 'proofOnly';
     /** Existing and imported drawings differ only in their recorded proof. */
     proofDiffers: boolean;
@@ -81,8 +93,9 @@ export interface HrxDrawingPreview {
 
 export interface HrxStructurePreview {
     name: string;
-    rules: string[];
+    rules: StructureRuleRef[];
     action: 'add' | 'replace' | 'keep';
+    error?: string;
 }
 
 export interface HrxImportPlan {
@@ -105,19 +118,24 @@ export interface HrxPlanValidation {
     hasErrors: boolean;
     sortErrors: string[];
     drawingErrors: string[];
+    structureErrors: string[];
     generalErrors: string[];
 }
 
 interface HrxSortRecord {
     name: string;
-    data: Record<string, AttributeType>;
-    deps: Record<string, string>;
-    equations: string[];
+    /** Normal sort definition. */
+    data?: Record<string, AttributeType>;
+    deps?: Record<string, string>;
+    equations?: string[];
+    /** Present when this record is a copy of another sort. */
+    copyOf?: string;
+    remap?: Record<string, string>;
 }
 
 interface HrxStructureRecord {
     name: string;
-    rules: string[];
+    rules: StructureRuleRef[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -225,22 +243,41 @@ function parseSortRecords(text: string): HrxSortRecord[] {
         if (!isRecord(item) || typeof item.name !== 'string' || !item.name.trim()) {
             throw new Error(`Consistency Check Failed: Invalid sort record at index ${index} in sorts.json.`);
         }
+        const name = item.name.trim();
+        if (item.copyOf !== undefined) {
+            if (typeof item.copyOf !== 'string' || !item.copyOf.trim()) {
+                throw new Error(`Consistency Check Failed: Sort '${name}' must name its source sort in 'copyOf'.`);
+            }
+            if (item.data !== undefined || item.deps !== undefined || item.equations !== undefined) {
+                throw new Error(`Consistency Check Failed: Copied sort '${name}' cannot also declare 'data', 'deps', or 'equations'.`);
+            }
+            if (item.remap !== undefined && !isRecord(item.remap)) {
+                throw new Error(`Consistency Check Failed: Sort '${name}' must have an object 'remap' field.`);
+            }
+            let remap: Record<string, string>;
+            try {
+                remap = normalizeSortRemap((item.remap ?? {}) as Record<string, string>);
+            } catch (err) {
+                throw new Error(`Consistency Check Failed: Sort '${name}': ${(err as Error).message}`);
+            }
+            return { name, copyOf: item.copyOf.trim(), remap };
+        }
         // An omitted `data` field means a sort with no data attributes.
         const data = item.data === undefined ? {} : item.data;
         if (!isRecord(data) || !isRecord(item.deps)) {
-            throw new Error(`Consistency Check Failed: Sort '${item.name}' must have an object 'deps' field and, if present, an object 'data' field.`);
+            throw new Error(`Consistency Check Failed: Sort '${name}' must have an object 'deps' field and, if present, an object 'data' field.`);
         }
         for (const [depKey, depSort] of Object.entries(item.deps)) {
             if (typeof depSort !== 'string') {
-                throw new Error(`Consistency Check Failed: Dependency '${depKey}' of sort '${item.name}' must name a sort.`);
+                throw new Error(`Consistency Check Failed: Dependency '${depKey}' of sort '${name}' must name a sort.`);
             }
         }
         const equations = item.equations ?? [];
         if (!Array.isArray(equations) || equations.some(equation => typeof equation !== 'string')) {
-            throw new Error(`Consistency Check Failed: Field 'equations' of sort '${item.name}' must be an array of strings.`);
+            throw new Error(`Consistency Check Failed: Field 'equations' of sort '${name}' must be an array of strings.`);
         }
         return {
-            name: item.name.trim(),
+            name,
             data: data as Record<string, AttributeType>,
             deps: item.deps as Record<string, string>,
             equations: equations as string[]
@@ -273,16 +310,42 @@ function parseStructureRecords(text: string): HrxStructureRecord[] {
             throw new Error(`Consistency Check Failed: Duplicate structure '${name}' in structures.json.`);
         }
         names.add(name);
-        if (!Array.isArray(item.rules) || item.rules.some(rule => typeof rule !== 'string')) {
+        if (!Array.isArray(item.rules)) {
             throw new Error(`Consistency Check Failed: Structure '${name}' must have an array of rule names.`);
         }
-        const rules: string[] = [];
+        const rules: StructureRuleRef[] = [];
+        const seen = new Set<string>();
         for (const rawRule of item.rules) {
-            const rule = rawRule.trim();
-            if (!rule) {
-                throw new Error(`Consistency Check Failed: Structure '${name}' contains an empty rule name.`);
+            let rule: StructureRuleRef;
+            if (typeof rawRule === 'string') {
+                const trimmed = rawRule.trim();
+                if (!trimmed) {
+                    throw new Error(`Consistency Check Failed: Structure '${name}' contains an empty rule name.`);
+                }
+                rule = trimmed;
+            } else if (isRecord(rawRule)) {
+                const extra = Object.keys(rawRule).filter(key => key !== 'copyOf' && key !== 'remap');
+                if (extra.length > 0) {
+                    throw new Error(`Consistency Check Failed: Structure '${name}' contains a rule with unsupported field '${extra[0]}'.`);
+                }
+                if (typeof rawRule.copyOf !== 'string' || !rawRule.copyOf.trim()) {
+                    throw new Error(`Consistency Check Failed: Structure '${name}' contains a rule copy without a source rule name.`);
+                }
+                let remap: Record<string, string>;
+                try {
+                    remap = normalizeSortRemap((rawRule.remap ?? {}) as Record<string, string>);
+                } catch (err) {
+                    throw new Error(`Consistency Check Failed: Structure '${name}': ${(err as Error).message}`);
+                }
+                rule = remap === undefined || Object.keys(remap).length === 0
+                    ? rawRule.copyOf.trim()
+                    : { copyOf: rawRule.copyOf.trim(), remap };
+            } else {
+                throw new Error(`Consistency Check Failed: Structure '${name}' must have an array of rule names.`);
             }
-            if (!rules.includes(rule)) {
+            const key = structureRuleRefKey(rule);
+            if (!seen.has(key)) {
+                seen.add(key);
                 rules.push(rule);
             }
         }
@@ -323,7 +386,119 @@ function firstPlanError(plan: HrxImportPlan, validation: HrxPlanValidation): str
         plan.drawings.find(row => !!row.error)?.error ||
         validation.sortErrors.find(Boolean) ||
         validation.drawingErrors.find(Boolean) ||
+        validation.structureErrors.find(Boolean) ||
         'Consistency Check Failed: Invalid HRX archive.';
+}
+
+interface ResolvedSortRecord {
+    name: string;
+    deps: Record<string, string>;
+    data: Record<string, AttributeType>;
+    equations: string[];
+    /** Immediate copy source, when this record is a copy. */
+    sourceSort?: string;
+    copyOf?: string;
+    remap?: Record<string, string>;
+}
+
+/**
+ * Resolve copy records against the archive and the workspace. Normal records
+ * are returned as-is; a copy inherits its source's definition with dependency
+ * sort names remapped.
+ */
+function resolveSortRecords(
+    records: HrxSortRecord[],
+    sortStore: SortStore
+): { resolved: Map<string, ResolvedSortRecord>; errors: Map<string, string> } {
+    const recordByName = new Map(records.map(record => [record.name, record]));
+    const resolved = new Map<string, ResolvedSortRecord>();
+    const errors = new Map<string, string>();
+    const resolving = new Set<string>();
+
+    const resolve = (name: string): ResolvedSortRecord | null => {
+        const cached = resolved.get(name);
+        if (cached) return cached;
+        if (errors.has(name)) return null;
+        const record = recordByName.get(name);
+        if (!record) return null;
+        if (resolving.has(name)) {
+            errors.set(name, `Consistency Check Failed: Cyclic sort copy involving '${name}'.`);
+            return null;
+        }
+        resolving.add(name);
+        try {
+            if (!record.copyOf) {
+                const result: ResolvedSortRecord = {
+                    name,
+                    deps: record.deps ?? {},
+                    data: record.data ?? {},
+                    equations: record.equations ?? []
+                };
+                resolved.set(name, result);
+                return result;
+            }
+
+            let source: ResolvedSortRecord | null = null;
+            if (recordByName.has(record.copyOf)) {
+                source = resolve(record.copyOf);
+                if (!source) {
+                    throw new Error(
+                        errors.get(record.copyOf) ??
+                        `Consistency Check Failed: Cannot resolve copy source '${record.copyOf}' for sort '${name}'.`
+                    );
+                }
+            } else {
+                const definition = sortStore.getSort(record.copyOf);
+                if (!definition) {
+                    throw new Error(`Consistency Check Failed: Cannot copy unknown sort '${record.copyOf}' for sort '${name}'.`);
+                }
+                source = {
+                    name: record.copyOf,
+                    deps: definition.dependencies,
+                    data: definition.attributes,
+                    equations: definition.equations.map(equation => equation.raw)
+                };
+            }
+
+            const remap = normalizeSortRemap(record.remap ?? {});
+            const dependencySorts = new Set(Object.values(source.deps));
+            for (const key of Object.keys(remap)) {
+                if (!dependencySorts.has(key)) {
+                    throw new Error(`Consistency Check Failed: Remap key '${key}' is not a dependency sort of '${record.copyOf}'.`);
+                }
+            }
+            for (const target of Object.values(remap)) {
+                if (!sortStore.getSort(target) && !recordByName.has(target)) {
+                    throw new Error(`Consistency Check Failed: Remap target sort '${target}' is not available.`);
+                }
+            }
+            const deps: Record<string, string> = {};
+            for (const [key, depSort] of Object.entries(source.deps)) {
+                deps[key] = remap[depSort] ?? depSort;
+            }
+            const result: ResolvedSortRecord = {
+                name,
+                deps,
+                data: source.data,
+                equations: source.equations,
+                sourceSort: record.copyOf,
+                copyOf: record.copyOf,
+                remap
+            };
+            resolved.set(name, result);
+            return result;
+        } catch (err) {
+            errors.set(name, (err as Error).message);
+            return null;
+        } finally {
+            resolving.delete(name);
+        }
+    };
+
+    for (const record of records) {
+        resolve(record.name);
+    }
+    return { resolved, errors };
 }
 
 /**
@@ -368,13 +543,22 @@ export function analyseHrxArchive(
         modulesAdded.push(name);
     }
 
+    const recordByName = new Map(sortRecords.map(record => [record.name, record]));
+    const { resolved: resolvedSorts, errors: sortResolutionErrors } = resolveSortRecords(sortRecords, sortStore);
     const importedNames = new Set(sortRecords.map(record => record.name));
     const orderedRecords = topologicalOrder(
         importedNames,
-        name => sortRecords.find(record => record.name === name)?.deps
-            ? Object.values(sortRecords.find(record => record.name === name)!.deps)
-            : []
-    ).map(name => sortRecords.find(record => record.name === name)!);
+        name => {
+            const resolved = resolvedSorts.get(name);
+            const record = recordByName.get(name);
+            const deps = resolved
+                ? Object.values(resolved.deps)
+                : record?.deps
+                    ? Object.values(record.deps)
+                    : [];
+            return resolved?.sourceSort ? [resolved.sourceSort, ...deps] : deps;
+        }
+    ).map(name => recordByName.get(name)!);
 
     const sortConflictMessage = (name: string): string =>
         `Consistency Check Failed: Sort '${name}' already exists with different dependencies, data fields, or equations.`;
@@ -383,8 +567,11 @@ export function analyseHrxArchive(
 
     const sorts: HrxSortPreview[] = [];
     for (const record of orderedRecords) {
-        const body = importedSortSources.get(record.name);
+        const resolved = resolvedSorts.get(record.name);
+        const body = record.copyOf ? undefined : importedSortSources.get(record.name);
         const existing = sortStore.getSort(record.name);
+        const deps = resolved ? Object.values(resolved.deps) : (record.deps ? Object.values(record.deps) : []);
+        const equations = resolved?.equations ?? record.equations ?? [];
         const row: HrxSortPreview = {
             name: record.name,
             kind: existing ? 'existing' : 'new',
@@ -393,29 +580,59 @@ export function analyseHrxArchive(
             replaceDrawFunctions: false,
             equationsEqual: false,
             drawFunctionsEqual: false,
-            deps: Object.values(record.deps),
-            equations: record.equations,
-            weakerEquations: false
+            deps: resolved?.sourceSort ? [resolved.sourceSort, ...deps] : deps,
+            equations,
+            weakerEquations: false,
+            ...(record.copyOf
+                ? { copyOf: record.copyOf, remap: { ...(record.remap ?? {}) } }
+                : {})
         };
+
+        const resolutionError = sortResolutionErrors.get(record.name);
+        if (resolutionError) {
+            row.error = resolutionError;
+        }
 
         // A sort may be declared without a drawing JS section; it simply has
         // no draw source to import or replace.
         if (body !== undefined) {
-            row.error = moduleProblem(body, modules);
+            row.error = row.error ?? moduleProblem(body, modules);
         }
 
         if (existing) {
             row.existingEquations = existing.equations.map(equation => equation.raw);
-            row.drawFunctionsEqual = body === undefined || sortStore.getSortSource(record.name)?.drawBody === body;
-            if (stable(existing.dependencies) !== stable(record.deps) ||
-                stable(existing.attributes) !== stable(record.data)) {
+            row.drawFunctionsEqual = record.copyOf
+                ? true
+                : body === undefined || sortStore.getSortSource(record.name)?.drawBody === body;
+            if (record.copyOf) {
+                if (!resolved) {
+                    // The resolution error above is the actionable message.
+                } else if (stable(existing.dependencies) !== stable(resolved.deps) ||
+                    stable(existing.attributes) !== stable(resolved.data)) {
+                    row.error = row.error ?? sortConflictMessage(record.name);
+                } else {
+                    try {
+                        const existingClasses = equationClasses(
+                            canonicalizePaths(existing.equations.map(equation => equation.paths))
+                        );
+                        const importedClasses = equationClasses(parseEquationPaths(resolved.equations, record.name));
+                        row.equationsEqual = classesEqual(existingClasses, importedClasses);
+                        if (!row.equationsEqual) {
+                            row.error = row.error ?? sortConflictMessage(record.name);
+                        }
+                    } catch (err) {
+                        row.error = row.error ?? (err as Error).message;
+                    }
+                }
+            } else if (stable(existing.dependencies) !== stable(record.deps ?? {}) ||
+                stable(existing.attributes) !== stable(record.data ?? {})) {
                 row.error = row.error ?? sortConflictMessage(record.name);
             } else {
                 try {
                     const existingClasses = equationClasses(
                         canonicalizePaths(existing.equations.map(equation => equation.paths))
                     );
-                    const importedClasses = equationClasses(parseEquationPaths(record.equations, record.name));
+                    const importedClasses = equationClasses(parseEquationPaths(record.equations ?? [], record.name));
                     row.equationsEqual = classesEqual(existingClasses, importedClasses);
                     if (!row.equationsEqual) {
                         if (!classesAreWeaker(importedClasses, existingClasses)) {
@@ -423,7 +640,7 @@ export function analyseHrxArchive(
                         } else {
                             row.weakerEquations = true;
                             if (options.resolveSortEquationConflict) {
-                                if (!options.resolveSortEquationConflict(record.name, row.existingEquations, record.equations)) {
+                                if (!options.resolveSortEquationConflict(record.name, row.existingEquations, record.equations ?? [])) {
                                     row.error = row.error ?? cancelledMessage(record.name);
                                 }
                             } else if (!uiMode) {
@@ -437,7 +654,7 @@ export function analyseHrxArchive(
             }
         } else {
             try {
-                parseEquationPaths(record.equations, record.name);
+                parseEquationPaths(equations, record.name);
             } catch (err) {
                 row.error = row.error ?? (err as Error).message;
             }
@@ -489,6 +706,7 @@ export function analyseHrxArchive(
                 decision,
                 renameTo: inspected.suggestedName,
                 sortNames: inspected.built.artefacts.map(artefact => artefact.sortName),
+                isRule: inspected.built.isRule,
                 collision: inspected.collision,
                 proofDiffers: inspected.proofDiffers,
                 traceDiffers: inspected.traceDiffers,
@@ -504,6 +722,7 @@ export function analyseHrxArchive(
                 decision: drawingStore.getDrawing(rawName) ? 'skip' : 'add',
                 renameTo: rawName,
                 sortNames: [],
+                isRule: false,
                 collision: 'new',
                 proofDiffers: false,
                 traceDiffers: false,
@@ -518,10 +737,13 @@ export function analyseHrxArchive(
         const existing = drawingStore.getStructure(record.name);
         const sameRules = !!existing &&
             existing.rules.length === record.rules.length &&
-            existing.rules.every((rule, index) => rule === record.rules[index]);
+            existing.rules.every((rule, index) =>
+                structureRuleRefKey(rule) === structureRuleRefKey(record.rules[index]));
         return {
             name: record.name,
-            rules: [...record.rules],
+            rules: record.rules.map(rule => typeof rule === 'string'
+                ? rule
+                : { copyOf: rule.copyOf, remap: { ...rule.remap } }),
             action: !existing ? 'add' : sameRules ? 'keep' : 'replace'
         };
     });
@@ -540,6 +762,7 @@ export function validateHrxPlan(
 ): HrxPlanValidation {
     const sortErrors = plan.sorts.map(() => '');
     const drawingErrors = plan.drawings.map(() => '');
+    const structureErrors = plan.structures.map(() => '');
 
     const availableSorts = new Set(sortStore.getSortNames());
     availableSorts.add('Equality');
@@ -590,12 +813,77 @@ export function validateHrxPlan(
         }
     }
 
+    // The rule set a structure copy will see after the plan is applied.
+    const availableDrawings = new Map<string, { sorts: Set<string>; isRule: boolean }>();
+    for (const entry of drawingStore.getAllDrawings()) {
+        availableDrawings.set(entry.name, {
+            sorts: new Set(entry.drawing.getArtefacts().map(artefact => artefact.sortName)),
+            isRule: entry.drawing.isRule
+        });
+    }
+    for (const row of plan.drawings) {
+        if (row.error) continue;
+        if (row.decision === 'skip') {
+            if (row.kind === 'new') availableDrawings.delete(row.name);
+            continue;
+        }
+        const target = row.decision === 'rename'
+            ? row.renameTo.trim()
+            : row.decision === 'replace'
+                ? row.requestedName
+                : row.name;
+        if (target) {
+            availableDrawings.set(target, {
+                sorts: new Set(row.sortNames),
+                isRule: row.isRule
+            });
+        }
+    }
+
+    for (const [index, structure] of plan.structures.entries()) {
+        if (structure.action === 'keep') continue;
+        for (const ruleRef of structure.rules) {
+            if (typeof ruleRef === 'string') continue;
+            const source = availableDrawings.get(ruleRef.copyOf);
+            if (!source) {
+                structureErrors[index] = `Rule copy source '${ruleRef.copyOf}' is not available; choose Add for it.`;
+                break;
+            }
+            if (!source.isRule) {
+                structureErrors[index] = `Rule copy source '${ruleRef.copyOf}' is not a rule.`;
+                break;
+            }
+            for (const [from, to] of Object.entries(ruleRef.remap)) {
+                if (from === 'Equality' || to === 'Equality') {
+                    structureErrors[index] = 'The built-in Equality sort cannot be remapped.';
+                    break;
+                }
+                if (!source.sorts.has(from)) {
+                    structureErrors[index] = `Rule '${ruleRef.copyOf}' does not use sort '${from}'.`;
+                    break;
+                }
+                if (!availableSorts.has(to)) {
+                    structureErrors[index] = `Remap target sort '${to}' is not available; choose Add for it.`;
+                    break;
+                }
+            }
+            if (structureErrors[index]) break;
+        }
+    }
+
     const hasErrors = plan.errors.length > 0 ||
         plan.sorts.some(row => !!row.error) ||
         plan.drawings.some(row => !!row.error) ||
         sortErrors.some(Boolean) ||
-        drawingErrors.some(Boolean);
-    return { hasErrors, sortErrors, drawingErrors, generalErrors: plan.errors };
+        drawingErrors.some(Boolean) ||
+        structureErrors.some(Boolean);
+    return {
+        hasErrors,
+        sortErrors,
+        drawingErrors,
+        structureErrors,
+        generalErrors: plan.errors
+    };
 }
 
 /**
@@ -621,15 +909,6 @@ export function applyHrxImportPlan(
     const structuresAdded: string[] = [];
     const structuresReplaced: string[] = [];
     const structuresKept: string[] = [];
-    const structuresJson = sections.get('structures.json');
-    if (structuresJson !== undefined) {
-        for (const record of parseStructureRecords(structuresJson)) {
-            const action = drawingStore.setStructure(record.name, record.rules);
-            if (action === 'added') structuresAdded.push(record.name);
-            else if (action === 'replaced') structuresReplaced.push(record.name);
-            else structuresKept.push(record.name);
-        }
-    }
 
     for (const name of plan.modulesAdded) {
         const source = sections.get(`js/${name}.js`);
@@ -650,13 +929,18 @@ export function applyHrxImportPlan(
     for (const name of order) {
         const row = plan.sorts.find(entry => entry.name === name)!;
         const record = recordByName.get(name)!;
-        const body = sortSources.get(name);
+        const body = record.copyOf ? undefined : sortSources.get(name);
         if (row.kind === 'new') {
             if (row.decision !== 'add') continue;
+            if (record.copyOf) {
+                sortStore.newSortCopy(name, record.copyOf, record.remap ?? {});
+                sortsAdded.push(name);
+                continue;
+            }
             sortStore.newSort(
                 name,
-                record.deps,
-                record.data,
+                record.deps ?? {},
+                record.data ?? {},
                 body === undefined ? () => null : compileDrawFunction(body, api),
                 undefined,
                 row.equations
@@ -704,6 +988,18 @@ export function applyHrxImportPlan(
         });
         drawings.push({ name: result.name, requestedName: row.requestedName, action: result.action });
     });
+
+    // Structures are applied last: a remapped rule copy must be able to see
+    // both the imported source drawing and its remapped target sorts.
+    const structuresJson = sections.get('structures.json');
+    if (structuresJson !== undefined) {
+        for (const record of parseStructureRecords(structuresJson)) {
+            const action = drawingStore.setStructure(record.name, record.rules);
+            if (action === 'added') structuresAdded.push(record.name);
+            else if (action === 'replaced') structuresReplaced.push(record.name);
+            else structuresKept.push(record.name);
+        }
+    }
 
     return {
         sortsAdded,

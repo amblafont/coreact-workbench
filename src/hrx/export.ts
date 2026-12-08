@@ -10,7 +10,25 @@ import { collectModuleClosure } from './moduleRuntime';
  * transitively through `//!Require` directives.
  */
 export function exportHrx(names: string[], sortStore: SortStore, drawingStore: DrawingStore): string {
-    const drawingsJson = drawingStore.exportDrawingsJSON(names);
+    // Explicitly declared structure rule copies are virtual, but their source
+    // drawings must travel with the archive so the shorthand can be resolved.
+    const structures = drawingStore.getStructures();
+    const exportNames = [...names];
+    const seenNames = new Set(exportNames);
+    for (const structure of structures) {
+        for (const ruleRef of structure.rules) {
+            if (typeof ruleRef === 'string') continue;
+            if (!drawingStore.getDrawing(ruleRef.copyOf)) {
+                throw new Error(`Consistency Check Failed: Rule copy source '${ruleRef.copyOf}' does not exist.`);
+            }
+            if (!seenNames.has(ruleRef.copyOf)) {
+                seenNames.add(ruleRef.copyOf);
+                exportNames.push(ruleRef.copyOf);
+            }
+        }
+    }
+
+    const drawingsJson = drawingStore.exportDrawingsJSON(exportNames);
     const parsed = JSON.parse(drawingsJson) as { drawings: Array<{ artefacts: Array<{ sortName: string }> }> };
 
     const neededSorts = new Set<string>();
@@ -21,6 +39,11 @@ export function exportHrx(names: string[], sortStore: SortStore, drawingStore: D
             throw new Error(`Consistency Check Failed: Cannot export unknown sort '${name}'.`);
         }
         neededSorts.add(name);
+        // A copy's source must be reconstructible even when the copy remapped
+        // away all of its dependencies.
+        if (def.copyOf) {
+            visitSort(def.copyOf.source);
+        }
         for (const depSort of Object.values(def.dependencies)) {
             visitSort(depSort);
         }
@@ -30,13 +53,29 @@ export function exportHrx(names: string[], sortStore: SortStore, drawingStore: D
             visitSort(artefact.sortName);
         }
     }
+    for (const structure of structures) {
+        for (const ruleRef of structure.rules) {
+            if (typeof ruleRef === 'string') continue;
+            for (const target of Object.values(ruleRef.remap)) {
+                visitSort(target);
+            }
+        }
+    }
 
     const sortNames = sortStore.getSortNames().filter(name => neededSorts.has(name));
-    const sortRecords: Array<{ name: string; data: unknown; deps: Record<string, string>; equations: string[] }> = [];
+    const sortRecords: Array<Record<string, unknown>> = [];
     const sortBodies = new Map<string, string>();
 
     for (const name of sortNames) {
         const def = sortStore.getSort(name)!;
+        if (def.copyOf) {
+            sortRecords.push({
+                name,
+                copyOf: def.copyOf.source,
+                remap: def.copyOf.remap
+            });
+            continue;
+        }
         const source = sortStore.getSortSource(name);
         sortRecords.push({
             name,
@@ -70,7 +109,6 @@ export function exportHrx(names: string[], sortStore: SortStore, drawingStore: D
         sections.set(`js/${name}.js`, `${module.source.replace(/\s+$/, '')}\n`);
     }
 
-    const structures = drawingStore.getStructures();
     if (structures.length > 0) {
         sections.set('structures.json', `${JSON.stringify(structures, null, 2)}\n`);
     }

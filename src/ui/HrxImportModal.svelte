@@ -1,7 +1,7 @@
 <script lang="ts">
     import { ui, sortStore, drawingStore, applyHrxImport, cancelHrxImport } from './store.svelte.ts';
     import { validateHrxPlan } from '../hrx/load';
-    import type { HrxSortPreview, HrxDrawingPreview } from '../hrx/load';
+    import type { HrxSortPreview, HrxDrawingPreview, HrxStructurePreview } from '../hrx/load';
 
     interface Indexed<T> {
         row: T;
@@ -27,6 +27,7 @@
     ));
     let newDrawings = $derived(plan ? indexed(plan.drawings).filter(entry => entry.row.kind === 'new') : []);
     let changedStructures = $derived(plan ? plan.structures.filter(row => row.action !== 'keep') : []);
+    let allStructures = $derived(plan ? indexed(plan.structures) : []);
     let hasAnyRows = $derived(!!plan && (
         plan.sorts.length > 0 ||
         plan.drawings.length > 0 ||
@@ -45,6 +46,22 @@
 
     function drawingIssue(entry: Indexed<HrxDrawingPreview>): string {
         return entry.row.error ?? validation?.drawingErrors[entry.index] ?? '';
+    }
+
+    function structureIssue(entry: Indexed<HrxStructurePreview>): string {
+        return entry.row.error ?? validation?.structureErrors[entry.index] ?? '';
+    }
+
+    function structureRuleLabel(rule: unknown): string {
+        if (typeof rule === 'string') return rule;
+        if (rule && typeof rule === 'object' && 'copyOf' in rule) {
+            const copy = rule as { copyOf: string; remap: Record<string, string> };
+            const remap = Object.entries(copy.remap)
+                .map(([from, to]) => `${from}→${to}`)
+                .join(', ');
+            return `${copy.copyOf}${remap ? ` [${remap}]` : ''}`;
+        }
+        return String(rule);
     }
 
     function equationList(equations: string[] | undefined): string {
@@ -97,23 +114,30 @@
                     <div class="hrx-empty hrx-empty-all">Nothing to import.</div>
                 {/if}
 
-                {#if plan.structures.length > 0}
+                {#if allStructures.length > 0}
                     <section class="hrx-group">
-                        <h4 class="hrx-group-title">Algebraic structures ({plan.structures.length})</h4>
-                        {#each plan.structures as structure (structure.name)}
-                            <div class="hrx-row">
+                        <h4 class="hrx-group-title">Algebraic structures ({allStructures.length})</h4>
+                        {#each allStructures as entry (entry.row.name)}
+                            {@const issue = structureIssue(entry)}
+                            <div class="hrx-row" class:error={!!issue}>
                                 <div class="hrx-row-main">
-                                    <span class="hrx-name">{structure.name}</span>
+                                    <span class="hrx-name">{entry.row.name}</span>
                                     <span class="hrx-hint">
-                                        {#if structure.action === 'keep'}
+                                        {#if entry.row.action === 'keep'}
                                             Already in the workspace
-                                        {:else if structure.action === 'replace'}
-                                            Replace · {structure.rules.length} axiom(s)
+                                        {:else if entry.row.action === 'replace'}
+                                            Replace · {entry.row.rules.length} axiom(s)
                                         {:else}
-                                            Add · {structure.rules.length} axiom(s)
+                                            Add · {entry.row.rules.length} axiom(s)
                                         {/if}
                                     </span>
                                 </div>
+                                {#if entry.row.rules.some(rule => typeof rule !== 'string')}
+                                    <div class="hrx-compact">
+                                        {entry.row.rules.map(structureRuleLabel).join(', ')}
+                                    </div>
+                                {/if}
+                                {#if issue}<div class="hrx-error">{issue}</div>{/if}
                             </div>
                         {/each}
                     </section>

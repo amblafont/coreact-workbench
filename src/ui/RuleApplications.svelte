@@ -89,7 +89,13 @@
 </script>
 
 {#snippet ruleTitle(entry: RuleAppEntry)}
-    {entry.name}
+    {entry.displayName ?? entry.name}
+    {#if entry.copyOf}
+        <span
+            class="copy-badge"
+            title={`Remapped copy of '${entry.copyOf.source}': ${Object.entries(entry.copyOf.remap).map(([from, to]) => `${from} → ${to}`).join(', ')}`}
+        >Copy</span>
+    {/if}
     {#if entry.isFirstOrder}
         <span class="first-order-badge" title="First-order rule: root layer has only one child">1<sup>st</sup>-Order</span>
     {:else}

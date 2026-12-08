@@ -25,6 +25,7 @@ import {
     type DrawingStoreEntry,
     type SavedDrawing,
     type DrawingStoreSnapshotEntry,
+    type RuleInstanceRef,
     type RuleApplication,
     type MatchOptions,
     type DataAttributeValue,
@@ -1236,6 +1237,13 @@ export function selectedStructureRuleNames(): Set<string> | null {
     return drawingStore.getStructureRuleNames(name, sortStore);
 }
 
+/** Rule instances available for the selected structure, or null when unrestricted. */
+export function selectedStructureRuleInstances(): Map<string, RuleInstanceRef> | null {
+    const name = ui.selectedStructure;
+    if (!name || !drawingStore.getStructure(name)) return null;
+    return drawingStore.getStructureRuleInstances(name, sortStore);
+}
+
 /** Sorts shown for the selected structure, or null when unrestricted. */
 export function selectedStructureSortNames(): Set<string> | null {
     const name = ui.selectedStructure;
@@ -1321,7 +1329,7 @@ export function openCodeExport(names: string[]): void {
             pushToast('error', 'Error exporting drawings:\nNo drawings found in the store.');
             return;
         }
-        const rocq = exportDrawingsToRocq(drawings, sortStore);
+        const rocq = exportDrawingsToRocq(drawings, sortStore, drawingStore);
         const ruleCount = drawings.filter(d => d.drawing.isRule).length;
         ui.codeExport = { names, ruleCount, rocq };
     } catch (err) {
@@ -2428,11 +2436,37 @@ export function ruleNameMatches(name: string, query: string): boolean {
 
 // Cheap: reads rule names only, never runs the rule matcher.
 export function matchingRuleNames(query: string): string[] {
-    const available = selectedStructureRuleNames();
+    const instances = selectedStructureRuleInstances();
+    if (instances) {
+        const names: string[] = [];
+        const seen = new Set<string>();
+        const push = (name: string): void => {
+            if (!seen.has(name)) {
+                seen.add(name);
+                names.push(name);
+            }
+        };
+        for (const ref of instances.values()) {
+            if (ruleNameMatches(ref.displayName, query) || ruleNameMatches(ref.name, query)) {
+                push(ref.displayName);
+            }
+            const source = drawingStore.getDrawing(ref.sourceName)?.drawing;
+            if (source?.isReversible) {
+                for (const premiseName of reversiblePremiseLayerNames(source)) {
+                    const virtualDisplayName = reverseRuleEntryName(ref.displayName, premiseName);
+                    const virtualName = reverseRuleEntryName(ref.name, premiseName);
+                    if (ruleNameMatches(virtualDisplayName, query) || ruleNameMatches(virtualName, query)) {
+                        push(virtualDisplayName);
+                    }
+                }
+            }
+        }
+        return names;
+    }
+
     const names: string[] = [];
     for (const entry of drawingStore.getAllDrawings()) {
         if (!entry.drawing.isRule) continue;
-        if (available && !available.has(entry.name)) continue;
         if (ruleNameMatches(entry.name, query)) {
             names.push(entry.name);
         }
@@ -2464,7 +2498,12 @@ export const RULE_APPLICATION_GROUP_THRESHOLD = 10;
 export const RULE_APPLICATION_PREVIEW_LIMIT = RULE_APPLICATION_GROUP_THRESHOLD + 1;
 
 export interface RuleAppEntry {
+    /** Internal deterministic name used for matching and proof traces. */
     name: string;
+    /** Name shown in the panel; the source rule name for a virtual copy. */
+    displayName: string;
+    /** Set when this entry is a remapped copy of a stored rule. */
+    copyOf?: { source: string; remap: Record<string, string> };
     drawing: Drawing;
     isFirstOrder: boolean;
     isEqualityRule: boolean;
@@ -2527,14 +2566,16 @@ export function computeRuleMatches(
         flexible: ui.filterFlexibleMatches,
         mustInvolve: [...ui.ruleFilterArtefacts]
     };
-    const available = selectedStructureRuleNames();
+    const instances = selectedStructureRuleInstances();
     const entries: RuleAppEntry[] = [];
 
     const matchEntry = (
         name: string,
+        displayName: string,
         ruleDrawing: Drawing,
         isFirstOrder: boolean,
-        reverseOf?: { ruleName: string; premiseName: string }
+        reverseOf?: { ruleName: string; premiseName: string },
+        copyOf?: { source: string; remap: Record<string, string> }
     ): void => {
         let applications: RuleApplication[];
         const requestedLimit = limitForRule?.(name);
@@ -2553,6 +2594,8 @@ export function computeRuleMatches(
 
         entries.push({
             name,
+            displayName,
+            copyOf,
             drawing: ruleDrawing,
             isFirstOrder,
             isEqualityRule: isFirstOrder && isEqualityRule(ruleDrawing),
@@ -2566,32 +2609,75 @@ export function computeRuleMatches(
         });
     };
 
+    // Reverse rules are generated on demand from a reversible second-order
+    // rule's premises, matched and applied exactly like a stored first-order
+    // rule, but never persisted as their own drawing.
+    const matchReverseRules = (
+        name: string,
+        displayName: string,
+        ruleDrawing: Drawing,
+        copyOf?: { source: string; remap: Record<string, string> }
+    ): void => {
+        if (!ruleDrawing.isReversible) return;
+        let reverseResults: ReturnType<typeof generateFirstOrderReverseRules>;
+        try {
+            reverseResults = generateFirstOrderReverseRules(ruleDrawing);
+        } catch {
+            return;
+        }
+        for (const result of reverseResults) {
+            const virtualName = reverseRuleEntryName(name, result.premiseName);
+            const virtualDisplayName = reverseRuleEntryName(displayName, result.premiseName);
+            if (includeRule && !includeRule(virtualName) && !includeRule(virtualDisplayName)) continue;
+            matchEntry(
+                virtualName,
+                virtualDisplayName,
+                result.drawing,
+                true,
+                { ruleName: name, premiseName: result.premiseName },
+                copyOf
+            );
+        }
+    };
+
+    if (instances) {
+        for (const ref of instances.values()) {
+            let ruleDrawing: Drawing | undefined;
+            try {
+                ruleDrawing = drawingStore.instantiateRule(ref, sortStore);
+            } catch {
+                continue;
+            }
+            if (!ruleDrawing?.isRule) continue;
+            const copyOf = ref.remap
+                ? { source: ref.sourceName, remap: { ...ref.remap } }
+                : undefined;
+            // A name filter may target the base rule or one of its virtual
+            // reverse rules; `matchReverseRules` checks the reverse names.
+            if (!includeRule || includeRule(ref.name) || includeRule(ref.displayName)) {
+                matchEntry(
+                    ref.name,
+                    ref.displayName,
+                    ruleDrawing,
+                    drawingStore.checkIsFirstOrder(ruleDrawing),
+                    undefined,
+                    copyOf
+                );
+            }
+            matchReverseRules(ref.name, ref.displayName, ruleDrawing, copyOf);
+        }
+        return entries;
+    }
+
     for (const entry of drawingStore.getAllDrawings()) {
         const ruleDrawing = entry.drawing;
         if (!ruleDrawing.isRule) continue;
-        if (available && !available.has(entry.name)) continue;
         const isFirstOrder = drawingStore.checkIsFirstOrder(ruleDrawing);
 
         if (!includeRule || includeRule(entry.name)) {
-            matchEntry(entry.name, ruleDrawing, isFirstOrder);
+            matchEntry(entry.name, entry.name, ruleDrawing, isFirstOrder);
         }
-
-        // Reverse rules are generated on demand from a reversible second-order
-        // rule's premises, matched and applied exactly like a stored
-        // first-order rule, but never persisted as their own drawing.
-        if (ruleDrawing.isReversible) {
-            let reverseResults: ReturnType<typeof generateFirstOrderReverseRules>;
-            try {
-                reverseResults = generateFirstOrderReverseRules(ruleDrawing);
-            } catch {
-                reverseResults = [];
-            }
-            for (const result of reverseResults) {
-                const virtualName = reverseRuleEntryName(entry.name, result.premiseName);
-                if (includeRule && !includeRule(virtualName)) continue;
-                matchEntry(virtualName, result.drawing, true, { ruleName: entry.name, premiseName: result.premiseName });
-            }
-        }
+        matchReverseRules(entry.name, entry.name, ruleDrawing);
     }
     return entries;
 }
