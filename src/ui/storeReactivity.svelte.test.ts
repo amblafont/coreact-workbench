@@ -11,7 +11,7 @@ describe('drawing-store reactivity (live-drawing field updates)', () => {
 
     it('markAsRule propagates to a $derived reading the stored drawing', () => {
         const { rule } = buildComposableEdgesRule();
-        store.addDrawing('R', rule);
+        store.addDrawing('R', rule, 'category');
         let isRule = $derived(store.getDrawing('R')?.drawing.isRule);
         const read = () => isRule;
         expect(read()).toBe(true);
@@ -25,7 +25,7 @@ describe('drawing-store reactivity (live-drawing field updates)', () => {
 
     it('setDrawingProved propagates to a $derived reading the stored drawing', () => {
         const { rule } = buildComposableEdgesRule();
-        store.addDrawing('D', rule);
+        store.addDrawing('D', rule, 'category');
         let proved = $derived(store.getDrawing('D')?.proved);
         const read = () => proved;
         expect(read()).toBe(false);
@@ -39,7 +39,7 @@ describe('drawing-store reactivity (live-drawing field updates)', () => {
 
     it('setDrawingParent propagates to a $derived reading the stored drawing', () => {
         const { rule } = buildComposableEdgesRule();
-        store.addDrawing('C', rule);
+        store.addDrawing('C', rule, 'category');
         let parentName = $derived(store.getDrawing('C')?.parentName);
         const read = () => parentName;
         expect(read()).toBeUndefined();
@@ -51,8 +51,8 @@ describe('drawing-store reactivity (live-drawing field updates)', () => {
     it('renameDrawing propagates the updated parentName to children in a $derived', () => {
         const parentDraw = buildComposableEdgesRule().rule;
         const childDraw = buildComposableEdgesRule().rule;
-        store.addDrawing('ParentDrawing', parentDraw);
-        store.addDrawing('ChildDrawing', childDraw);
+        store.addDrawing('ParentDrawing', parentDraw, 'category');
+        store.addDrawing('ChildDrawing', childDraw, 'category');
         store.setDrawingParent('ChildDrawing', 'ParentDrawing');
 
         let parentName = $derived(store.getDrawing('ChildDrawing')?.parentName);

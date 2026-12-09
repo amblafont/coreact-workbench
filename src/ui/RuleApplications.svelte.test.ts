@@ -22,14 +22,14 @@ describe('RuleApplications layout', () => {
         makeVertex(rule, 'rv');
         rule.addLayer('conclusion', 'Conclusion', 'root');
         rule.setIsRule(true);
-        drawingStore.addDrawing(name, rule);
+        drawingStore.addDrawing(name, rule, 'category');
     }
 
     function buildHost(vertices: number): void {
         for (let i = 0; i < vertices; i++) {
             makeVertex(getDrawing(), `v${i}`);
         }
-        drawingStore.addDrawing('Host', getDrawing());
+        drawingStore.addDrawing('Host', getDrawing(), 'category');
         setActiveDrawing('Host');
     }
 
@@ -239,10 +239,10 @@ describe('implicit reverse rule entries', () => {
         makeEdge(host, 'g', v1, v2);
         makeEdge(host, 'h', v0, v2);
         const f = host.getArtefacts().find(a => a.data.label === 'f')!;
-        host.newArtefact('isMono', { arrow: f }, {}, 'root');
+        host.newArtefact('category.isMono', { arrow: f }, {}, 'root');
         const dv = makeVertex(host, 'dv');
         makeEdge(host, 'goal-edge', dv, v0, 'goal');
-        drawingStore.addDrawing('Host', host);
+        drawingStore.addDrawing('Host', host, 'category');
         setActiveDrawing('Host');
     }
 
@@ -279,7 +279,7 @@ describe('implicit reverse rule entries', () => {
     });
 
     it('shows a "Reverse" badge and lets the virtual entry be applied', () => {
-        drawingStore.addDrawing('SO', buildSecondOrderRule());
+        drawingStore.addDrawing('SO', buildSecondOrderRule(), 'category');
         setDrawingReversible('SO', true);
         buildReverseHost();
         render();
@@ -293,10 +293,10 @@ describe('implicit reverse rule entries', () => {
             .filter(row => row.querySelector('.rule-app-name')?.textContent?.includes('(reverse)'));
         expect(applyButtons).toHaveLength(1);
 
-        const before = getDrawing().getArtefacts().filter(a => a.sortName === 'Edge').length;
+        const before = getDrawing().getArtefacts().filter(a => a.sortName === 'category.Edge').length;
         applyButtons[0].querySelector<HTMLButtonElement>('.apply-btn')!.click();
         flushSync();
-        const after = getDrawing().getArtefacts().filter(a => a.sortName === 'Edge').length;
+        const after = getDrawing().getArtefacts().filter(a => a.sortName === 'category.Edge').length;
         expect(after).toBe(before + 1);
     });
 });

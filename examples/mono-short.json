@@ -712,7 +712,8 @@
       ],
       "isRule": true,
       "isFirstOrder": true,
-      "parentName": "AddMono"
+      "parentName": "AddMono",
+      "structureName": "category"
     },
     {
       "name": "MonoComp",
@@ -860,7 +861,8 @@
       "isRule": false,
       "isFirstOrder": false,
       "rocqProof": "Lemma MonoComp_rule : forall (a b c : Vertex)(m : Edge a b)(n : Edge b c)(h : Edge a c)(Triangle_2 : Triangle m n h)(isMono_2 : isMono m)(isMono_3 : isMono n), isMono h.\nintros_sigma ().\nassert (Hpremise1 : forall (x : Vertex)(f g : Edge x a)(u : Edge x c)(fm : Triangle f h u)(gm : Triangle g h u), f = g). {\n  intros_sigma ().\n  destruct_sigma (@Comp_rule x a b f m) as fm_2 Triangle_3.\n  destruct_sigma (@Comp_rule x a b g m) as gm_2 Triangle_4.\n  destruct_sigma (@Comp_rule x b c fm_2 n) as fmn Triangle_5.\n  destruct_sigma (@Assoc_rule x a b c f m n fm_2 fmn h u Triangle_3 Triangle_5 Triangle_2 fm) as _.\n  destruct_sigma (@Comp_rule x b c gm_2 n) as gmn Triangle_6.\n  destruct_sigma (@Assoc_rule x a b c g m n gm_2 gmn h u Triangle_4 Triangle_6 Triangle_2 gm) as _.\n  destruct_sigma (@UseMono_rule b c x n fm_2 gm_2 u Triangle_5 Triangle_6 isMono_3) as _.\n  destruct_sigma (@UseMono_rule a b x m f g fm_2 Triangle_3 Triangle_4 isMono_2) as _.\n  exact eq_refl.\n}\ndestruct_sigma (@AddMono_rule a c h Hpremise1) as isMono_5.\nexact isMono_5.\nQed.\n",
-      "proved": false
+      "proved": false,
+      "structureName": "category"
     }
   ]
 }

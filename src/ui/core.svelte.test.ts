@@ -6,7 +6,7 @@ import { newSortStore, makeDrawing } from '../demo/helpers';
 describe('core reactivity ($state)', () => {
     it('artefact.data mutations are tracked by $derived', () => {
         const drawing = makeDrawing();
-        const art = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
+        const art = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
         let label = $derived(art.data.label);
         const read = () => label;
         expect(read()).toBe('v0');
@@ -16,12 +16,12 @@ describe('core reactivity ($state)', () => {
 
     it('artefact.sortName changes are tracked', () => {
         const drawing = makeDrawing();
-        const art = drawing.newArtefact('Vertex', {}, { position: [0, 0] }, 'root');
+        const art = drawing.newArtefact('category.Vertex', {}, { position: [0, 0] }, 'root');
         let name = $derived(art.sortName);
         const read = () => name;
-        expect(read()).toBe('Vertex');
-        art.sortName = 'Edge';
-        expect(read()).toBe('Edge');
+        expect(read()).toBe('category.Vertex');
+        art.sortName = 'category.Edge';
+        expect(read()).toBe('category.Edge');
     });
 
     it('newArtefact (array push) recomputes derived artefact list', () => {
@@ -29,16 +29,16 @@ describe('core reactivity ($state)', () => {
         let count = $derived(drawing.getArtefacts().length);
         const read = () => count;
         expect(read()).toBe(0);
-        drawing.newArtefact('Vertex', {}, { position: [0, 0] }, 'root');
+        drawing.newArtefact('category.Vertex', {}, { position: [0, 0] }, 'root');
         expect(read()).toBe(1);
-        drawing.newArtefact('Vertex', {}, { position: [2, 2] }, 'root');
+        drawing.newArtefact('category.Vertex', {}, { position: [2, 2] }, 'root');
         expect(read()).toBe(2);
     });
 
     it('removeArtefact (array reassign) recomputes derived artefact list', () => {
         const drawing = makeDrawing();
-        const a = drawing.newArtefact('Vertex', {}, { position: [0, 0] }, 'root');
-        const b = drawing.newArtefact('Vertex', {}, { position: [2, 2] }, 'root');
+        const a = drawing.newArtefact('category.Vertex', {}, { position: [0, 0] }, 'root');
+        const b = drawing.newArtefact('category.Vertex', {}, { position: [2, 2] }, 'root');
         let count = $derived(drawing.getArtefacts().length);
         const read = () => count;
         expect(read()).toBe(2);
@@ -87,8 +87,8 @@ describe('core reactivity ($state)', () => {
     it('ruleFlag changes are tracked via the isRule getter', () => {
         const sortStore = newSortStore();
         const rule = new Drawing(sortStore);
-        const vx = rule.newArtefact('Vertex', {}, { position: [0, 0], label: 'x' }, 'root');
-        const vy = rule.newArtefact('Vertex', {}, { position: [1, 0], label: 'y' }, 'root');
+        const vx = rule.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'x' }, 'root');
+        const vy = rule.newArtefact('category.Vertex', {}, { position: [1, 0], label: 'y' }, 'root');
         rule.addLayer('conclusion', 'Conclusion', 'root');
         rule.newEqualityArtefact([vx, vy], 'conclusion');
         let isRule = $derived(rule.isRule);
@@ -105,9 +105,9 @@ describe('core reactivity ($state)', () => {
         let count = $derived(store.getAllDrawings().length);
         const read = () => count;
         expect(read()).toBe(0);
-        store.addDrawing('A', makeDrawing());
+        store.addDrawing('A', makeDrawing(), 'category');
         expect(read()).toBe(1);
-        store.addDrawing('B', makeDrawing());
+        store.addDrawing('B', makeDrawing(), 'category');
         expect(read()).toBe(2);
         store.deleteDrawing('A');
         expect(read()).toBe(1);
@@ -115,7 +115,7 @@ describe('core reactivity ($state)', () => {
 
     it('svgElement assignment does not schedule effects (loop hazard guard)', () => {
         const drawing = makeDrawing();
-        const art = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
+        const art = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
         let labelSeen = $state('');
         const readSeen = () => labelSeen;
         const cleanup = $effect.root(() => {

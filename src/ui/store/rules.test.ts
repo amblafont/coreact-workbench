@@ -71,15 +71,15 @@ describe('active drawing after rule application', () => {
 
     it('mutates the stored active drawing when a rule is applied', () => {
         const { rule } = buildComposableEdgesRule();
-        drawingStore.addDrawing('CompRule', rule);
+        drawingStore.addDrawing('CompRule', rule, 'category');
 
-        const v0 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
-        const v1 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
-        const v2 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v2' }, 'root');
-        getDrawing().newArtefact('Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e1' }, 'root');
-        getDrawing().newArtefact('Edge', { source: v1, target: v2 }, { width: 2, bend: 0, label: 'e2' }, 'root');
+        const v0 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
+        const v1 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
+        const v2 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v2' }, 'root');
+        getDrawing().newArtefact('category.Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e1' }, 'root');
+        getDrawing().newArtefact('category.Edge', { source: v1, target: v2 }, { width: 2, bend: 0, label: 'e2' }, 'root');
 
-        drawingStore.addDrawing('HostDrawing', getDrawing());
+        drawingStore.addDrawing('HostDrawing', getDrawing(), 'category');
         ui.activeDrawingName = 'HostDrawing';
         expect(drawingStore.getDrawing('HostDrawing')?.drawing.getArtefacts().length).toBe(5);
 
@@ -93,15 +93,15 @@ describe('active drawing after rule application', () => {
 
     it('preserves parentName of the active drawing across a rule application', () => {
         const { rule } = buildComposableEdgesRule();
-        drawingStore.addDrawing('CompRule', rule);
+        drawingStore.addDrawing('CompRule', rule, 'category');
 
-        const v0 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
-        const v1 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
-        const v2 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v2' }, 'root');
-        getDrawing().newArtefact('Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e1' }, 'root');
-        getDrawing().newArtefact('Edge', { source: v1, target: v2 }, { width: 2, bend: 0, label: 'e2' }, 'root');
+        const v0 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
+        const v1 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
+        const v2 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v2' }, 'root');
+        getDrawing().newArtefact('category.Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e1' }, 'root');
+        getDrawing().newArtefact('category.Edge', { source: v1, target: v2 }, { width: 2, bend: 0, label: 'e2' }, 'root');
 
-        drawingStore.addDrawing('ChildDrawing', getDrawing());
+        drawingStore.addDrawing('ChildDrawing', getDrawing(), 'category');
         drawingStore.setDrawingParent('ChildDrawing', 'ParentDrawing');
         ui.activeDrawingName = 'ChildDrawing';
 
@@ -116,13 +116,13 @@ describe('active drawing after rule application', () => {
 
     it('mutates the unsaved canvas when no active drawing is set', () => {
         const { rule } = buildComposableEdgesRule();
-        drawingStore.addDrawing('CompRule', rule);
+        drawingStore.addDrawing('CompRule', rule, 'category');
 
-        const v0 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
-        const v1 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
-        const v2 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v2' }, 'root');
-        getDrawing().newArtefact('Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e1' }, 'root');
-        getDrawing().newArtefact('Edge', { source: v1, target: v2 }, { width: 2, bend: 0, label: 'e2' }, 'root');
+        const v0 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
+        const v1 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
+        const v2 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v2' }, 'root');
+        getDrawing().newArtefact('category.Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e1' }, 'root');
+        getDrawing().newArtefact('category.Edge', { source: v1, target: v2 }, { width: 2, bend: 0, label: 'e2' }, 'root');
 
         ui.activeDrawingName = null;
 
@@ -154,15 +154,15 @@ describe('goal solved toast on rule application', () => {
         rule.addLayer('conclusion', 'Conclusion', 'root');
         makeEdge(rule, 'rg', rv1, rv0, 'conclusion');
         rule.setIsRule(true);
-        drawingStore.addDrawing('RevRule', rule);
+        drawingStore.addDrawing('RevRule', rule, 'category');
 
         getDrawing().addLayer('goal', 'Goal', 'root');
-        const hv0 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'hv0' }, 'root');
-        const hv1 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'hv1' }, 'root');
-        getDrawing().newArtefact('Edge', { source: hv0, target: hv1 }, { width: 2, bend: 0, label: 'he1' }, 'root');
-        getDrawing().newArtefact('Edge', { source: hv1, target: hv0 }, { width: 2, bend: 0, label: 'hg' }, 'goal');
+        const hv0 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'hv0' }, 'root');
+        const hv1 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'hv1' }, 'root');
+        getDrawing().newArtefact('category.Edge', { source: hv0, target: hv1 }, { width: 2, bend: 0, label: 'he1' }, 'root');
+        getDrawing().newArtefact('category.Edge', { source: hv1, target: hv0 }, { width: 2, bend: 0, label: 'hg' }, 'goal');
 
-        drawingStore.addDrawing('Statement', getDrawing());
+        drawingStore.addDrawing('Statement', getDrawing(), 'category');
         ui.activeDrawingName = 'Statement';
         expect(getDrawing().checkLayerProvable('goal').provable).toBe(false);
 
@@ -173,18 +173,18 @@ describe('goal solved toast on rule application', () => {
 
     it('does not push a success toast when the goal was already proved', () => {
         const { rule } = buildComposableEdgesRule();
-        drawingStore.addDrawing('CompRule', rule);
+        drawingStore.addDrawing('CompRule', rule, 'category');
 
         getDrawing().addLayer('goal', 'Goal', 'root');
-        const hv0 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'hv0' }, 'root');
-        const hv1 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'hv1' }, 'root');
-        const hv2 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'hv2' }, 'root');
-        getDrawing().newArtefact('Edge', { source: hv0, target: hv1 }, { width: 2, bend: 0, label: 'he1' }, 'root');
-        getDrawing().newArtefact('Edge', { source: hv1, target: hv2 }, { width: 2, bend: 0, label: 'he2' }, 'root');
-        getDrawing().newArtefact('Edge', { source: hv0, target: hv2 }, { width: 2, bend: 0, label: 'he3' }, 'root');
-        getDrawing().newArtefact('Edge', { source: hv0, target: hv2 }, { width: 2, bend: 0, label: 'hg' }, 'goal');
+        const hv0 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'hv0' }, 'root');
+        const hv1 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'hv1' }, 'root');
+        const hv2 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'hv2' }, 'root');
+        getDrawing().newArtefact('category.Edge', { source: hv0, target: hv1 }, { width: 2, bend: 0, label: 'he1' }, 'root');
+        getDrawing().newArtefact('category.Edge', { source: hv1, target: hv2 }, { width: 2, bend: 0, label: 'he2' }, 'root');
+        getDrawing().newArtefact('category.Edge', { source: hv0, target: hv2 }, { width: 2, bend: 0, label: 'he3' }, 'root');
+        getDrawing().newArtefact('category.Edge', { source: hv0, target: hv2 }, { width: 2, bend: 0, label: 'hg' }, 'goal');
 
-        drawingStore.addDrawing('Statement', getDrawing());
+        drawingStore.addDrawing('Statement', getDrawing(), 'category');
         ui.activeDrawingName = 'Statement';
         expect(getDrawing().checkLayerProvable('goal').provable).toBe(true);
 
@@ -195,15 +195,15 @@ describe('goal solved toast on rule application', () => {
 
     it('does not push a success toast when the drawing has no goal', () => {
         const { rule } = buildComposableEdgesRule();
-        drawingStore.addDrawing('CompRule', rule);
+        drawingStore.addDrawing('CompRule', rule, 'category');
 
-        const v0 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
-        const v1 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
-        const v2 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v2' }, 'root');
-        getDrawing().newArtefact('Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'he1' }, 'root');
-        getDrawing().newArtefact('Edge', { source: v1, target: v2 }, { width: 2, bend: 0, label: 'he2' }, 'root');
+        const v0 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
+        const v1 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
+        const v2 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v2' }, 'root');
+        getDrawing().newArtefact('category.Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'he1' }, 'root');
+        getDrawing().newArtefact('category.Edge', { source: v1, target: v2 }, { width: 2, bend: 0, label: 'he2' }, 'root');
 
-        drawingStore.addDrawing('Statement', getDrawing());
+        drawingStore.addDrawing('Statement', getDrawing(), 'category');
         ui.activeDrawingName = 'Statement';
 
         applyRuleAt('CompRule', 0);
@@ -213,15 +213,15 @@ describe('goal solved toast on rule application', () => {
 
     it('clears ruleHoverArtefacts when applying a rule', () => {
         const { rule } = buildComposableEdgesRule();
-        drawingStore.addDrawing('CompRule', rule);
+        drawingStore.addDrawing('CompRule', rule, 'category');
 
-        const v0 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
-        const v1 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
-        const v2 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v2' }, 'root');
-        getDrawing().newArtefact('Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'he1' }, 'root');
-        getDrawing().newArtefact('Edge', { source: v1, target: v2 }, { width: 2, bend: 0, label: 'he2' }, 'root');
+        const v0 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
+        const v1 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
+        const v2 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v2' }, 'root');
+        getDrawing().newArtefact('category.Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'he1' }, 'root');
+        getDrawing().newArtefact('category.Edge', { source: v1, target: v2 }, { width: 2, bend: 0, label: 'he2' }, 'root');
 
-        drawingStore.addDrawing('Statement', getDrawing());
+        drawingStore.addDrawing('Statement', getDrawing(), 'category');
         ui.activeDrawingName = 'Statement';
 
         ui.ruleHoverArtefacts = new Set([v0, v1]);
@@ -240,7 +240,7 @@ describe('auto-apply equality rules', () => {
         const v2 = makeVertex(getDrawing(), 'v2');
         makeEdge(getDrawing(), 'e1', v0, v1);
         makeEdge(getDrawing(), 'e2', v1, v2);
-        drawingStore.addDrawing('Host', getDrawing());
+        drawingStore.addDrawing('Host', getDrawing(), 'category');
         setActiveDrawing('Host');
     }
 
@@ -254,7 +254,7 @@ describe('auto-apply equality rules', () => {
         const v0 = makeVertex(getDrawing(), 'v0');
         const v1 = makeVertex(getDrawing(), 'v1');
         makeEdge(getDrawing(), 'e1', v0, v1);
-        drawingStore.addDrawing('Host', getDrawing());
+        drawingStore.addDrawing('Host', getDrawing(), 'category');
         setActiveDrawing('Host');
     }
 
@@ -269,7 +269,7 @@ describe('auto-apply equality rules', () => {
         makeEdge(getDrawing(), 'h1', v0, v1);
         makeEdge(getDrawing(), 'h2', v3, v2);
         getDrawing().newEqualityArtefact([v1, v3], 'root');
-        drawingStore.addDrawing('Host', getDrawing());
+        drawingStore.addDrawing('Host', getDrawing(), 'category');
         setActiveDrawing('Host');
     }
 
@@ -306,18 +306,18 @@ describe('auto-apply equality rules', () => {
 
     it('is off by default, so a rule application asserts no equality of its own', () => {
         const { rule } = buildComposableEdgesRule();
-        drawingStore.addDrawing('Comp', rule);
+        drawingStore.addDrawing('Comp', rule, 'category');
         buildHostDrawing();
 
         applyRuleAt('Comp', 0);
 
         expect(ui.autoApplyEqualityRules).toBe(false);
-        expect(getDrawing().getArtefacts().filter(a => a.sortName === 'Edge')).toHaveLength(3);
+        expect(getDrawing().getArtefacts().filter(a => a.sortName === 'category.Edge')).toHaveLength(3);
         expect(equalities()).toHaveLength(0);
     });
 
     it('applies every matching equality rule as soon as the box is checked', () => {
-        drawingStore.addDrawing('Eq', buildEqualityOnlyRule());
+        drawingStore.addDrawing('Eq', buildEqualityOnlyRule(), 'category');
         buildHostDrawing();
 
         toggleAutoApplyEqualityRules();
@@ -327,7 +327,7 @@ describe('auto-apply equality rules', () => {
     });
 
     it('only auto-applies equality rules available in the selected structure', () => {
-        drawingStore.addDrawing('Eq', buildEqualityOnlyRule());
+        drawingStore.addDrawing('Eq', buildEqualityOnlyRule(), 'category');
         buildHostDrawing();
         drawingStore.setStructure('NoEquality', []);
 
@@ -348,7 +348,7 @@ describe('auto-apply equality rules', () => {
     });
 
     it('ignores the artefact filter', () => {
-        drawingStore.addDrawing('Eq', buildEqualityOnlyRule());
+        drawingStore.addDrawing('Eq', buildEqualityOnlyRule(), 'category');
         buildHostDrawing();
         const unrelated = makeVertex(getDrawing(), 'unrelated');
         toggleRuleFilterArtefact(unrelated);
@@ -360,7 +360,7 @@ describe('auto-apply equality rules', () => {
     });
 
     it('stops at a fixpoint and does not duplicate the asserted equality', () => {
-        drawingStore.addDrawing('Eq', buildEqualityOnlyRule());
+        drawingStore.addDrawing('Eq', buildEqualityOnlyRule(), 'category');
         buildHostDrawing();
 
         toggleAutoApplyEqualityRules();
@@ -375,7 +375,7 @@ describe('auto-apply equality rules', () => {
         // applications are available, and both have to run within the pass. The
         // two equalities overlap on v1, so the host ends up with a single
         // equality spanning the three vertices.
-        drawingStore.addDrawing('EqEnds', buildEdgeEndpointEqualityRule());
+        drawingStore.addDrawing('EqEnds', buildEdgeEndpointEqualityRule(), 'category');
         buildHostDrawing();
 
         expect(computeRuleApplications().map(e => [e.name, e.applications.length])).toEqual([['EqEnds', 2]]);
@@ -390,20 +390,20 @@ describe('auto-apply equality rules', () => {
     it('applies equality rules after any application of any rule', () => {
         // The flag is set directly here: this test is about the trigger firing
         // on a rule application, not about checking the box.
-        drawingStore.addDrawing('IsMono', buildIsMonoInChildLayerRule());
-        drawingStore.addDrawing('Eq', buildEqualityOnlyRule());
+        drawingStore.addDrawing('IsMono', buildIsMonoInChildLayerRule(), 'category');
+        drawingStore.addDrawing('Eq', buildEqualityOnlyRule(), 'category');
         buildHostDrawing();
         ui.autoApplyEqualityRules = true;
 
         expect(equalities()).toHaveLength(0);
         applyRuleAt('IsMono', 0);
 
-        expect(getDrawing().getArtefacts().filter(a => a.sortName === 'isMono')).toHaveLength(1);
+        expect(getDrawing().getArtefacts().filter(a => a.sortName === 'category.isMono')).toHaveLength(1);
         expect(equalities()).toHaveLength(1);
     });
 
     it('leaves already asserted equalities alone when the box is unchecked again', () => {
-        drawingStore.addDrawing('Eq', buildEqualityOnlyRule());
+        drawingStore.addDrawing('Eq', buildEqualityOnlyRule(), 'category');
         buildHostDrawing();
 
         toggleAutoApplyEqualityRules();
@@ -415,7 +415,7 @@ describe('auto-apply equality rules', () => {
     });
 
     it('reaches a fixpoint even with the no-progress filter disabled', () => {
-        drawingStore.addDrawing('Eq', buildEqualityOnlyRule());
+        drawingStore.addDrawing('Eq', buildEqualityOnlyRule(), 'category');
         buildHostDrawing();
         ui.filterNoProgressMatches = false;
 
@@ -429,7 +429,7 @@ describe('auto-apply equality rules', () => {
         // The second application merges into the equality the first one created,
         // adding no artefact, so the count also guards the pass against treating
         // a merge as a failed application.
-        drawingStore.addDrawing('EqEnds', buildEdgeEndpointEqualityRule());
+        drawingStore.addDrawing('EqEnds', buildEdgeEndpointEqualityRule(), 'category');
         buildHostDrawing();
 
         toggleAutoApplyEqualityRules();
@@ -440,7 +440,7 @@ describe('auto-apply equality rules', () => {
     });
 
     it('uses the singular wording for a single application', () => {
-        drawingStore.addDrawing('Eq', buildNonInjectiveEqualityRule());
+        drawingStore.addDrawing('Eq', buildNonInjectiveEqualityRule(), 'category');
         buildShortHostDrawing();
 
         toggleAutoApplyEqualityRules();
@@ -449,8 +449,8 @@ describe('auto-apply equality rules', () => {
     });
 
     it('reports the pass once when a manual application triggers it', () => {
-        drawingStore.addDrawing('IsMono', buildIsMonoInChildLayerRule());
-        drawingStore.addDrawing('Eq', buildEqualityOnlyRule());
+        drawingStore.addDrawing('IsMono', buildIsMonoInChildLayerRule(), 'category');
+        drawingStore.addDrawing('Eq', buildEqualityOnlyRule(), 'category');
         buildHostDrawing();
         ui.autoApplyEqualityRules = true;
 
@@ -462,7 +462,7 @@ describe('auto-apply equality rules', () => {
     });
 
     it('says nothing when the pass has nothing to apply', () => {
-        drawingStore.addDrawing('Eq', buildEqualityOnlyRule());
+        drawingStore.addDrawing('Eq', buildEqualityOnlyRule(), 'category');
         buildHostDrawing();
         toggleAutoApplyEqualityRules();
         ui.toasts = [];
@@ -475,7 +475,7 @@ describe('auto-apply equality rules', () => {
     });
 
     it('applies a rule that has no injective match, with injective matching on', () => {
-        drawingStore.addDrawing('Eq', buildNonInjectiveEqualityRule());
+        drawingStore.addDrawing('Eq', buildNonInjectiveEqualityRule(), 'category');
         buildShortHostDrawing();
 
         // The panel list follows the checkboxes, so the rule is not shown here.
@@ -487,7 +487,7 @@ describe('auto-apply equality rules', () => {
     });
 
     it('applies a rule that only matches up to provable equality, with flexible matching off', () => {
-        drawingStore.addDrawing('Eq', buildFlexibleEqualityRule());
+        drawingStore.addDrawing('Eq', buildFlexibleEqualityRule(), 'category');
         buildDetourHostDrawing();
 
         expect(computeRuleApplications().map(e => [e.name, e.applications.length])).toEqual([['Eq', 0]]);
@@ -501,11 +501,11 @@ describe('auto-apply equality rules', () => {
     });
 
     it('ignores the solves-the-goal filter', () => {
-        drawingStore.addDrawing('Eq', buildNonInjectiveEqualityRule());
+        drawingStore.addDrawing('Eq', buildNonInjectiveEqualityRule(), 'category');
         buildShortHostDrawing();
         // A goal no application can prove, so the panel hides every match.
         getDrawing().addLayer('goal', 'Goal', 'root');
-        getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'g' }, 'goal');
+        getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'g' }, 'goal');
         ui.filterSolvesGoalMatches = true;
 
         expect(computeRuleApplications().map(e => [e.name, e.applications.length])).toEqual([['Eq', 0]]);
@@ -516,7 +516,7 @@ describe('auto-apply equality rules', () => {
     });
 
     it('does not read the injective and flexible checkboxes', () => {
-        drawingStore.addDrawing('Eq', buildNonInjectiveEqualityRule());
+        drawingStore.addDrawing('Eq', buildNonInjectiveEqualityRule(), 'category');
         buildShortHostDrawing();
         ui.filterInjectiveMatches = false;
         ui.filterFlexibleMatches = true;
@@ -530,7 +530,7 @@ describe('auto-apply equality rules', () => {
     });
 
     it('never auto-applies a rule whose child layer holds more than equalities', () => {
-        drawingStore.addDrawing('ChildEq', buildChildEqRule());
+        drawingStore.addDrawing('ChildEq', buildChildEqRule(), 'category');
         buildHostDrawing();
         const before = getDrawing().getArtefacts().length;
 
@@ -564,7 +564,7 @@ describe('applicable rule grouping', () => {
         for (let i = 0; i < count; i++) {
             makeVertex(getDrawing(), `v${i}`);
         }
-        drawingStore.addDrawing('Host', getDrawing());
+        drawingStore.addDrawing('Host', getDrawing(), 'category');
         setActiveDrawing('Host');
     }
 
@@ -573,7 +573,7 @@ describe('applicable rule grouping', () => {
         makeVertex(rule, 'rv');
         rule.addLayer('conclusion', 'Conclusion', 'root');
         rule.setIsRule(true);
-        drawingStore.addDrawing('Comp', rule);
+        drawingStore.addDrawing('Comp', rule, 'category');
         buildManyVerticesHost(RULE_APPLICATION_GROUP_THRESHOLD + 2);
 
         const collapsed = computeRuleApplications().find(e => e.name === 'Comp');
@@ -604,7 +604,7 @@ describe('applicable rule grouping', () => {
         makeVertex(rule, 'rv');
         rule.addLayer('conclusion', 'Conclusion', 'root');
         rule.setIsRule(true);
-        drawingStore.addDrawing('Comp', rule);
+        drawingStore.addDrawing('Comp', rule, 'category');
         buildManyVerticesHost(RULE_APPLICATION_GROUP_THRESHOLD - 2);
 
         const entry = computeRuleApplications().find(e => e.name === 'Comp');
@@ -619,7 +619,7 @@ describe('applicable rule grouping', () => {
         makeVertex(rule, 'rv');
         rule.addLayer('conclusion', 'Conclusion', 'root');
         rule.setIsRule(true);
-        drawingStore.addDrawing('Comp', rule);
+        drawingStore.addDrawing('Comp', rule, 'category');
         buildManyVerticesHost(0);
 
         const entry = computeRuleApplications().find(e => e.name === 'Comp');
@@ -634,7 +634,7 @@ describe('applicable rule grouping', () => {
         makeVertex(rule, 'rv');
         rule.addLayer('conclusion', 'Conclusion', 'root');
         rule.setIsRule(true);
-        drawingStore.addDrawing('Comp', rule);
+        drawingStore.addDrawing('Comp', rule, 'category');
         buildManyVerticesHost(1);
 
         const entry = computeRuleApplications().find(e => e.name === 'Comp');
@@ -651,14 +651,14 @@ describe('applicable rule artefact filter', () => {
         makeVertex(rule, 'rv');
         rule.addLayer('conclusion', 'Conclusion', 'root');
         rule.setIsRule(true);
-        drawingStore.addDrawing('Comp', rule);
+        drawingStore.addDrawing('Comp', rule, 'category');
     }
 
     function buildHost(count: number): void {
         for (let i = 0; i < count; i++) {
             makeVertex(getDrawing(), `v${i}`);
         }
-        drawingStore.addDrawing('Host', getDrawing());
+        drawingStore.addDrawing('Host', getDrawing(), 'category');
         setActiveDrawing('Host');
     }
 
@@ -765,7 +765,7 @@ describe('applicable rule artefact filter', () => {
 
         const v1 = makeVertex(getDrawing(), 'v1');
         toggleRuleFilterArtefact(v1);
-        drawingStore.addDrawing('Other', new Drawing(sortStore));
+        drawingStore.addDrawing('Other', new Drawing(sortStore), 'category');
         setActiveDrawing('Other');
         expect(ui.ruleFilterArtefacts.size).toBe(0);
         expect(ui.ruleFilterPicking).toBe(false);
@@ -789,7 +789,7 @@ function buildReverseHost(): Drawing {
     makeEdge(host, 'g', v1, v2);
     makeEdge(host, 'h', v0, v2);
     const f = host.getArtefacts().find(a => a.data.label === 'f')!;
-    host.newArtefact('isMono', { arrow: f }, {}, 'root');
+    host.newArtefact('category.isMono', { arrow: f }, {}, 'root');
     const dv = makeVertex(host, 'dv');
     // Kept permanently unprovable (never asserted equal to anything), so the
     // recording started below stays open across the rule application in
@@ -822,9 +822,9 @@ describe('implicit reverse rule application', () => {
     });
 
     it('does not surface a reverse entry when the rule is not reversible', () => {
-        drawingStore.addDrawing('SO', buildSecondOrderRule());
+        drawingStore.addDrawing('SO', buildSecondOrderRule(), 'category');
         const host = buildReverseHost();
-        drawingStore.addDrawing('Host', host);
+        drawingStore.addDrawing('Host', host, 'category');
         setActiveDrawing('Host');
 
         const names = computeRuleApplications().map(e => e.name);
@@ -832,10 +832,10 @@ describe('implicit reverse rule application', () => {
     });
 
     it('surfaces a virtual entry named after the premise layer once the rule is reversible', () => {
-        drawingStore.addDrawing('SO', buildSecondOrderRule());
+        drawingStore.addDrawing('SO', buildSecondOrderRule(), 'category');
         setDrawingReversible('SO', true);
         const host = buildReverseHost();
-        drawingStore.addDrawing('Host', host);
+        drawingStore.addDrawing('Host', host, 'category');
         setActiveDrawing('Host');
 
         const entries = computeRuleApplications();
@@ -847,29 +847,29 @@ describe('implicit reverse rule application', () => {
     });
 
     it('lists the virtual name in matchingRuleNames once reversible', () => {
-        drawingStore.addDrawing('SO', buildSecondOrderRule());
+        drawingStore.addDrawing('SO', buildSecondOrderRule(), 'category');
         setDrawingReversible('SO', true);
         expect(matchingRuleNames('*')).toContain(reverseRuleEntryName('SO', 'Premise A'));
     });
 
     it('applies the reverse entry directly to the host, adding the premise goal artefact', () => {
-        drawingStore.addDrawing('SO', buildSecondOrderRule());
+        drawingStore.addDrawing('SO', buildSecondOrderRule(), 'category');
         setDrawingReversible('SO', true);
         const host = buildReverseHost();
-        drawingStore.addDrawing('Host', host);
+        drawingStore.addDrawing('Host', host, 'category');
         setActiveDrawing('Host');
 
-        const before = host.getArtefacts().filter(a => a.sortName === 'Edge').length;
+        const before = host.getArtefacts().filter(a => a.sortName === 'category.Edge').length;
         applyRuleAt(reverseRuleEntryName('SO', 'Premise A'), 0);
-        const after = host.getArtefacts().filter(a => a.sortName === 'Edge').length;
+        const after = host.getArtefacts().filter(a => a.sortName === 'category.Edge').length;
         expect(after).toBe(before + 1);
     });
 
     it('records the application against the real rule name, not the virtual one', () => {
-        drawingStore.addDrawing('SO', buildSecondOrderRule());
+        drawingStore.addDrawing('SO', buildSecondOrderRule(), 'category');
         setDrawingReversible('SO', true);
         const host = buildReverseHost();
-        drawingStore.addDrawing('Host', host);
+        drawingStore.addDrawing('Host', host, 'category');
         setActiveDrawing('Host');
 
         toggleProofRecording();
@@ -897,11 +897,11 @@ function addSortArtefacts(rule: Drawing, sortName: string): void {
     const edge = makeEdge(rule, 'e', v0, v1);
     if (sortName === 'Edge') return;
     if (sortName === 'isMono') {
-        rule.newArtefact('isMono', { arrow: edge }, {}, 'root');
+        rule.newArtefact('category.isMono', { arrow: edge }, {}, 'root');
         return;
     }
     if (sortName === 'isId') {
-        rule.newArtefact('isId', { arrow: edge }, {}, 'root');
+        rule.newArtefact('category.isId', { arrow: edge }, {}, 'root');
         return;
     }
     throw new Error(`Unsupported test sort '${sortName}'.`);
@@ -1086,7 +1086,7 @@ describe('algebraic structures', () => {
 
 // Compact version of the slow rule repro: only sorts.json and drawings.json are
 // needed because the test computes matches rather than drawing the artefacts.
-const SLOW_ARCHIVE = "<===> sorts.json\n[{\"name\":\"Vertex\",\"data\":{\"position\":\"position\"},\"deps\":{},\"equations\":[]},{\"name\":\"Edge\",\"data\":{\"width\":\"number\",\"bend\":{\"type\":\"slider\",\"min\":-500,\"max\":500,\"default\":0}},\"deps\":{\"source\":\"Vertex\",\"target\":\"Vertex\"},\"equations\":[]},{\"name\":\"Triangle\",\"data\":{\"bend\":{\"type\":\"slider\",\"min\":-500,\"max\":500,\"default\":0}},\"deps\":{\"1\":\"Edge\",\"2\":\"Edge\",\"o\":\"Edge\"},\"equations\":[\"1.source = o.source\",\"1.target = 2.source\",\"2.target = o.target\"]},{\"name\":\"isId\",\"data\":{},\"deps\":{\"arrow\":\"Edge\"},\"equations\":[]}]\n<===> drawings.json\n{\"drawings\":[{\"name\":\"aux\",\"layers\":[{\"id\":\"root\",\"name\":\"Root Layer\",\"parentId\":null,\"color\":\"#3498db\",\"colorEnabled\":false,\"visible\":true},{\"id\":\"layer-mwdoic24\",\"name\":\"Goal\",\"parentId\":\"root\",\"color\":\"#319e0c\",\"colorEnabled\":true,\"visible\":true}],\"artefacts\":[{\"id\":\"a1\",\"sortName\":\"Vertex\",\"layerId\":\"root\",\"dependencies\":{},\"data\":{\"position\":[300,300],\"label\":\"a\"}},{\"id\":\"a2\",\"sortName\":\"Vertex\",\"layerId\":\"root\",\"dependencies\":{},\"data\":{\"position\":[400,300],\"label\":\"a\"}},{\"id\":\"a3\",\"sortName\":\"Edge\",\"layerId\":\"root\",\"dependencies\":{\"source\":\"a1\",\"target\":\"a2\"},\"data\":{\"width\":2,\"bend\":-16,\"label\":\"ida\"}},{\"id\":\"a4\",\"sortName\":\"isId\",\"layerId\":\"root\",\"dependencies\":{\"arrow\":\"a3\"},\"data\":{}},{\"id\":\"a5\",\"sortName\":\"Edge\",\"layerId\":\"root\",\"dependencies\":{\"source\":\"a2\",\"target\":\"a1\"},\"data\":{\"width\":2,\"bend\":-27,\"label\":\"ida\"}},{\"id\":\"a6\",\"sortName\":\"isId\",\"layerId\":\"root\",\"dependencies\":{\"arrow\":\"a5\"},\"data\":{}},{\"id\":\"a7\",\"sortName\":\"Equality\",\"layerId\":\"root\",\"dependencies\":{\"0\":\"a1\",\"1\":\"a2\"},\"data\":{}},{\"id\":\"a8\",\"sortName\":\"Equality\",\"layerId\":\"root\",\"dependencies\":{\"0\":\"a3\",\"1\":\"a5\"},\"data\":{}},{\"id\":\"a9\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a2\",\"target\":\"a1\"},\"data\":{\"width\":2,\"bend\":-67,\"label\":\"$f*\"}},{\"id\":\"a10\",\"sortName\":\"Vertex\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{},\"data\":{\"position\":[200,300],\"label\":\"a\"}},{\"id\":\"a11\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a1\",\"target\":\"a10\"},\"data\":{\"width\":2,\"bend\":-16,\"label\":\"ida\"}},{\"id\":\"a12\",\"sortName\":\"isId\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"arrow\":\"a11\"},\"data\":{}},{\"id\":\"a13\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a10\",\"target\":\"a1\"},\"data\":{\"width\":2,\"bend\":-27,\"label\":\"ida\"}},{\"id\":\"a14\",\"sortName\":\"isId\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"arrow\":\"a13\"},\"data\":{}},{\"id\":\"a15\",\"sortName\":\"Vertex\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{},\"data\":{\"position\":[600,300],\"label\":\"b\"}},{\"id\":\"a16\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a2\",\"target\":\"a15\"},\"data\":{\"width\":2,\"bend\":-16,\"label\":\"idb\"}},{\"id\":\"a17\",\"sortName\":\"isId\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"arrow\":\"a16\"},\"data\":{}},{\"id\":\"a18\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a15\",\"target\":\"a2\"},\"data\":{\"width\":2,\"bend\":-27,\"label\":\"idb\"}},{\"id\":\"a19\",\"sortName\":\"isId\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"arrow\":\"a18\"},\"data\":{}},{\"id\":\"a20\",\"sortName\":\"Triangle\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"1\":\"a3\",\"2\":\"a9\",\"o\":\"a11\"},\"data\":{\"bend\":0}},{\"id\":\"a21\",\"sortName\":\"Triangle\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"1\":\"a3\",\"2\":\"a9\",\"o\":\"a13\"},\"data\":{\"bend\":0}},{\"id\":\"a22\",\"sortName\":\"Triangle\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"1\":\"a9\",\"2\":\"a3\",\"o\":\"a16\"},\"data\":{\"bend\":0}},{\"id\":\"a23\",\"sortName\":\"Triangle\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"1\":\"a9\",\"2\":\"a3\",\"o\":\"a18\"},\"data\":{\"bend\":0}},{\"id\":\"a24\",\"sortName\":\"Equality\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"0\":\"a1\",\"1\":\"a10\"},\"data\":{}},{\"id\":\"a25\",\"sortName\":\"Equality\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"0\":\"a11\",\"1\":\"a13\"},\"data\":{}},{\"id\":\"a26\",\"sortName\":\"Equality\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"0\":\"a2\",\"1\":\"a15\"},\"data\":{}},{\"id\":\"a27\",\"sortName\":\"Equality\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"0\":\"a16\",\"1\":\"a18\"},\"data\":{}}],\"isRule\":true,\"isFirstOrder\":true},{\"name\":\"slow\",\"layers\":[{\"id\":\"root\",\"name\":\"Root Layer\",\"parentId\":null,\"color\":\"#3498db\",\"colorEnabled\":false,\"visible\":true},{\"id\":\"layer-mwdoic24\",\"name\":\"Goal\",\"parentId\":\"root\",\"color\":\"#319e0c\",\"colorEnabled\":true,\"visible\":true}],\"artefacts\":[{\"id\":\"a1\",\"sortName\":\"Vertex\",\"layerId\":\"root\",\"dependencies\":{},\"data\":{\"position\":[300,300],\"label\":\"a\"}},{\"id\":\"a2\",\"sortName\":\"Vertex\",\"layerId\":\"root\",\"dependencies\":{},\"data\":{\"position\":[400,300],\"label\":\"a\"}},{\"id\":\"a3\",\"sortName\":\"Edge\",\"layerId\":\"root\",\"dependencies\":{\"source\":\"a1\",\"target\":\"a2\"},\"data\":{\"width\":2,\"bend\":-16,\"label\":\"ida\"}},{\"id\":\"a4\",\"sortName\":\"isId\",\"layerId\":\"root\",\"dependencies\":{\"arrow\":\"a3\"},\"data\":{}},{\"id\":\"a5\",\"sortName\":\"Edge\",\"layerId\":\"root\",\"dependencies\":{\"source\":\"a2\",\"target\":\"a1\"},\"data\":{\"width\":2,\"bend\":-27,\"label\":\"ida\"}},{\"id\":\"a6\",\"sortName\":\"isId\",\"layerId\":\"root\",\"dependencies\":{\"arrow\":\"a5\"},\"data\":{}},{\"id\":\"a7\",\"sortName\":\"Equality\",\"layerId\":\"root\",\"dependencies\":{\"0\":\"a1\",\"1\":\"a2\"},\"data\":{}},{\"id\":\"a8\",\"sortName\":\"Equality\",\"layerId\":\"root\",\"dependencies\":{\"0\":\"a3\",\"1\":\"a5\"},\"data\":{}},{\"id\":\"a9\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a2\",\"target\":\"a1\"},\"data\":{\"width\":2,\"bend\":-67,\"label\":\"$f*\"}},{\"id\":\"a10\",\"sortName\":\"Vertex\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{},\"data\":{\"position\":[200,300],\"label\":\"a\"}},{\"id\":\"a11\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a1\",\"target\":\"a10\"},\"data\":{\"width\":2,\"bend\":-16,\"label\":\"ida\"}},{\"id\":\"a12\",\"sortName\":\"isId\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"arrow\":\"a11\"},\"data\":{}},{\"id\":\"a13\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a10\",\"target\":\"a1\"},\"data\":{\"width\":2,\"bend\":-27,\"label\":\"ida\"}},{\"id\":\"a14\",\"sortName\":\"isId\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"arrow\":\"a13\"},\"data\":{}},{\"id\":\"a15\",\"sortName\":\"Vertex\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{},\"data\":{\"position\":[600,300],\"label\":\"b\"}},{\"id\":\"a16\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a2\",\"target\":\"a15\"},\"data\":{\"width\":2,\"bend\":-16,\"label\":\"idb\"}},{\"id\":\"a17\",\"sortName\":\"isId\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"arrow\":\"a16\"},\"data\":{}},{\"id\":\"a18\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a15\",\"target\":\"a2\"},\"data\":{\"width\":2,\"bend\":-27,\"label\":\"idb\"}},{\"id\":\"a19\",\"sortName\":\"isId\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"arrow\":\"a18\"},\"data\":{}},{\"id\":\"a20\",\"sortName\":\"Triangle\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"1\":\"a3\",\"2\":\"a9\",\"o\":\"a11\"},\"data\":{\"bend\":0}},{\"id\":\"a21\",\"sortName\":\"Triangle\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"1\":\"a3\",\"2\":\"a9\",\"o\":\"a13\"},\"data\":{\"bend\":0}},{\"id\":\"a22\",\"sortName\":\"Triangle\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"1\":\"a9\",\"2\":\"a3\",\"o\":\"a16\"},\"data\":{\"bend\":0}},{\"id\":\"a23\",\"sortName\":\"Triangle\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"1\":\"a9\",\"2\":\"a3\",\"o\":\"a18\"},\"data\":{\"bend\":0}},{\"id\":\"a24\",\"sortName\":\"Equality\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"0\":\"a1\",\"1\":\"a10\"},\"data\":{}},{\"id\":\"a25\",\"sortName\":\"Equality\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"0\":\"a11\",\"1\":\"a13\"},\"data\":{}},{\"id\":\"a26\",\"sortName\":\"Equality\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"0\":\"a2\",\"1\":\"a15\"},\"data\":{}},{\"id\":\"a27\",\"sortName\":\"Equality\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"0\":\"a16\",\"1\":\"a18\"},\"data\":{}}],\"isRule\":false,\"isFirstOrder\":false}]}";
+const SLOW_ARCHIVE = "<===> sorts.json\n[{\"name\":\"Vertex\",\"data\":{\"position\":\"position\"},\"deps\":{},\"equations\":[]},{\"name\":\"Edge\",\"data\":{\"width\":\"number\",\"bend\":{\"type\":\"slider\",\"min\":-500,\"max\":500,\"default\":0}},\"deps\":{\"source\":\"Vertex\",\"target\":\"Vertex\"},\"equations\":[]},{\"name\":\"Triangle\",\"data\":{\"bend\":{\"type\":\"slider\",\"min\":-500,\"max\":500,\"default\":0}},\"deps\":{\"1\":\"Edge\",\"2\":\"Edge\",\"o\":\"Edge\"},\"equations\":[\"1.source = o.source\",\"1.target = 2.source\",\"2.target = o.target\"]},{\"name\":\"isId\",\"data\":{},\"deps\":{\"arrow\":\"Edge\"},\"equations\":[]}]\n<===> drawings.json\n{\"drawings\":[{\"name\":\"aux\",\"layers\":[{\"id\":\"root\",\"name\":\"Root Layer\",\"parentId\":null,\"color\":\"#3498db\",\"colorEnabled\":false,\"visible\":true},{\"id\":\"layer-mwdoic24\",\"name\":\"Goal\",\"parentId\":\"root\",\"color\":\"#319e0c\",\"colorEnabled\":true,\"visible\":true}],\"artefacts\":[{\"id\":\"a1\",\"sortName\":\"Vertex\",\"layerId\":\"root\",\"dependencies\":{},\"data\":{\"position\":[300,300],\"label\":\"a\"}},{\"id\":\"a2\",\"sortName\":\"Vertex\",\"layerId\":\"root\",\"dependencies\":{},\"data\":{\"position\":[400,300],\"label\":\"a\"}},{\"id\":\"a3\",\"sortName\":\"Edge\",\"layerId\":\"root\",\"dependencies\":{\"source\":\"a1\",\"target\":\"a2\"},\"data\":{\"width\":2,\"bend\":-16,\"label\":\"ida\"}},{\"id\":\"a4\",\"sortName\":\"isId\",\"layerId\":\"root\",\"dependencies\":{\"arrow\":\"a3\"},\"data\":{}},{\"id\":\"a5\",\"sortName\":\"Edge\",\"layerId\":\"root\",\"dependencies\":{\"source\":\"a2\",\"target\":\"a1\"},\"data\":{\"width\":2,\"bend\":-27,\"label\":\"ida\"}},{\"id\":\"a6\",\"sortName\":\"isId\",\"layerId\":\"root\",\"dependencies\":{\"arrow\":\"a5\"},\"data\":{}},{\"id\":\"a7\",\"sortName\":\"Equality\",\"layerId\":\"root\",\"dependencies\":{\"0\":\"a1\",\"1\":\"a2\"},\"data\":{}},{\"id\":\"a8\",\"sortName\":\"Equality\",\"layerId\":\"root\",\"dependencies\":{\"0\":\"a3\",\"1\":\"a5\"},\"data\":{}},{\"id\":\"a9\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a2\",\"target\":\"a1\"},\"data\":{\"width\":2,\"bend\":-67,\"label\":\"$f*\"}},{\"id\":\"a10\",\"sortName\":\"Vertex\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{},\"data\":{\"position\":[200,300],\"label\":\"a\"}},{\"id\":\"a11\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a1\",\"target\":\"a10\"},\"data\":{\"width\":2,\"bend\":-16,\"label\":\"ida\"}},{\"id\":\"a12\",\"sortName\":\"isId\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"arrow\":\"a11\"},\"data\":{}},{\"id\":\"a13\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a10\",\"target\":\"a1\"},\"data\":{\"width\":2,\"bend\":-27,\"label\":\"ida\"}},{\"id\":\"a14\",\"sortName\":\"isId\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"arrow\":\"a13\"},\"data\":{}},{\"id\":\"a15\",\"sortName\":\"Vertex\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{},\"data\":{\"position\":[600,300],\"label\":\"b\"}},{\"id\":\"a16\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a2\",\"target\":\"a15\"},\"data\":{\"width\":2,\"bend\":-16,\"label\":\"idb\"}},{\"id\":\"a17\",\"sortName\":\"isId\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"arrow\":\"a16\"},\"data\":{}},{\"id\":\"a18\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a15\",\"target\":\"a2\"},\"data\":{\"width\":2,\"bend\":-27,\"label\":\"idb\"}},{\"id\":\"a19\",\"sortName\":\"isId\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"arrow\":\"a18\"},\"data\":{}},{\"id\":\"a20\",\"sortName\":\"Triangle\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"1\":\"a3\",\"2\":\"a9\",\"o\":\"a11\"},\"data\":{\"bend\":0}},{\"id\":\"a21\",\"sortName\":\"Triangle\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"1\":\"a3\",\"2\":\"a9\",\"o\":\"a13\"},\"data\":{\"bend\":0}},{\"id\":\"a22\",\"sortName\":\"Triangle\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"1\":\"a9\",\"2\":\"a3\",\"o\":\"a16\"},\"data\":{\"bend\":0}},{\"id\":\"a23\",\"sortName\":\"Triangle\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"1\":\"a9\",\"2\":\"a3\",\"o\":\"a18\"},\"data\":{\"bend\":0}},{\"id\":\"a24\",\"sortName\":\"Equality\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"0\":\"a1\",\"1\":\"a10\"},\"data\":{}},{\"id\":\"a25\",\"sortName\":\"Equality\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"0\":\"a11\",\"1\":\"a13\"},\"data\":{}},{\"id\":\"a26\",\"sortName\":\"Equality\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"0\":\"a2\",\"1\":\"a15\"},\"data\":{}},{\"id\":\"a27\",\"sortName\":\"Equality\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"0\":\"a16\",\"1\":\"a18\"},\"data\":{}}],\"isRule\":true,\"isFirstOrder\":true,\"structureName\":\"category\"},{\"name\":\"slow\",\"layers\":[{\"id\":\"root\",\"name\":\"Root Layer\",\"parentId\":null,\"color\":\"#3498db\",\"colorEnabled\":false,\"visible\":true},{\"id\":\"layer-mwdoic24\",\"name\":\"Goal\",\"parentId\":\"root\",\"color\":\"#319e0c\",\"colorEnabled\":true,\"visible\":true}],\"artefacts\":[{\"id\":\"a1\",\"sortName\":\"Vertex\",\"layerId\":\"root\",\"dependencies\":{},\"data\":{\"position\":[300,300],\"label\":\"a\"}},{\"id\":\"a2\",\"sortName\":\"Vertex\",\"layerId\":\"root\",\"dependencies\":{},\"data\":{\"position\":[400,300],\"label\":\"a\"}},{\"id\":\"a3\",\"sortName\":\"Edge\",\"layerId\":\"root\",\"dependencies\":{\"source\":\"a1\",\"target\":\"a2\"},\"data\":{\"width\":2,\"bend\":-16,\"label\":\"ida\"}},{\"id\":\"a4\",\"sortName\":\"isId\",\"layerId\":\"root\",\"dependencies\":{\"arrow\":\"a3\"},\"data\":{}},{\"id\":\"a5\",\"sortName\":\"Edge\",\"layerId\":\"root\",\"dependencies\":{\"source\":\"a2\",\"target\":\"a1\"},\"data\":{\"width\":2,\"bend\":-27,\"label\":\"ida\"}},{\"id\":\"a6\",\"sortName\":\"isId\",\"layerId\":\"root\",\"dependencies\":{\"arrow\":\"a5\"},\"data\":{}},{\"id\":\"a7\",\"sortName\":\"Equality\",\"layerId\":\"root\",\"dependencies\":{\"0\":\"a1\",\"1\":\"a2\"},\"data\":{}},{\"id\":\"a8\",\"sortName\":\"Equality\",\"layerId\":\"root\",\"dependencies\":{\"0\":\"a3\",\"1\":\"a5\"},\"data\":{}},{\"id\":\"a9\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a2\",\"target\":\"a1\"},\"data\":{\"width\":2,\"bend\":-67,\"label\":\"$f*\"}},{\"id\":\"a10\",\"sortName\":\"Vertex\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{},\"data\":{\"position\":[200,300],\"label\":\"a\"}},{\"id\":\"a11\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a1\",\"target\":\"a10\"},\"data\":{\"width\":2,\"bend\":-16,\"label\":\"ida\"}},{\"id\":\"a12\",\"sortName\":\"isId\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"arrow\":\"a11\"},\"data\":{}},{\"id\":\"a13\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a10\",\"target\":\"a1\"},\"data\":{\"width\":2,\"bend\":-27,\"label\":\"ida\"}},{\"id\":\"a14\",\"sortName\":\"isId\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"arrow\":\"a13\"},\"data\":{}},{\"id\":\"a15\",\"sortName\":\"Vertex\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{},\"data\":{\"position\":[600,300],\"label\":\"b\"}},{\"id\":\"a16\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a2\",\"target\":\"a15\"},\"data\":{\"width\":2,\"bend\":-16,\"label\":\"idb\"}},{\"id\":\"a17\",\"sortName\":\"isId\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"arrow\":\"a16\"},\"data\":{}},{\"id\":\"a18\",\"sortName\":\"Edge\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"source\":\"a15\",\"target\":\"a2\"},\"data\":{\"width\":2,\"bend\":-27,\"label\":\"idb\"}},{\"id\":\"a19\",\"sortName\":\"isId\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"arrow\":\"a18\"},\"data\":{}},{\"id\":\"a20\",\"sortName\":\"Triangle\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"1\":\"a3\",\"2\":\"a9\",\"o\":\"a11\"},\"data\":{\"bend\":0}},{\"id\":\"a21\",\"sortName\":\"Triangle\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"1\":\"a3\",\"2\":\"a9\",\"o\":\"a13\"},\"data\":{\"bend\":0}},{\"id\":\"a22\",\"sortName\":\"Triangle\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"1\":\"a9\",\"2\":\"a3\",\"o\":\"a16\"},\"data\":{\"bend\":0}},{\"id\":\"a23\",\"sortName\":\"Triangle\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"1\":\"a9\",\"2\":\"a3\",\"o\":\"a18\"},\"data\":{\"bend\":0}},{\"id\":\"a24\",\"sortName\":\"Equality\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"0\":\"a1\",\"1\":\"a10\"},\"data\":{}},{\"id\":\"a25\",\"sortName\":\"Equality\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"0\":\"a11\",\"1\":\"a13\"},\"data\":{}},{\"id\":\"a26\",\"sortName\":\"Equality\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"0\":\"a2\",\"1\":\"a15\"},\"data\":{}},{\"id\":\"a27\",\"sortName\":\"Equality\",\"layerId\":\"layer-mwdoic24\",\"dependencies\":{\"0\":\"a16\",\"1\":\"a18\"},\"data\":{}}],\"isRule\":false,\"isFirstOrder\":false,\"structureName\":\"category\"}]}";
 
 describe('solves-the-goal filter on the slow repro', () => {
     afterEach(() => {

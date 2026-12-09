@@ -829,8 +829,7 @@ export class Drawing {
         // 1. Validate sort uniformity & layer hierarchy
         const firstSort = uniqueArtefacts[0].sortName;
         for (const art of uniqueArtefacts) {
-            if (art.sortName !== firstSort &&
-                this.sortStore.getSort(art.sortName) !== this.sortStore.getSort(firstSort)) {
+            if (art.sortName !== firstSort) {
                 throw new Error(`Consistency Check Failed: All artefacts in an equality artefact must be of the same sort. Found '${firstSort}' and '${art.sortName}'.`);
             }
             if (!allowedAncestors.has(art.layerId)) {
@@ -989,8 +988,7 @@ export class Drawing {
             if (!providedValue) {
                 throw new Error(`Consistency Check Failed: Missing dependency '${depKey}' for artefact of sort '${sortName}'.`);
             }
-            if (providedValue.sortName !== expectedSortName &&
-                this.sortStore.getSort(providedValue.sortName) !== this.sortStore.getSort(expectedSortName)) {
+            if (providedValue.sortName !== expectedSortName) {
                 throw new Error(`Consistency Check Failed: Dependency '${depKey}' expected sort '${expectedSortName}', but got '${providedValue.sortName}'.`);
             }
             // Hierarchy validation: dependency layer must be in allowedAncestors
@@ -1038,7 +1036,7 @@ export class Drawing {
             }
         }
 
-        const artefact = new Artefact(this.mintId(), sortName, { ...dependencies }, resolvedData, sortDef.drawFunction, targetLayerId);
+        const artefact = new Artefact(this.mintId(), sortDef.name, { ...dependencies }, resolvedData, sortDef.drawFunction, targetLayerId);
         if (validateEquations) {
             this.validateSortEquations(artefact);
         }
@@ -1280,19 +1278,22 @@ export class Drawing {
         const fieldsFor = new Map<string, string[]>();
         const singleDepSort = new Map<string, string>();
 
+        const sortDefMap = new Map<string, string>();
         for (const sortDef of this.sortStore.getAllSorts()) {
             const depEntries = Object.entries(sortDef.dependencies);
             if (depEntries.length !== 1) continue;
             const depSortName = depEntries[0][1];
             if (!this.sortStore.getSort(depSortName)) continue;
 
+            const fieldName = sortDef.localName ?? (sortDef.name.includes('.') ? sortDef.name.split('.').pop()! : sortDef.name);
+            sortDefMap.set(sortDef.name, fieldName);
             singleDepSort.set(sortDef.name, depSortName);
             let list = fieldsFor.get(depSortName);
             if (!list) {
                 list = [];
                 fieldsFor.set(depSortName, list);
             }
-            list.push(sortDef.name);
+            if (!list.includes(fieldName)) list.push(fieldName);
         }
 
         const present = new Map<Artefact, Set<string>>();
@@ -1311,6 +1312,8 @@ export class Drawing {
                 set = new Set();
                 present.set(depArtefact, set);
             }
+            const fieldName = sortDefMap.get(art.sortName) ?? art.sortName;
+            set.add(fieldName);
             set.add(art.sortName);
         }
 
@@ -1361,7 +1364,7 @@ export class Drawing {
             }
             // A slider absent from a persisted artefact (e.g. saved before the
             // sort declared it) falls back to its default rather than loading undefined.
-            art = new Artefact(id, sortName, { ...dependencies }, withSliderDefaults(sortDef, data), sortDef.drawFunction, layerId, visible);
+            art = new Artefact(id, sortDef.name, { ...dependencies }, withSliderDefaults(sortDef, data), sortDef.drawFunction, layerId, visible);
         }
         this.artefacts.push(art);
         return art;
@@ -1544,8 +1547,7 @@ export class Drawing {
     }
 
     public areDependenciesEqual(a1: Artefact, a2: Artefact): boolean {
-        if (a1.sortName !== a2.sortName &&
-            this.sortStore.getSort(a1.sortName) !== this.sortStore.getSort(a2.sortName)) {
+        if (a1.sortName !== a2.sortName) {
             return false;
         }
 

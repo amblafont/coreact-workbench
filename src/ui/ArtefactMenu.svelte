@@ -20,7 +20,7 @@
         sortStore.getAllSorts().filter(sortDef => {
             if (sortDef.name === 'Equality') return true;
             if (structureSorts) {
-                return structureSorts.has(sortDef.name) || (sortDef.localName ? structureSorts.has(sortDef.localName) : false);
+                return structureSorts.has(sortDef.name);
             }
             return true;
         })
@@ -74,7 +74,7 @@
         if (curStructure) {
             list = sortDefs.filter(s => s.name === 'Equality' || (!s.substructureOf && s.structure === curStructure));
         } else {
-            list = sortDefs.filter(s => s.name === 'Equality' || (!s.substructureOf && (!s.structure || s.structure === 'category')));
+            list = sortDefs.filter(s => s.name === 'Equality' || (!s.substructureOf && !s.structure));
         }
         const seen = new Set<string>();
         const deduped: SortDefinition[] = [];
@@ -114,8 +114,8 @@
         const structMap = new Map<string, { ownSorts: SortDefinition[]; subMap: Map<string, SortDefinition[]> }>();
         for (const s of sortDefs) {
             if (s.name === 'Equality') continue;
-            const structName = s.structure && s.structure !== 'category' ? s.structure : (s.substructureOf ? s.substructureOf.structure : null);
-            if (!structName || structName === 'category' || !activeStructures.has(structName)) continue;
+            const structName = s.structure ?? (s.substructureOf ? s.substructureOf.structure : null);
+            if (!structName || !activeStructures.has(structName)) continue;
 
             let group = structMap.get(structName);
             if (!group) {

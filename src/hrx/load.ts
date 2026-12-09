@@ -313,10 +313,17 @@ export function analyseHrxArchive(
     const drawings: HrxDrawingPreview[] = [];
     const reservedNames = new Set<string>();
 
+    // Structures whose sorts are qualified in this archive. When no
+    // structures.json is present the archive uses the flat legacy layout, so
+    // per-structure drawing sections keep unqualified sort names.
+    const knownStructureNames = new Set<string>(structureRecords.map(s => s.name));
+
     const inspectAndAddDrawing = (raw: unknown, structureName?: string) => {
         let canonicalized = raw;
         if (structureName && typeof raw === 'object' && raw !== null) {
-            canonicalized = canonicalizeSavedDrawingForStructure(raw as SavedDrawing, structureName);
+            canonicalized = knownStructureNames.has(structureName)
+                ? canonicalizeSavedDrawingForStructure(raw as SavedDrawing, structureName)
+                : { ...(raw as SavedDrawing), structureName };
         }
         const fallbackName = `Drawing ${drawings.length + 1}`;
         const rawObj = canonicalized as Record<string, unknown>;

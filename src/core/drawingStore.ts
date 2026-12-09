@@ -66,14 +66,14 @@ export interface DrawingStoreSnapshotEntry {
     name: string;
     saved: SavedDrawing;
     parentName?: string;
-    structureName?: string;
+    structureName: string;
     proved: boolean;
 }
 
 export interface DrawingStoreEntry {
     name: string;
     drawing: Drawing;
-    structureName?: string;
+    structureName: string;
     localName?: string;
     parentName?: string;
     proved: boolean;
@@ -113,7 +113,15 @@ export class DrawingStore {
         return DrawingStore.firstOrderFromLayers(drawing.getAllLayers());
     }
 
-    public addDrawing(name: string, drawing: Drawing, structureName?: string): Drawing {
+    private static requireStructureName(structureName: string | undefined, drawingName: string): string {
+        const trimmed = (structureName ?? '').trim();
+        if (!trimmed) {
+            throw new Error(`Consistency Check Failed: Drawing '${drawingName}' is not attached to an algebraic structure.`);
+        }
+        return trimmed;
+    }
+
+    public addDrawing(name: string, drawing: Drawing, structureName: string): Drawing {
         if (!name || !name.trim()) {
             throw new Error("Consistency Check Failed: Drawing name cannot be empty.");
         }
@@ -127,10 +135,9 @@ export class DrawingStore {
                 throw new Error(`Consistency Check Failed: Drawing '${trimmedName}' is marked as a rule but does not satisfy rule conditions: ${ruleCheck.reason}`);
             }
         }
+        const trimmedStructure = DrawingStore.requireStructureName(structureName, trimmedName);
         this.drawings.set(trimmedName, drawing);
-        if (structureName) {
-            this.drawingStructures.set(trimmedName, structureName);
-        }
+        this.drawingStructures.set(trimmedName, trimmedStructure);
         return drawing;
     }
 
@@ -305,12 +312,13 @@ export class DrawingStore {
         return DrawingStore.hydrateDrawing(DrawingStore.drawingToSavedDrawing("Clone", source), sortStore);
     }
 
-    public exportDrawingJSON(name: string): string {
+    private savedDrawingForStoreEntry(name: string): SavedDrawing {
         const drawing = this.drawings.get(name);
         if (!drawing) {
             throw new Error(`Consistency Check Failed: Drawing '${name}' does not exist.`);
         }
         const saved = DrawingStore.drawingToSavedDrawing(name, drawing);
+        saved.structureName = DrawingStore.requireStructureName(this.drawingStructures.get(name), name);
         const parentName = this.meta.get(name)?.parentName;
         if (parentName) {
             saved.parentName = parentName;
@@ -318,51 +326,17 @@ export class DrawingStore {
         if (this.proved.has(name)) {
             saved.proved = this.proved.get(name)!;
         }
-        return JSON.stringify(saved, null, 2);
+        return saved;
+    }
+
+    public exportDrawingJSON(name: string): string {
+        return JSON.stringify(this.savedDrawingForStoreEntry(name), null, 2);
     }
 
     public exportDrawingsJSON(names?: string[]): string {
-        let drawings: SavedDrawing[];
-        if (names) {
-            drawings = names.map(name => {
-                const drawing = this.drawings.get(name);
-                if (!drawing) {
-                    throw new Error(`Consistency Check Failed: Drawing '${name}' does not exist.`);
-                }
-                const saved = DrawingStore.drawingToSavedDrawing(name, drawing);
-                const parentName = this.meta.get(name)?.parentName;
-                if (parentName) {
-                    saved.parentName = parentName;
-                }
-                if (this.proved.has(name)) {
-                    saved.proved = this.proved.get(name)!;
-                }
-                return saved;
-            });
-        } else {
-            drawings = Array.from(this.drawings.keys()).map(name => {
-                const saved = DrawingStore.drawingToSavedDrawing(name, this.drawings.get(name)!);
-                const parentName = this.meta.get(name)?.parentName;
-                if (parentName) {
-                    saved.parentName = parentName;
-                }
-                if (this.proved.has(name)) {
-                    saved.proved = this.proved.get(name)!;
-                }
-                return saved;
-            });
-        }
+        const selected = names ?? Array.from(this.drawings.keys());
+        const drawings = selected.map(name => this.savedDrawingForStoreEntry(name));
         return JSON.stringify({ drawings }, null, 2);
-    }
-
-    private static parseImportJSON(jsonString: string): unknown {
-        let parsed: unknown;
-        try {
-            parsed = JSON.parse(jsonString);
-        } catch (err) {
-            throw new Error(`Consistency Check Failed: Invalid JSON format: ${(err as Error).message}`);
-        }
-        return parsed;
     }
 
     private static validateAndBuildDrawing(parsed: unknown): SavedDrawing {
@@ -406,6 +380,11 @@ export class DrawingStore {
             }
         }
 
+        const structureName = DrawingStore.requireStructureName(
+            typeof p.structureName === 'string' ? p.structureName : undefined,
+            trimmedName
+        );
+
         return {
             name: trimmedName,
             // Older archives omit `visible`; hydration treats a missing flag as
@@ -423,7 +402,7 @@ export class DrawingStore {
             isFirstOrder: markedAsRule && DrawingStore.firstOrderFromLayers(p.layers),
             isReversible: markedAsRule && !!p.isReversible,
             isAxiom: markedAsRule && !p.isReversible && !!p.isAxiom,
-            structureName: typeof p.structureName === 'string' ? p.structureName : undefined,
+            structureName,
             parentName: typeof p.parentName === 'string' ? p.parentName : undefined,
             proved: p.proved === true,
             rocqProof: typeof p.rocqProof === 'string' ? p.rocqProof : undefined,
@@ -480,9 +459,7 @@ export class DrawingStore {
             return { requestedName, suggestedName, collision: 'structural', proofDiffers: false, traceDiffers: false, built };
         }
 
-        const existing = DrawingStore.validateAndBuildDrawing(
-            JSON.parse(this.exportDrawingJSON(requestedName))
-        );
+        const existing = DrawingStore.validateAndBuildDrawing(this.savedDrawingForStoreEntry(requestedName));
         const proofDiffers = existing.rocqProof !== built.rocqProof;
         const traceDiffers = !proofTracesEqual(existing.proofTrace, built.proofTrace);
         // Rules that only differ in their recorded proof (script and/or trace)
@@ -505,55 +482,6 @@ export class DrawingStore {
             return { requestedName, suggestedName, collision: 'dataOnly', proofDiffers, traceDiffers, built, existing };
         }
         return { requestedName, suggestedName, collision: 'structural', proofDiffers, traceDiffers, built, existing };
-    }
-
-    private storeImportedDrawing(parsed: unknown, sortStore: SortStore, defaultStructureName?: string): { name: string; requestedName: string; renamed: boolean } {
-        const built = DrawingStore.validateAndBuildDrawing(parsed);
-        const requestedName = built.name;
-        const actualName = this.uniqueName(requestedName);
-        const renamed = actualName !== requestedName;
-        const live = DrawingStore.hydrateDrawing(built, sortStore);
-        live.consolidateEqualities();
-        this.drawings.set(actualName, live);
-        const sName = built.structureName ?? defaultStructureName;
-        if (sName) {
-            this.drawingStructures.set(actualName, sName);
-        }
-        if (built.parentName) {
-            this.meta.set(actualName, { parentName: built.parentName });
-        }
-        if (built.proved) {
-            this.proved.set(actualName, true);
-        }
-        return { name: actualName, requestedName, renamed };
-    }
-
-    public importDrawingJSON(jsonString: string, sortStore: SortStore, defaultStructureName?: string): { name: string; requestedName: string; renamed: boolean } {
-        return this.storeImportedDrawing(DrawingStore.parseImportJSON(jsonString), sortStore, defaultStructureName);
-    }
-
-    public importDrawingsJSON(jsonString: string, sortStore: SortStore, defaultStructureName?: string): { names: string[]; renames: Array<{ requested: string; actual: string }> } {
-        const parsed = DrawingStore.parseImportJSON(jsonString);
-        const parsedRecord = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
-
-        if (parsedRecord && Array.isArray(parsedRecord.drawings)) {
-            const names: string[] = [];
-            const renames: Array<{ requested: string; actual: string }> = [];
-            for (const item of parsedRecord.drawings) {
-                const result = this.storeImportedDrawing(item, sortStore, defaultStructureName);
-                names.push(result.name);
-                if (result.renamed) {
-                    renames.push({ requested: result.requestedName, actual: result.name });
-                }
-            }
-            return { names, renames };
-        }
-
-        const result = this.storeImportedDrawing(parsed, sortStore, defaultStructureName);
-        return {
-            names: [result.name],
-            renames: result.renamed ? [{ requested: result.requestedName, actual: result.name }] : []
-        };
     }
 
     private static stableStringify(value: unknown): string {
@@ -588,9 +516,7 @@ export class DrawingStore {
         const live = DrawingStore.hydrateDrawing(built, sortStore);
         live.consolidateEqualities();
         this.drawings.set(name, live);
-        if (built.structureName) {
-            this.drawingStructures.set(name, built.structureName);
-        }
+        this.drawingStructures.set(name, DrawingStore.requireStructureName(built.structureName, name));
         if (built.parentName) {
             this.meta.set(name, { parentName: built.parentName });
         } else {
@@ -626,9 +552,7 @@ export class DrawingStore {
             };
         }
 
-        const existing = DrawingStore.validateAndBuildDrawing(
-            JSON.parse(this.exportDrawingJSON(requestedName))
-        );
+        const existing = DrawingStore.validateAndBuildDrawing(this.savedDrawingForStoreEntry(requestedName));
         if (DrawingStore.canonicalDrawing(existing, false) === DrawingStore.canonicalDrawing(built, false)) {
             return { name: requestedName, requestedName, action: 'kept' };
         }
@@ -680,9 +604,7 @@ export class DrawingStore {
     ): { name: string; action: 'replaced' } {
         const built = DrawingStore.validateAndBuildDrawing(parsed);
         const name = built.name;
-        const existing = DrawingStore.validateAndBuildDrawing(
-            JSON.parse(this.exportDrawingJSON(name))
-        );
+        const existing = DrawingStore.validateAndBuildDrawing(this.savedDrawingForStoreEntry(name));
         const merged: SavedDrawing = {
             ...built,
             rocqProof: useImported ? built.rocqProof : existing.rocqProof,
@@ -709,7 +631,7 @@ export class DrawingStore {
         if (!drawing) {
             return undefined;
         }
-        const sName = this.drawingStructures.get(actualName);
+        const sName = DrawingStore.requireStructureName(this.drawingStructures.get(actualName), actualName);
         const localName = sName && actualName.startsWith(`${sName}.`) ? actualName.slice(sName.length + 1) : actualName;
         return {
             name: actualName,
@@ -723,7 +645,7 @@ export class DrawingStore {
 
     public getAllDrawings(): DrawingStoreEntry[] {
         return Array.from(this.drawings.keys()).map(name => {
-            const sName = this.drawingStructures.get(name);
+            const sName = DrawingStore.requireStructureName(this.drawingStructures.get(name), name);
             const localName = sName && name.startsWith(`${sName}.`) ? name.slice(sName.length + 1) : name;
             return {
                 name,
@@ -1040,11 +962,10 @@ export class DrawingStore {
             if (entry.parentName) {
                 this.meta.set(entry.name, { parentName: entry.parentName });
             }
-            if (entry.structureName) {
-                this.drawingStructures.set(entry.name, entry.structureName);
-            } else {
-                this.drawingStructures.delete(entry.name);
-            }
+            this.drawingStructures.set(
+                entry.name,
+                DrawingStore.requireStructureName(entry.structureName, entry.name)
+            );
             if (entry.proved) {
                 this.proved.set(entry.name, true);
             } else {

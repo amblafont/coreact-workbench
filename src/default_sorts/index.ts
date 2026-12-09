@@ -1,5 +1,6 @@
 import type { AttributeType, SortStore, DrawingStore, StructureDefinition } from '../index.svelte.ts';
-import { buildModuleApi, compileDrawFunction, parseRequires } from '../hrx/moduleRuntime';
+import { parseRequires } from '../hrx/moduleRuntime';
+import { materializeStructures } from '../core/structures';
 import metadata from './sorts.json';
 
 // The JS bodies are generated from the TypeScript drawing functions by the
@@ -51,53 +52,32 @@ export function defaultCategoryStructure(): StructureDefinition {
 
 /** Register the built-in sorts together with the source used by HRX export. */
 export function registerDefaultSorts(sortStore: SortStore, drawingStore?: DrawingStore): void {
-    if (sortStore.getSort('Vertex')) {
+    if (sortStore.getSort('category.Vertex')) {
         if (drawingStore && !drawingStore.getStructure('category')) {
             drawingStore.setStructure(defaultCategoryStructure());
         }
         return;
     }
 
-    sortStore.registerModuleSource('geometry', {
-        source: geometrySource,
-        requires: parseRequires(geometrySource)
-    });
     sortStore.registerModuleSource('category/geometry', {
         source: geometrySource,
         requires: parseRequires(geometrySource)
     });
-    const moduleSources = sortStore.getAllModuleSources();
-    const api = buildModuleApi(moduleSources, moduleSources.keys());
 
-    const records = metadata as unknown as Array<{
-        name: string;
-        data: Record<string, unknown>;
-        deps: Record<string, string>;
-        equations?: string[];
-    }>;
-    for (const record of records) {
-        if (sortStore.getSort(record.name)) continue;
-        const drawBody = drawBodies[record.name];
-        if (!drawBody) {
-            throw new Error(`Consistency Check Failed: No draw body for built-in sort '${record.name}'.`);
-        }
-        sortStore.newSort(
-            record.name,
-            record.deps,
-            record.data as Record<string, AttributeType>,
-            compileDrawFunction(drawBody, api),
-            undefined,
-            record.equations
-        );
-        const def = sortStore.getSort(record.name)!;
-        def.localName = record.name;
-        sortStore.setSortSource(record.name, {
-            drawBody,
-            requires: parseRequires(drawBody)
-        });
+    const categoryDef = defaultCategoryStructure();
+    const sortSources = new Map<string, string>();
+    for (const [name, drawBody] of Object.entries(drawBodies)) {
+        sortSources.set(`category/${name}`, drawBody);
     }
+    const moduleSources = new Map<string, { source: string; requires: string[] }>();
+    moduleSources.set('category/geometry', {
+        source: geometrySource,
+        requires: parseRequires(geometrySource)
+    });
+
+    materializeStructures([categoryDef], sortStore, { sortSources, moduleSources });
 
     if (drawingStore && !drawingStore.getStructure('category')) {
-        drawingStore.setStructure(defaultCategoryStructure());
+        drawingStore.setStructure(categoryDef);
     }
 }

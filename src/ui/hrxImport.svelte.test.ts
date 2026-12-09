@@ -155,7 +155,16 @@ describe('HRX import preview dialog', () => {
 
     beforeEach(() => {
         sortStore.clear();
-        registerDefaultSorts(sortStore);
+        sortStore.newSort('Vertex', {}, { position: 'position' }, () => null);
+        sortStore.setSortSource('Vertex', { drawBody: 'return 1;', requires: [] });
+        sortStore.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
+        sortStore.setSortSource('Edge', { drawBody: 'return 1;', requires: [] });
+        sortStore.newSort('Triangle', { '1': 'Edge', '2': 'Edge', o: 'Edge' }, { bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null, undefined, [
+            '1.source = o.source',
+            '1.target = 2.source',
+            '2.target = o.target'
+        ]);
+        sortStore.setSortSource('Triangle', { drawBody: 'return 1;', requires: [] });
         drawingStore.clear();
         ui.hrxImport = null;
         ui.toasts = [];

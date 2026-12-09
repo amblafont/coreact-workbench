@@ -101,10 +101,7 @@ export function materializeStructures(
         }> = [];
 
         for (const decl of (s.sorts ?? [])) {
-            const existingDirect = sortStore.getAllSorts().find(def => def.name === decl.name && (!def.structure || def.structure === s.name));
-            const canonicalName = existingDirect
-                ? existingDirect.name
-                : structureSortName(s.name, decl.name);
+            const canonicalName = structureSortName(s.name, decl.name);
             sortResolutionMap.set(decl.name, canonicalName);
             pendingSorts.push({ canonicalName, localName: decl.name, decl });
         }
@@ -192,7 +189,6 @@ export function materializeStructures(
         for (const item of orderedOwnSorts) {
             const { canonicalName, localName, decl } = item;
             allMaterializedSortNames.add(canonicalName);
-            allMaterializedSortNames.add(localName);
 
             let attributes: Record<string, AttributeType> = decl.data ? JSON.parse(JSON.stringify(decl.data)) : {};
             let dependencies: Record<string, string> = {};

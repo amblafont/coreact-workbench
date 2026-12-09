@@ -278,24 +278,7 @@ export class SortStore {
     }
 
     getSort(name: string): SortDefinition | undefined {
-        const direct = this.sorts.get(name);
-        if (direct) return direct;
-        if (name.startsWith('category.')) {
-            const stripped = name.slice('category.'.length);
-            const found = this.sorts.get(stripped);
-            if (found) return found;
-        }
-        if (!name.includes('.')) {
-            const withPrefix = `category.${name}`;
-            const found = this.sorts.get(withPrefix);
-            if (found) return found;
-            for (const def of this.sorts.values()) {
-                if (def.localName === name || def.name.endsWith(`.${name}`)) {
-                    return def;
-                }
-            }
-        }
-        return undefined;
+        return this.sorts.get(name);
     }
 
     setSortSource(name: string, source: SortSource): void {

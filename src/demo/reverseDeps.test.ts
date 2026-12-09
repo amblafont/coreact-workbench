@@ -12,7 +12,7 @@ describe('reverse dependency fields', () => {
         const v0 = makeVertex(drawing, 'v0');
         const v1 = makeVertex(drawing, 'v1');
         const e = makeEdge(drawing, 'e', v0, v1);
-        drawing.newArtefact('isMono', { arrow: e }, {}, 'root');
+        drawing.newArtefact('category.isMono', { arrow: e }, {}, 'root');
 
         expect(resolvedWithReverseInfo(drawing, e).isMono).toBe(true);
     });
@@ -31,8 +31,8 @@ describe('reverse dependency fields', () => {
         const v0 = makeVertex(drawing, 'v0');
         const v1 = makeVertex(drawing, 'v1');
         const e = makeEdge(drawing, 'e', v0, v1);
-        drawing.newArtefact('isMono', { arrow: e }, {}, 'root');
-        drawing.newArtefact('isMono', { arrow: e }, {}, 'root');
+        drawing.newArtefact('category.isMono', { arrow: e }, {}, 'root');
+        drawing.newArtefact('category.isMono', { arrow: e }, {}, 'root');
 
         expect(resolvedWithReverseInfo(drawing, e).isMono).toBe(true);
     });
@@ -44,7 +44,7 @@ describe('reverse dependency fields', () => {
         const v0 = makeVertex(drawing, 'v0');
         const v1 = makeVertex(drawing, 'v1');
         const e = makeEdge(drawing, 'e', v0, v1);
-        drawing.newArtefact('isMono', { arrow: e }, {}, 'hidden');
+        drawing.newArtefact('category.isMono', { arrow: e }, {}, 'hidden');
 
         expect(resolvedWithReverseInfo(drawing, e).isMono).toBe(false);
     });
@@ -57,7 +57,7 @@ describe('reverse dependency fields', () => {
         const v0 = makeVertex(drawing, 'v0');
         const v1 = makeVertex(drawing, 'v1');
         const e = makeEdge(drawing, 'e', v0, v1);
-        drawing.newArtefact('isMono', { arrow: e }, {}, 'child');
+        drawing.newArtefact('category.isMono', { arrow: e }, {}, 'child');
 
         expect(resolvedWithReverseInfo(drawing, e).isMono).toBe(false);
     });
@@ -69,7 +69,7 @@ describe('reverse dependency fields', () => {
         const v2 = makeVertex(drawing, 'v2');
         const e0 = makeEdge(drawing, 'e0', v0, v1);
         const e1 = makeEdge(drawing, 'e1', v1, v2);
-        drawing.newArtefact('isMono', { arrow: e1 }, {}, 'root');
+        drawing.newArtefact('category.isMono', { arrow: e1 }, {}, 'root');
 
         expect(resolvedWithReverseInfo(drawing, e0).isMono).toBe(false);
         expect(resolvedWithReverseInfo(drawing, e1).isMono).toBe(true);
@@ -79,8 +79,8 @@ describe('reverse dependency fields', () => {
         const drawing = makeDrawing();
         const v0 = makeVertex(drawing, 'v0');
         const v1 = makeVertex(drawing, 'v1');
-        const e = drawing.newArtefact('Edge', { source: v0, target: v1 }, { width: 4, bend: 3, label: 'e' }, 'root');
-        drawing.newArtefact('isMono', { arrow: e }, {}, 'root');
+        const e = drawing.newArtefact('category.Edge', { source: v0, target: v1 }, { width: 4, bend: 3, label: 'e' }, 'root');
+        drawing.newArtefact('category.isMono', { arrow: e }, {}, 'root');
 
         const resolved = resolvedWithReverseInfo(drawing, e);
         expect(resolved.width).toBe(4);

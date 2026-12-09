@@ -216,7 +216,8 @@ return function (width) {
         }
       ],
       "isRule": false,
-      "isFirstOrder": false
+      "isFirstOrder": false,
+      "structureName": "category"
     }
   ]
 }

@@ -10,7 +10,7 @@ export interface CatalogDrawingItem {
     displayName: string;
     localName: string;
     drawing: Drawing;
-    sourceStructure?: string;
+    sourceStructure: string;
     sourceDrawingName?: string;
     isSubstructure: boolean;
     substructurePath?: string[];
@@ -60,7 +60,7 @@ export function buildStructureCatalog(
 ): StructureCatalog {
     const drawingsByStructure = new Map<string, DrawingStoreEntry[]>();
     for (const entry of getAllDrawings()) {
-        const sName = entry.structureName || 'category';
+        const sName = entry.structureName;
         let list = drawingsByStructure.get(sName);
         if (!list) {
             list = [];
@@ -197,11 +197,7 @@ export function computeStructureAvailability(
     // 1. Gather all sorts belonging to this structure and its substructures
     for (const def of sortStore.getAllSorts()) {
         if (def.structure === structure.name) {
-            if (def.substructurePath && def.substructurePath.length > 0) {
-                sortNames.add(def.name);
-            } else {
-                sortNames.add(def.localName ?? def.name);
-            }
+            sortNames.add(def.name);
         }
     }
 

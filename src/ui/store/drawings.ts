@@ -122,23 +122,6 @@ export function getSelectedDrawingNames(): string[] {
     return drawingStore.getAllNames().filter(name => ui.exportSelection.has(name));
 }
 
-export function downloadDrawingsJson(names: string[]): void {
-    try {
-        const jsonStr = drawingStore.exportDrawingsJSON(names);
-        const blob = new Blob([jsonStr], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'drawings.json';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-    } catch (err) {
-        pushToast('error', `Error exporting drawings:\n${(err as Error).message}`);
-    }
-}
-
 export function openCodeExport(names: string[]): void {
     try {
         const drawings: DrawingStoreEntry[] = names
@@ -215,7 +198,7 @@ export function splitFirstOrderRecording(
         ui.exportSelection.delete(name);
         ui.exportSelection.add(proofName);
     }
-    drawingStore.addDrawing(name, snapshot);
+    drawingStore.addDrawing(name, snapshot, entry.structureName);
     if (parent) {
         drawingStore.setDrawingParent(name, parent);
     }
@@ -362,8 +345,7 @@ export function duplicateDrawing(name: string): void {
         clearProofUndoHistory();
         const copy = DrawingStore.cloneDrawing(source.drawing, sortStore);
         source.drawing.forgetSvgRefs();
-        const sName = source.structureName ?? ui.selectedStructure ?? undefined;
-        drawingStore.addDrawing(newName, copy, sName);
+        drawingStore.addDrawing(newName, copy, source.structureName);
         setDrawing(copy);
         ui.activeDrawingName = newName;
         resetInteractionState();
@@ -374,6 +356,11 @@ export function duplicateDrawing(name: string): void {
 }
 
 export function newDrawing(): void {
+    const structureName = ui.selectedStructure;
+    if (!structureName || !drawingStore.getStructure(structureName)) {
+        pushToast('error', 'Select a structure before creating a drawing.');
+        return;
+    }
     const input = prompt('Enter a name for the new drawing:');
     if (!input || !input.trim()) return;
     const name = input.trim();
@@ -384,8 +371,7 @@ export function newDrawing(): void {
     const fresh = new Drawing(sortStore);
     try {
         clearProofUndoHistory();
-        const sName = ui.selectedStructure ?? undefined;
-        drawingStore.addDrawing(name, fresh, sName);
+        drawingStore.addDrawing(name, fresh, structureName);
         getDrawing().forgetSvgRefs();
         setDrawing(fresh);
         ui.activeDrawingName = name;
@@ -396,23 +382,7 @@ export function newDrawing(): void {
 }
 
 export async function importDrawingsFile(file: File): Promise<void> {
-    if (file.name.toLowerCase().endsWith('.hrx')) {
-        await importHrxFile(file);
-        return;
-    }
-
-    const text = await file.text();
-    try {
-        const { names, renames } = drawingStore.importDrawingsJSON(text, sortStore);
-        let summary = `Imported ${names.length} drawing(s): ${names.map(n => `'${n}'`).join(', ')}.`;
-        if (renames.length > 0) {
-            summary += `\nRenamed on collision: ${renames.map(r => `'${r.requested}' -> '${r.actual}'`).join(', ')}.`;
-        }
-        pushToast('info', summary);
-
-    } catch (err) {
-        pushToast('error', `Error importing drawing:\n${(err as Error).message}`);
-    }
+    await importHrxFile(file);
 }
 
 export async function importHrxFile(file: File): Promise<void> {

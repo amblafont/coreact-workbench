@@ -56,9 +56,9 @@ describe('setArtefactLayer toasts', () => {
     it('reports which artefacts were relocated to keep the layers consistent', () => {
         const drawing = getDrawing();
         drawing.addLayer('child', 'Child', 'root');
-        const v0 = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
-        const v1 = drawing.newArtefact('Vertex', {}, { position: [100, 100], label: 'v1' }, 'root');
-        const edge = drawing.newArtefact('Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e' }, 'root');
+        const v0 = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
+        const v1 = drawing.newArtefact('category.Vertex', {}, { position: [100, 100], label: 'v1' }, 'root');
+        const edge = drawing.newArtefact('category.Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e' }, 'root');
 
         setArtefactLayer(v0, 'child');
 
@@ -72,9 +72,9 @@ describe('setArtefactLayer toasts', () => {
     it('does not toast when the move is already consistent', () => {
         const drawing = getDrawing();
         drawing.addLayer('child', 'Child', 'root');
-        const v0 = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
-        const v1 = drawing.newArtefact('Vertex', {}, { position: [100, 100], label: 'v1' }, 'root');
-        const edge = drawing.newArtefact('Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e' }, 'child');
+        const v0 = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
+        const v1 = drawing.newArtefact('category.Vertex', {}, { position: [100, 100], label: 'v1' }, 'root');
+        const edge = drawing.newArtefact('category.Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e' }, 'child');
 
         setArtefactLayer(edge, 'root');
 
@@ -100,10 +100,12 @@ describe('position picker', () => {
     afterEach(() => {
         vi.unstubAllGlobals();
         resetInteractionState();
+        sortStore.removeSort('Rel');
+        sortStore.removeSort('Anchor');
     });
 
     it('bails out when the picked artefact has been removed (bypassing the prune sweep)', () => {
-        const a = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'a' }, 'root');
+        const a = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'a' }, 'root');
         togglePositionPicker(a, 'position');
         expect(isPositionPickerActive(a, 'position')).toBe(true);
 
@@ -126,7 +128,7 @@ describe('position picker', () => {
     });
 
     it('writes an absolute position onto a real artefact and clears the picker', () => {
-        const a = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'a' }, 'root');
+        const a = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'a' }, 'root');
         togglePositionPicker(a, 'position');
         expect(isPositionPickerActive(a, 'position')).toBe(true);
 
@@ -137,7 +139,7 @@ describe('position picker', () => {
     });
 
     it('does not treat a draft picker as active on a real artefact sharing its data object', () => {
-        const a = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'a' }, 'root');
+        const a = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'a' }, 'root');
         ui.draftArtefact = { sortName: 'Vertex', dependencies: {}, data: a.data, layerId: 'root' };
         startPositionPicker({ kind: 'draft', attrName: 'position' });
 
@@ -146,8 +148,8 @@ describe('position picker', () => {
     });
 
     it('clears inspection and the picker when the picked artefact is removed as a transitive dependent', () => {
-        const v = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v' }, 'root');
-        const e = getDrawing().newArtefact('Edge', { source: v, target: v }, { width: 2, bend: 0, label: 'e' }, 'root');
+        const v = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v' }, 'root');
+        const e = getDrawing().newArtefact('category.Edge', { source: v, target: v }, { width: 2, bend: 0, label: 'e' }, 'root');
         selectArtefactToInspect(e);
         togglePositionPicker(e, 'bend');
         expect(ui.inspectedArtefact).toBe(e);
@@ -160,7 +162,7 @@ describe('position picker', () => {
     });
 
     it('clears inspection and the picker when the picked artefact is removed directly', () => {
-        const a = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'a' }, 'root');
+        const a = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'a' }, 'root');
         selectArtefactToInspect(a);
         togglePositionPicker(a, 'position');
         expect(ui.inspectedArtefact).toBe(a);
@@ -188,7 +190,7 @@ describe('equality extend picking', () => {
     });
 
     function makeVertices(...labels: string[]): ReturnType<Drawing['newArtefact']>[] {
-        return labels.map(label => getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label }, 'root'));
+        return labels.map(label => getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label }, 'root'));
     }
 
     it('adds a picked artefact as an additional equalized child', () => {
@@ -217,7 +219,7 @@ describe('equality extend picking', () => {
 
     it('rejects an artefact of a different sort with an error toast', () => {
         const [v0, v1] = makeVertices('v0', 'v1');
-        const e = getDrawing().newArtefact('Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e' }, 'root');
+        const e = getDrawing().newArtefact('category.Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e' }, 'root');
         const eq = getDrawing().newEqualityArtefact([v0, v1], 'root');
 
         toggleEqualityExtend(eq);
@@ -342,7 +344,7 @@ describe('equality merge', () => {
     });
 
     function makeVertices(...labels: string[]): ReturnType<Drawing['newArtefact']>[] {
-        return labels.map(label => getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label }, 'root'));
+        return labels.map(label => getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label }, 'root'));
     }
 
     it('opens a selection for two dependencies and merges into the chosen survivor', () => {
@@ -399,12 +401,12 @@ describe('equality merge', () => {
     });
 
     it('reports incompatible dependencies instead of merging them', () => {
-        const v0 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
-        const v0Alt = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v0Alt' }, 'root');
-        const v1 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
+        const v0 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
+        const v0Alt = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0Alt' }, 'root');
+        const v1 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
         getDrawing().newEqualityArtefact([v0, v0Alt], 'root');
-        const e0 = getDrawing().newArtefact('Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e0' }, 'root');
-        const e0Alt = getDrawing().newArtefact('Edge', { source: v0Alt, target: v1 }, { width: 2, bend: 0, label: 'e0Alt' }, 'root');
+        const e0 = getDrawing().newArtefact('category.Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e0' }, 'root');
+        const e0Alt = getDrawing().newArtefact('category.Edge', { source: v0Alt, target: v1 }, { width: 2, bend: 0, label: 'e0Alt' }, 'root');
         const eq = getDrawing().newEqualityArtefact([e0, e0Alt], 'root');
 
         startEqualityMerge(eq);
@@ -484,7 +486,7 @@ describe('merge recording', () => {
     });
 
     function startRecording(stmt: Drawing): void {
-        drawingStore.addDrawing('Statement', stmt);
+        drawingStore.addDrawing('Statement', stmt, 'category');
         ui.activeDrawingName = 'Statement';
         // These tests exercise the recorder's merge steps, not the Start Proof
         // gate (which requires a first-order statement), so start directly.
@@ -555,8 +557,8 @@ describe('merge recording', () => {
         const a = makeVertex(stmt, 'a');
         const b = makeVertex(stmt, 'b');
         const e1 = makeEdge(stmt, 'e1', a, b);
-        const first = stmt.newArtefact('isMono', { arrow: e1 }, {}, 'root');
-        const second = stmt.newArtefact('isMono', { arrow: e1 }, {}, 'root');
+        const first = stmt.newArtefact('category.isMono', { arrow: e1 }, {}, 'root');
+        const second = stmt.newArtefact('category.isMono', { arrow: e1 }, {}, 'root');
         stmt.newEqualityArtefact([first, second], 'root');
         startRecording(stmt);
 
@@ -579,9 +581,9 @@ describe('merge recording', () => {
         const a = makeVertex(stmt, 'a');
         const b = makeVertex(stmt, 'b');
         const e1 = makeEdge(stmt, 'e1', a, b);
-        const first = stmt.newArtefact('isMono', { arrow: e1 }, {}, 'root');
-        const second = stmt.newArtefact('isMono', { arrow: e1 }, {}, 'root');
-        stmt.newArtefact('isMono', { arrow: e1 }, {}, 'root');
+        const first = stmt.newArtefact('category.isMono', { arrow: e1 }, {}, 'root');
+        const second = stmt.newArtefact('category.isMono', { arrow: e1 }, {}, 'root');
+        stmt.newArtefact('category.isMono', { arrow: e1 }, {}, 'root');
         stmt.newEqualityArtefact([first, second], 'root');
         startRecording(stmt);
 
@@ -647,7 +649,7 @@ describe('merge recording', () => {
 
     it('records nothing when no recording is running', () => {
         const { stmt, first, second } = buildLabelledStatement();
-        drawingStore.addDrawing('Statement', stmt);
+        drawingStore.addDrawing('Statement', stmt, 'category');
         ui.activeDrawingName = 'Statement';
         expect(rocqRecorder.isActive()).toBe(false);
 
@@ -695,7 +697,7 @@ describe('data change recording', () => {
         const edge = makeEdge(stmt, 'g', first, second);
         stmt.addLayer('conc', 'Conclusion', 'root');
         const conclusion = makeEdge(stmt, 'c', first, second, 'conc');
-        drawingStore.addDrawing('Statement', stmt);
+        drawingStore.addDrawing('Statement', stmt, 'category');
         ui.activeDrawingName = 'Statement';
         rocqRecorder.start(stmt, 'Statement', sortStore);
         ui.recordingActive = true;
@@ -781,15 +783,15 @@ describe('sort filter matching', () => {
 describe('constructible sorts', () => {
     it('requires an artefact of each dependency sort', () => {
         registerDefaultSorts(sortStore);
-        const vertex = sortStore.getSort('Vertex')!;
-        const edge = sortStore.getSort('Edge')!;
-        const triangle = sortStore.getSort('Triangle')!;
+        const vertex = sortStore.getSort('category.Vertex')!;
+        const edge = sortStore.getSort('category.Edge')!;
+        const triangle = sortStore.getSort('category.Triangle')!;
 
         expect(isSortConstructible(vertex, new Set())).toBe(true);
         expect(isSortConstructible(edge, new Set())).toBe(false);
         // One vertex satisfies both Edge dependencies (source and target).
-        expect(isSortConstructible(edge, new Set(['Vertex']))).toBe(true);
-        expect(isSortConstructible(triangle, new Set(['Vertex']))).toBe(false);
-        expect(isSortConstructible(triangle, new Set(['Edge']))).toBe(true);
+        expect(isSortConstructible(edge, new Set(['category.Vertex']))).toBe(true);
+        expect(isSortConstructible(triangle, new Set(['category.Vertex']))).toBe(false);
+        expect(isSortConstructible(triangle, new Set(['category.Edge']))).toBe(true);
     });
 });

@@ -41,8 +41,8 @@ interface BuiltScenario {
 
 function recordScenario(sortStore: SortStore, scenario: BuiltScenario): string {
     const store = new DrawingStore();
-    store.addDrawing('Main', scenario.host);
-    store.addDrawing(scenario.ruleName, scenario.rule);
+    store.addDrawing('Main', scenario.host, 'category');
+    store.addDrawing(scenario.ruleName, scenario.rule, 'category');
     const recorder = new RocqRecorder();
     recorder.start(scenario.host, 'Main', sortStore);
     let applyResult: ApplyResult;
@@ -85,7 +85,7 @@ function buildMultiEqConclusion(sortStore: SortStore): BuiltScenario {
     const rx = makeVertex(rule, 'x');
     const ry = makeVertex(rule, 'y');
     rule.addLayer('conclusion', 'Conclusion', 'root');
-    rule.newArtefact('Edge', { source: rx, target: ry }, { width: 2, bend: 0, label: 'f' }, 'conclusion');
+    rule.newArtefact('category.Edge', { source: rx, target: ry }, { width: 2, bend: 0, label: 'f' }, 'conclusion');
     rule.newEqualityArtefact([rx, ry], 'conclusion');
     rule.setIsRule(true);
     const apps = findFirstOrderRuleApplications(rule, host);
@@ -214,7 +214,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         recorder.start(main, 'Main', sortStore);
         const result = applySecondOrderRule(rule, main, apps[0], { hostName: 'Main', ruleName: 'SO' });
         for (const derived of result.derivedRules) {
-            store.addDrawing(derived.name, derived.drawing);
+            store.addDrawing(derived.name, derived.drawing, 'category');
         }
         recorder.recordRuleApply(
             rule,
@@ -242,19 +242,19 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
 
     it('compiles sort headers with unified equation variables and nested sorts', () => {
         const sortStore = newSortStore();
-        sortStore.newSort('Wrap', { t: 'Triangle' }, {}, () => null, undefined, [
+        sortStore.newSort('Wrap', { t: 'category.Triangle' }, {}, () => null, undefined, [
             't.1.source = t.o.source'
         ]);
         const host = new Drawing(sortStore);
         const v = makeVertex(host, 'v');
-        const triangle = host.newArtefact('Triangle', {
+        const triangle = host.newArtefact('category.Triangle', {
             '1': makeEdge(host, 'e1', v, v),
             '2': makeEdge(host, 'e2', v, v),
             o: makeEdge(host, 'o', v, v)
         }, {}, 'root');
         host.newArtefact('Wrap', { t: triangle }, {}, 'root');
         const store = new DrawingStore();
-        store.addDrawing('Main', host);
+        store.addDrawing('Main', host, 'category');
         compile('sort_equations', exportDrawingsToRocq(store.getAllDrawings(), sortStore));
     });
 
@@ -265,7 +265,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         const host = new Drawing(sortStore);
         makeVertex(host, 'a');
         makeVertex(host, 'b');
-        store.addDrawing('Main', host);
+        store.addDrawing('Main', host, 'category');
 
         const rule = new Drawing(sortStore);
         const rx = makeVertex(rule, 'x');
@@ -277,7 +277,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         rule.addLayer('conclusion', 'Conclusion', 'root');
         makeEdge(rule, 'ce', rx, ry, 'conclusion');
         rule.setIsRule(true);
-        store.addDrawing('SecondOrderRule', rule);
+        store.addDrawing('SecondOrderRule', rule, 'category');
 
         const recorder = new RocqRecorder();
         recorder.start(host, 'Main', sortStore);
@@ -322,7 +322,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         const host = new Drawing(sortStore);
         makeVertex(host, 'a');
         makeVertex(host, 'b');
-        store.addDrawing('Main', host);
+        store.addDrawing('Main', host, 'category');
 
         const rule = new Drawing(sortStore);
         const rx = makeVertex(rule, 'x');
@@ -334,7 +334,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         rule.addLayer('conclusion', 'Conclusion', 'root');
         makeEdge(rule, 'ce', rx, ry, 'conclusion');
         rule.setIsRule(true);
-        store.addDrawing('SecondOrderRule', rule);
+        store.addDrawing('SecondOrderRule', rule, 'category');
 
         const recorder = new RocqRecorder();
         recorder.start(host, 'Main', sortStore);
@@ -345,7 +345,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         }
         const result = applySecondOrderRule(rule, host, apps[0], { hostName: 'Main', ruleName: 'SecondOrderRule' });
         const sub = result.derivedRules[0];
-        store.addDrawing(sub.name, sub.drawing);
+        store.addDrawing(sub.name, sub.drawing, 'category');
         recorder.recordRuleApply(
             rule,
             'SecondOrderRule',
@@ -391,7 +391,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         const ha = makeVertex(host, 'a');
         const hb = makeVertex(host, 'b');
         makeVertex(host, 'c');
-        store.addDrawing('Main', host);
+        store.addDrawing('Main', host, 'category');
 
         const rule = new Drawing(sortStore);
         const rx = makeVertex(rule, 'x');
@@ -403,7 +403,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         rule.addLayer('conclusion', 'Conclusion', 'root');
         makeEdge(rule, 'ce', rx, ry, 'conclusion');
         rule.setIsRule(true);
-        store.addDrawing('SecondOrderRule', rule);
+        store.addDrawing('SecondOrderRule', rule, 'category');
 
         const recorder = new RocqRecorder();
         recorder.start(host, 'Main', sortStore);
@@ -451,7 +451,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         const result = host.checkLayerProvable('child');
         expect(result.provable).toBe(true);
 
-        store.addDrawing('Main', host);
+        store.addDrawing('Main', host, 'category');
         const recorder = new RocqRecorder();
         recorder.start(host, 'Main', sortStore);
         recorder.recordProveSuccess(host, 'child', result.match ?? null, 'Main');
@@ -468,18 +468,18 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         const mb = makeVertex(host, 'b');
         host.addLayer('child', 'Child Layer', 'root');
         makeEdge(host, 'g', ma, mb, 'child');
-        const mf = host.newArtefact('Edge', { source: ma, target: mb }, { width: 2, bend: 0, label: 'mf' }, 'root');
-        host.newArtefact('isMono', { arrow: mf }, {}, 'root');
+        const mf = host.newArtefact('category.Edge', { source: ma, target: mb }, { width: 2, bend: 0, label: 'mf' }, 'root');
+        host.newArtefact('category.isMono', { arrow: mf }, {}, 'root');
         host.newEqualityArtefact([ma, mb], 'root');
-        store.addDrawing('Main', host);
+        store.addDrawing('Main', host, 'category');
 
         const foo = new Drawing(sortStore);
         const fx = makeVertex(foo, 'x');
         const fy = makeVertex(foo, 'y');
         foo.addLayer('conclusion', 'Conclusion', 'root');
-        foo.newArtefact('Edge', { source: fx, target: fy }, { width: 2, bend: 0, label: 'f' }, 'conclusion');
+        foo.newArtefact('category.Edge', { source: fx, target: fy }, { width: 2, bend: 0, label: 'f' }, 'conclusion');
         foo.setIsRule(true);
-        store.addDrawing('Foo', foo);
+        store.addDrawing('Foo', foo, 'category');
 
         const secondOrderRule = new Drawing(sortStore);
         const sx = makeVertex(secondOrderRule, 'x');
@@ -491,17 +491,17 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         secondOrderRule.addLayer('conclusion', 'Conclusion Layer', 'root');
         makeEdge(secondOrderRule, 'ce', sx, sy, 'conclusion');
         secondOrderRule.setIsRule(true);
-        store.addDrawing('SecondOrderRule', secondOrderRule);
+        store.addDrawing('SecondOrderRule', secondOrderRule, 'category');
 
         const monoRule = new Drawing(sortStore);
         const mx = makeVertex(monoRule, 'x');
         const my = makeVertex(monoRule, 'y');
-        const mfRule = monoRule.newArtefact('Edge', { source: mx, target: my }, { width: 2, bend: 0, label: 'f' }, 'root');
-        monoRule.newArtefact('isMono', { arrow: mfRule }, {}, 'root');
+        const mfRule = monoRule.newArtefact('category.Edge', { source: mx, target: my }, { width: 2, bend: 0, label: 'f' }, 'root');
+        monoRule.newArtefact('category.isMono', { arrow: mfRule }, {}, 'root');
         monoRule.addLayer('conclusion', 'Conclusion Layer', 'root');
         makeEdge(monoRule, 'g', mx, my, 'conclusion');
         monoRule.setIsRule(true);
-        store.addDrawing('MonoRule', monoRule);
+        store.addDrawing('MonoRule', monoRule, 'category');
 
         const eqRule = new Drawing(sortStore);
         const ex = makeVertex(eqRule, 'x');
@@ -510,7 +510,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         eqRule.addLayer('conclusion', 'Conclusion Layer', 'root');
         makeEdge(eqRule, 'g', ex, ey, 'conclusion');
         eqRule.setIsRule(true);
-        store.addDrawing('EqRule', eqRule);
+        store.addDrawing('EqRule', eqRule, 'category');
 
         const recorder = new RocqRecorder();
         recorder.start(host, 'Main', sortStore);
@@ -565,7 +565,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         const a = makeVertex(host, 'a');
         const b = makeVertex(host, 'b');
         const f = makeEdge(host, 'f', a, b);
-        store.addDrawing('Main', host);
+        store.addDrawing('Main', host, 'category');
 
         const recorder = new RocqRecorder();
         recorder.start(host, 'Main', sortStore);
@@ -589,7 +589,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         const g = makeEdge(host, 'g', a, b);
         host.addLayer('child', 'Child Layer', 'root');
         makeEdge(host, 'c', a, b, 'child');
-        store.addDrawing('Main', host);
+        store.addDrawing('Main', host, 'category');
 
         const recorder = new RocqRecorder();
         recorder.start(host, 'Main', sortStore);
@@ -622,7 +622,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         const sortStore = newSortStore();
         const store = new DrawingStore();
         const host = buildProvableChild(sortStore);
-        store.addDrawing('Main', host);
+        store.addDrawing('Main', host, 'category');
 
         const recorder = new RocqRecorder();
         recorder.start(host, 'Main', sortStore);
@@ -637,7 +637,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         const sortStore = newSortStore();
         const store = new DrawingStore();
         const stmt = buildProvableChild(sortStore);
-        store.addDrawing('Stmt', stmt);
+        store.addDrawing('Stmt', stmt, 'category');
         stmt.setIsRule(true);
 
         const recorder = new RocqRecorder();
@@ -668,7 +668,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         const host = new Drawing(sortStore);
         makeVertex(host, 'a');
         makeVertex(host, 'b');
-        store.addDrawing('Main', host);
+        store.addDrawing('Main', host, 'category');
 
         const rule = new Drawing(sortStore);
         const rx = makeVertex(rule, 'x');
@@ -680,7 +680,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         rule.addLayer('conclusion', 'Conclusion', 'root');
         makeEdge(rule, 'ce', rx, ry, 'conclusion');
         rule.setIsRule(true);
-        store.addDrawing('SecondOrderRule', rule);
+        store.addDrawing('SecondOrderRule', rule, 'category');
 
         const recorder = new RocqRecorder();
         recorder.start(host, 'Main', sortStore);
@@ -725,7 +725,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         const host = new Drawing(sortStore);
         makeVertex(host, 'a');
         makeVertex(host, 'b');
-        store.addDrawing('Main', host);
+        store.addDrawing('Main', host, 'category');
 
         const rule = new Drawing(sortStore);
         const rx = makeVertex(rule, 'x');
@@ -737,7 +737,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         rule.addLayer('conclusion', 'Conclusion', 'root');
         makeEdge(rule, 'ce', rx, ry, 'conclusion');
         rule.setIsRule(true);
-        store.addDrawing('SecondOrderRule', rule);
+        store.addDrawing('SecondOrderRule', rule, 'category');
 
         const recorder = new RocqRecorder();
         recorder.start(host, 'Main', sortStore);
@@ -748,7 +748,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         }
         const result1 = applySecondOrderRule(rule, host, apps1[0], { hostName: 'Main', ruleName: 'SecondOrderRule' });
         const s1 = result1.derivedRules[0];
-        store.addDrawing(s1.name, s1.drawing);
+        store.addDrawing(s1.name, s1.drawing, 'category');
         recorder.recordRuleApply(
             rule,
             'SecondOrderRule',
@@ -765,7 +765,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         }
         const result2 = applySecondOrderRule(rule, s1.drawing, apps2[0], { hostName: s1.name, ruleName: 'SecondOrderRule' });
         const s1sub = result2.derivedRules[0];
-        store.addDrawing(s1sub.name, s1sub.drawing);
+        store.addDrawing(s1sub.name, s1sub.drawing, 'category');
         recorder.recordRuleApply(
             rule,
             'SecondOrderRule',
@@ -791,7 +791,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         const host = new Drawing(sortStore);
         makeVertex(host, 'a');
         makeVertex(host, 'b');
-        store.addDrawing('Main', host);
+        store.addDrawing('Main', host, 'category');
 
         const rule = new Drawing(sortStore);
         const rx = makeVertex(rule, 'x');
@@ -807,7 +807,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         rule.addLayer('conclusion', 'Conclusion', 'root');
         makeEdge(rule, 'ce', rx, ry, 'conclusion');
         rule.setIsRule(true);
-        store.addDrawing('MultiPremiseRule', rule);
+        store.addDrawing('MultiPremiseRule', rule, 'category');
 
         const recorder = new RocqRecorder();
         recorder.start(host, 'Main', sortStore);
@@ -821,8 +821,8 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
 
         const sub1 = result.derivedRules[0];
         const sub2 = result.derivedRules[1];
-        store.addDrawing(sub1.name, sub1.drawing);
-        store.addDrawing(sub2.name, sub2.drawing);
+        store.addDrawing(sub1.name, sub1.drawing, 'category');
+        store.addDrawing(sub2.name, sub2.drawing, 'category');
 
         const childLayer1 = getFirstOrderStatementChildLayer(sub1.drawing);
         if (!childLayer1) {

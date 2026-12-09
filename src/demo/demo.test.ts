@@ -5,7 +5,7 @@ describe('default sort registration', () => {
     it('registers the five default sorts', () => {
         const { sortStore } = newDemoContext();
         const names = sortStore.getAllSorts().map(s => s.name);
-        expect(names).toEqual(expect.arrayContaining(['Vertex', 'Edge', 'Pullback', 'Triangle', 'Equality']));
+        expect(names).toEqual(expect.arrayContaining(['category.Vertex', 'category.Edge', 'category.Pullback', 'category.Triangle', 'Equality']));
     });
 });
 
@@ -38,8 +38,8 @@ describe('demo drawing construction', () => {
         expect(labels).toContain('r2');
         expect(labels).toContain('cd0');
 
-        expect(artefacts.some(a => a.sortName === 'Pullback')).toBe(true);
-        expect(artefacts.some(a => a.sortName === 'Triangle')).toBe(true);
+        expect(artefacts.some(a => a.sortName === 'category.Pullback')).toBe(true);
+        expect(artefacts.some(a => a.sortName === 'category.Triangle')).toBe(true);
         expect(artefacts.some(a => a.sortName === 'Equality')).toBe(true);
 
         expect(labels).not.toContain('tv0');

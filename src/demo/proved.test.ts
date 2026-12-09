@@ -7,6 +7,8 @@ import {
     type Layer
 } from '../index.svelte.ts';
 import { makeDrawing, makeVertex, makeEdge, makeStore, newSortStore } from './helpers';
+import { exportHrx } from '../hrx/export';
+import { loadHrxArchive } from '../hrx/load';
 
 function childIdOf(child: Layer | null): string | null {
     return child ? child.id : null;
@@ -74,25 +76,25 @@ describe('proved flag management', () => {
     it('does not pre-set the proved flag when a drawing is added', () => {
         const store = makeStore();
         const host = buildProvableStatement();
-        store.addDrawing('Statement', host);
+        store.addDrawing('Statement', host, 'category');
         expect(store.getDrawing('Statement')?.proved).toBe(false);
     });
 
     it('preserves proved across an export/import round-trip', () => {
         const store = makeStore();
-        store.addDrawing('Statement', buildProvableStatement());
+        store.addDrawing('Statement', buildProvableStatement(), 'category');
         store.setDrawingProved('Statement', true);
-        const json = store.exportDrawingsJSON(['Statement']);
+        const hrx = exportHrx(['Statement'], newSortStore(), store);
 
         const imported = new DrawingStore();
-        imported.importDrawingsJSON(json, newSortStore());
+        loadHrxArchive(hrx, newSortStore(), imported);
         expect(imported.getDrawing('Statement')?.proved).toBe(true);
     });
 
     it('keeps the cached proved flag when the drawing content changes', () => {
         const store = makeStore();
         const host = buildProvableStatement();
-        store.addDrawing('Statement', host);
+        store.addDrawing('Statement', host, 'category');
         store.setDrawingProved('Statement', true);
 
         host.removeLayer('child');
@@ -104,7 +106,7 @@ describe('DrawingStore.setDrawingProved', () => {
     it('updates the proved flag on the stored record', () => {
         const store = makeStore();
         const host = buildProvableStatement();
-        store.addDrawing('Statement', host);
+        store.addDrawing('Statement', host, 'category');
         store.setDrawingProved('Statement', false);
         expect(store.getDrawing('Statement')?.proved).toBe(false);
         store.setDrawingProved('Statement', true);

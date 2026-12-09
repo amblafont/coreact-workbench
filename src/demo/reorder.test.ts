@@ -98,7 +98,7 @@ describe('Drawing.moveArtefact', () => {
         const d = makeDrawing();
         const v0 = makeVertex(d, 'v0');
         d.addLayer('layer-1', 'L1', 'root');
-        const v1 = d.newArtefact('Vertex', {}, { position: [0, 0], label: 'v1' }, 'layer-1');
+        const v1 = d.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v1' }, 'layer-1');
         const v2 = makeVertex(d, 'v2');
 
         d.moveArtefact(v1, -1);
@@ -164,7 +164,7 @@ describe('moveArtefact roundtrip (save → load)', () => {
         d.moveArtefact(v1, -1);
         expect(d.getArtefacts()).toEqual([v1, v0, v2]);
 
-        store.addDrawing('Test', d);
+        store.addDrawing('Test', d, 'category');
 
         const d2 = DrawingStore.hydrateDrawing(DrawingStore.drawingToSavedDrawing('Test', store.getDrawing('Test')!.drawing), newSortStore());
 
@@ -183,7 +183,7 @@ describe('moveArtefact roundtrip (save → load)', () => {
         d.moveArtefact(v1, -1);
         expect(d.getArtefacts().map(a => a.data.label)).toEqual(['v0', 'v1', 'e0', 'e1']);
 
-        store.addDrawing('Test', d);
+        store.addDrawing('Test', d, 'category');
 
         const d2 = DrawingStore.hydrateDrawing(DrawingStore.drawingToSavedDrawing('Test', store.getDrawing('Test')!.drawing), newSortStore());
 
@@ -203,7 +203,7 @@ describe('moveArtefact roundtrip (save → load)', () => {
         d.moveArtefact(v1, 1);
         expect(d.getArtefacts().map(a => a.data.label)).toEqual(['v0', 'e0', 'v1', 'v2']);
 
-        store.addDrawing('Test', d);
+        store.addDrawing('Test', d, 'category');
 
         const d2 = DrawingStore.hydrateDrawing(DrawingStore.drawingToSavedDrawing('Test', store.getDrawing('Test')!.drawing), newSortStore());
 
@@ -220,7 +220,7 @@ describe('nested layers stored child-before-parent', () => {
         makeVertex(d, 'v0');
         d.addLayer('parent', 'Parent', 'root');
         d.addLayer('child', 'Child', 'parent');
-        d.newArtefact('Vertex', {}, { position: [0, 0], label: 'v1' }, 'child');
+        d.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v1' }, 'child');
 
         const saved = DrawingStore.drawingToSavedDrawing('Nested', d);
         // A saved drawing can list a child layer before its parent.

@@ -91,7 +91,7 @@
             <input
                 bind:this={importInput}
                 type="file"
-                accept=".json,.hrx"
+                accept=".hrx"
                 style="display: none;"
                 onchange={onImportFile}
             />

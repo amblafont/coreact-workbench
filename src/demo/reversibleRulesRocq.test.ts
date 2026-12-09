@@ -18,7 +18,7 @@ function buildReverseHost(sortStore: Drawing['sortStore']): Drawing {
     makeEdge(host, 'g', v1, v2);
     makeEdge(host, 'h', v0, v2);
     const f = host.getArtefacts().find(a => a.data.label === 'f')!;
-    host.newArtefact('isMono', { arrow: f }, {}, 'root');
+    host.newArtefact('category.isMono', { arrow: f }, {}, 'root');
     const dv = makeVertex(host, 'dv');
     // Never asserted equal to anything, so the 'Goal' layer stays unprovable.
     makeEdge(host, 'goal-edge', dv, v0, 'goal');
@@ -51,10 +51,10 @@ describe('recording and replaying a reverse rule application', () => {
         const rule = buildSecondOrderRule();
         rule.setIsReversible(true);
         const store = new DrawingStore();
-        store.addDrawing('SO', rule);
+        store.addDrawing('SO', rule, 'category');
 
         const host = buildReverseHost(rule.sortStore);
-        store.addDrawing('Main', host);
+        store.addDrawing('Main', host, 'category');
 
         const [reverseResult] = generateFirstOrderReverseRules(rule);
         const virtualName = reverseRuleEntryName('SO', reverseResult.premiseName);
@@ -91,7 +91,7 @@ describe('recording and replaying a reverse rule application', () => {
 
         snapshot.setRocqProof(script);
         snapshot.setProofTrace(trace);
-        store.addDrawing('Main proof', snapshot);
+        store.addDrawing('Main proof', snapshot, 'category');
 
         const replay = replayRocqProofTrace(trace, store, rule.sortStore);
         expect(replay.script).toBe(script);

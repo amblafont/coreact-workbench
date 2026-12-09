@@ -23,12 +23,43 @@ function triangleEdges(drawing: Drawing): Record<string, Artefact> {
     };
 }
 
+// The HRX equation-conflict checks below apply to sorts declared outside any
+// structure, which are exported through the flat `sorts.json` layout.
+function flatSortStore(): SortStore {
+    const sortStore = new SortStore();
+    sortStore.newSort('Vertex', {}, { position: 'position' }, () => null);
+    sortStore.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, { width: 'number' }, () => null);
+    sortStore.newSort('Triangle', { '1': 'Edge', '2': 'Edge', o: 'Edge' }, {}, () => null, undefined, [
+        '1.source = o.source',
+        '1.target = 2.source',
+        '2.target = o.target'
+    ]);
+    return sortStore;
+}
+
+function flatVertex(drawing: Drawing, label: string): Artefact {
+    return drawing.newArtefact('Vertex', {}, { position: [0, 0], label }, 'root');
+}
+
+function flatEdge(drawing: Drawing, label: string, source: Artefact, target: Artefact): Artefact {
+    return drawing.newArtefact('Edge', { source, target }, { width: 2, label }, 'root');
+}
+
+function flatTriangleEdges(drawing: Drawing): Record<string, Artefact> {
+    const v = flatVertex(drawing, 'v');
+    return {
+        '1': flatEdge(drawing, 'e1', v, v),
+        '2': flatEdge(drawing, 'e2', v, v),
+        o: flatEdge(drawing, 'o', v, v)
+    };
+}
+
 function triangleHrx(): string {
-    const sortStore = newSortStore();
+    const sortStore = flatSortStore();
     const drawing = new Drawing(sortStore);
-    drawing.newArtefact('Triangle', triangleEdges(drawing), {}, 'root');
+    drawing.newArtefact('Triangle', flatTriangleEdges(drawing), {}, 'root');
     const drawingStore = new DrawingStore();
-    drawingStore.addDrawing('TriangleDrawing', drawing);
+    drawingStore.addDrawing('TriangleDrawing', drawing, 'category');
     return exportHrx(['TriangleDrawing'], sortStore, drawingStore);
 }
 
@@ -43,7 +74,7 @@ function removeTriangleEquations(hrx: string): string {
 describe('sort equations', () => {
     it('parses n-ary and chained equations when the sort is declared', () => {
         const sortStore = newSortStore();
-        const triangle = sortStore.getSort('Triangle')!;
+        const triangle = sortStore.getSort('category.Triangle')!;
         expect(triangle.equations.map(eq => eq.raw)).toEqual([
             '1.source = o.source',
             '1.target = 2.source',
@@ -53,7 +84,7 @@ describe('sort equations', () => {
 
         sortStore.newSort(
             'Chain',
-            { a: 'Edge', b: 'Edge', c: 'Edge' },
+            { a: 'category.Edge', b: 'category.Edge', c: 'category.Edge' },
             {},
             () => null,
             undefined,
@@ -62,10 +93,10 @@ describe('sort equations', () => {
         expect(sortStore.getSort('Chain')!.equations[0].paths).toHaveLength(3);
 
         expect(() => sortStore.newSort(
-            'BadPath', { a: 'Edge' }, {}, () => null, undefined, ['a.missing = a.source']
+            'BadPath', { a: 'category.Edge' }, {}, () => null, undefined, ['a.missing = a.source']
         )).toThrow(/unknown dependency 'missing'/);
         expect(() => sortStore.newSort(
-            'BadDepth', { a: 'Edge' }, {}, () => null, undefined, ['a = a.source']
+            'BadDepth', { a: 'category.Edge' }, {}, () => null, undefined, ['a = a.source']
         )).toThrow(/must end at a dependency with no dependencies/);
     });
 
@@ -79,7 +110,7 @@ describe('sort equations', () => {
             '2': makeEdge(strict, 'cb', c, b),
             o: makeEdge(strict, 'ba', b, a)
         };
-        expect(() => strict.newArtefact('Triangle', invalid, {}, 'root'))
+        expect(() => strict.newArtefact('category.Triangle', invalid, {}, 'root'))
             .toThrow(/violates equation '1.source = o.source'/);
 
         const provable = makeDrawingForSorts();
@@ -87,7 +118,7 @@ describe('sort equations', () => {
         const y = makeVertex(provable, 'y');
         const z = makeVertex(provable, 'z');
         provable.newEqualityArtefact([x, y], 'root');
-        expect(provable.newArtefact('Triangle', {
+        expect(provable.newArtefact('category.Triangle', {
             '1': makeEdge(provable, 'xz', x, z),
             '2': makeEdge(provable, 'zy', z, y),
             o: makeEdge(provable, 'yx', y, x)
@@ -96,14 +127,14 @@ describe('sort equations', () => {
 
     it('validates deep paths through dependency sorts', () => {
         const sortStore = newSortStore();
-        sortStore.newSort('Wrap', { t: 'Triangle' }, {}, () => null, undefined, [
+        sortStore.newSort('Wrap', { t: 'category.Triangle' }, {}, () => null, undefined, [
             't.1.source = t.o.source = t.2.target'
         ]);
         const drawing = new Drawing(sortStore);
 
         const bad = makeVertex(drawing, 'bad');
         const other = makeVertex(drawing, 'other');
-        const badTriangle = drawing.newArtefact('Triangle', {
+        const badTriangle = drawing.newArtefact('category.Triangle', {
             '1': makeEdge(drawing, 'bad1', bad, other),
             '2': makeEdge(drawing, 'bad2', other, other),
             o: makeEdge(drawing, 'bado', other, bad)
@@ -111,7 +142,7 @@ describe('sort equations', () => {
         expect(() => drawing.newArtefact('Wrap', { t: badTriangle }, {}, 'root'))
             .toThrow(/violates equation 't.1.source = t.o.source = t.2.target'/);
 
-        const goodTriangle = drawing.newArtefact('Triangle', triangleEdges(drawing), {}, 'root');
+        const goodTriangle = drawing.newArtefact('category.Triangle', triangleEdges(drawing), {}, 'root');
         expect(drawing.newArtefact('Wrap', { t: goodTriangle }, {}, 'root')).toBeDefined();
     });
 
@@ -123,7 +154,7 @@ describe('sort equations', () => {
         const w = makeVertex(drawing, 'w');
         const xy = drawing.newEqualityArtefact([x, y], 'root');
         const zw = drawing.newEqualityArtefact([z, w], 'root');
-        const triangle = drawing.newArtefact('Triangle', {
+        const triangle = drawing.newArtefact('category.Triangle', {
             '1': makeEdge(drawing, 'yz', y, z),
             '2': makeEdge(drawing, 'zw', z, w),
             o: makeEdge(drawing, 'xz', x, z)
@@ -139,13 +170,7 @@ describe('sort equations', () => {
     });
 
     it('round-trips equations through HRX and detects schema conflicts', () => {
-        const sortStore = newSortStore();
-        const drawing = new Drawing(sortStore);
-        drawing.newArtefact('Triangle', triangleEdges(drawing), {}, 'root');
-        const drawingStore = new DrawingStore();
-        drawingStore.addDrawing('TriangleDrawing', drawing);
-
-        const hrx = exportHrx(['TriangleDrawing'], sortStore, drawingStore);
+        const hrx = triangleHrx();
         const records = JSON.parse(parseHrx(hrx).sections.get('sorts.json')!) as Array<{
             name: string;
             equations?: string[];
@@ -176,7 +201,7 @@ describe('sort equations', () => {
         const archive = serializeHrx(sections);
 
         const asked: Array<{ name: string; existing: string[]; imported: string[] }> = [];
-        const acceptedSorts = newSortStore();
+        const acceptedSorts = flatSortStore();
         const accepted = loadHrxArchive(archive, acceptedSorts, new DrawingStore(), {
             resolveSortEquationConflict: (name, existing, imported) => {
                 asked.push({ name, existing, imported });
@@ -201,7 +226,7 @@ describe('sort equations', () => {
             '2.target = o.target'
         ]);
 
-        const cancelledSorts = newSortStore();
+        const cancelledSorts = flatSortStore();
         let prompts = 0;
         expect(() => loadHrxArchive(archive, cancelledSorts, new DrawingStore(), {
             resolveSortEquationConflict: () => {
@@ -212,29 +237,29 @@ describe('sort equations', () => {
         expect(prompts).toBe(1);
         expect(cancelledSorts.getModuleSource('cancelProbe')).toBeUndefined();
 
-        expect(() => loadHrxArchive(archive, newSortStore(), new DrawingStore()))
+        expect(() => loadHrxArchive(archive, flatSortStore(), new DrawingStore()))
             .toThrow(/declares fewer equations/);
     });
 
     it('treats chained and pairwise equations as equivalent without prompting', () => {
         const deps = { a: 'Edge', b: 'Edge', c: 'Edge' };
-        const archiveSorts = newSortStore();
+        const archiveSorts = flatSortStore();
         archiveSorts.newSort('Chain', deps, {}, () => null, undefined, [
             'a.source = b.source = c.source'
         ]);
         archiveSorts.setSortSource('Chain', { drawBody: 'return null;', requires: [] });
         const archiveDrawing = new Drawing(archiveSorts);
-        const v = makeVertex(archiveDrawing, 'v');
+        const v = flatVertex(archiveDrawing, 'v');
         archiveDrawing.newArtefact('Chain', {
-            a: makeEdge(archiveDrawing, 'a', v, v),
-            b: makeEdge(archiveDrawing, 'b', v, v),
-            c: makeEdge(archiveDrawing, 'c', v, v)
+            a: flatEdge(archiveDrawing, 'a', v, v),
+            b: flatEdge(archiveDrawing, 'b', v, v),
+            c: flatEdge(archiveDrawing, 'c', v, v)
         }, {}, 'root');
         const archiveStore = new DrawingStore();
-        archiveStore.addDrawing('ChainDrawing', archiveDrawing);
+        archiveStore.addDrawing('ChainDrawing', archiveDrawing, 'category');
         const archive = exportHrx(['ChainDrawing'], archiveSorts, archiveStore);
 
-        const workspace = newSortStore();
+        const workspace = flatSortStore();
         workspace.newSort('Chain', deps, {}, () => null, undefined, [
             'a.source = b.source',
             'b.source = c.source'
@@ -256,7 +281,7 @@ describe('sort equations', () => {
     });
 
     it('still rejects imported sorts with stronger or incompatible equations', () => {
-        const sortStore = newSortStore();
+        const sortStore = flatSortStore();
         sortStore.getSort('Triangle')!.equations = [];
         let prompts = 0;
         expect(() => loadHrxArchive(triangleHrx(), sortStore, new DrawingStore(), {
@@ -269,22 +294,22 @@ describe('sort equations', () => {
     });
 
     it('rejects an imported drawing that breaks equations kept from the existing sort', () => {
-        const sourceSorts = newSortStore();
+        const sourceSorts = flatSortStore();
         sourceSorts.getSort('Triangle')!.equations = [];
         const drawing = new Drawing(sourceSorts);
-        const a = makeVertex(drawing, 'a');
-        const b = makeVertex(drawing, 'b');
-        const c = makeVertex(drawing, 'c');
+        const a = flatVertex(drawing, 'a');
+        const b = flatVertex(drawing, 'b');
+        const c = flatVertex(drawing, 'c');
         drawing.newArtefact('Triangle', {
-            '1': makeEdge(drawing, 'ac', a, c),
-            '2': makeEdge(drawing, 'cb', c, b),
-            o: makeEdge(drawing, 'ba', b, a)
+            '1': flatEdge(drawing, 'ac', a, c),
+            '2': flatEdge(drawing, 'cb', c, b),
+            o: flatEdge(drawing, 'ba', b, a)
         }, {}, 'root');
         const sourceStore = new DrawingStore();
-        sourceStore.addDrawing('InvalidTriangle', drawing);
+        sourceStore.addDrawing('InvalidTriangle', drawing, 'category');
         const archive = exportHrx(['InvalidTriangle'], sourceSorts, sourceStore);
 
-        expect(() => loadHrxArchive(archive, newSortStore(), new DrawingStore(), {
+        expect(() => loadHrxArchive(archive, flatSortStore(), new DrawingStore(), {
             resolveSortEquationConflict: () => true
         })).toThrow(/violates equation/);
     });
@@ -294,7 +319,7 @@ describe('sort equations', () => {
 
         const rule = new Drawing(sortStore);
         const rx = makeVertex(rule, 'rx');
-        rule.newArtefact('Triangle', {
+        rule.newArtefact('category.Triangle', {
             '1': makeEdge(rule, 're1', rx, rx),
             '2': makeEdge(rule, 're2', rx, rx),
             o: makeEdge(rule, 'ro', rx, rx)
@@ -307,7 +332,7 @@ describe('sort equations', () => {
         const a = makeVertex(invalidHost, 'a');
         const b = makeVertex(invalidHost, 'b');
         const c = makeVertex(invalidHost, 'c');
-        invalidHost.newArtefact('Triangle', {
+        invalidHost.newArtefact('category.Triangle', {
             '1': makeEdge(invalidHost, 'ac', a, c),
             '2': makeEdge(invalidHost, 'cb', c, b),
             o: makeEdge(invalidHost, 'ba', b, a)
@@ -322,14 +347,14 @@ describe('sort equations', () => {
         const pa = makeVertex(provability, 'pa');
         const pb = makeVertex(provability, 'pb');
         const pc = makeVertex(provability, 'pc');
-        provability.newArtefact('Triangle', {
+        provability.newArtefact('category.Triangle', {
             '1': makeEdge(provability, 'pac', pa, pc),
             '2': makeEdge(provability, 'pcb', pc, pb),
             o: makeEdge(provability, 'pba', pb, pa)
         }, {}, 'root', false);
         const px = makeVertex(provability, 'px');
         provability.addLayer('conclusion', 'Conclusion', 'root');
-        provability.newArtefact('Triangle', {
+        provability.newArtefact('category.Triangle', {
             '1': makeEdge(provability, 'ce1', px, px),
             '2': makeEdge(provability, 'ce2', px, px),
             o: makeEdge(provability, 'co', px, px)
@@ -338,12 +363,12 @@ describe('sort equations', () => {
     });
 
     it('exports unified Rocq headers, including nested sorts', () => {
-        const sortStore = newSortStore();
+        const sortStore = flatSortStore();
         sortStore.newSort('Wrap', { t: 'Triangle' }, {}, () => null, undefined, [
             't.1.source = t.o.source'
         ]);
         const drawingStore = new DrawingStore();
-        drawingStore.addDrawing('D', new Drawing(sortStore));
+        drawingStore.addDrawing('D', new Drawing(sortStore), 'category');
         const code = exportDrawingsToRocq(drawingStore.getAllDrawings(), sortStore);
 
         expect(code).toContain(
@@ -367,7 +392,7 @@ describe('sort equations', () => {
         expect(result.derivedRules).toHaveLength(1);
 
         const derived = result.derivedRules[0].drawing;
-        expect(derived.getArtefacts().some(a => a.sortName === 'Triangle')).toBe(true);
+        expect(derived.getArtefacts().some(a => a.sortName === 'category.Triangle')).toBe(true);
         expect(() => derived.validateDrawingEquations()).not.toThrow();
     });
 
@@ -384,7 +409,7 @@ describe('sort equations', () => {
 /** Minimal AddIso / IdIsIso scenario with a Triangle justified by a premise equality. */
 function buildAddIsoScenario(withPremiseEquality: boolean): { rule: Drawing; host: Drawing } {
     const sortStore = newSortStore();
-    sortStore.newSort('isIso', { arrow: 'Edge' }, {}, () => null);
+    sortStore.newSort('isIso', { arrow: 'category.Edge' }, {}, () => null);
 
     const rule = new Drawing(sortStore);
     const ra = makeVertex(rule, 'ra');
@@ -394,12 +419,12 @@ function buildAddIsoScenario(withPremiseEquality: boolean): { rule: Drawing; hos
 
     rule.addLayer('inverse', 'Inverse', 'root');
     rule.addLayer('inverse-goal', 'Inverse Goal', 'inverse');
-    const raPrime = rule.newArtefact('Vertex', {}, { position: [0, 0], label: "ra'" }, 'inverse-goal');
+    const raPrime = rule.newArtefact('category.Vertex', {}, { position: [0, 0], label: "ra'" }, 'inverse-goal');
     if (withPremiseEquality) {
         rule.newEqualityArtefact([ra, raPrime], 'inverse-goal');
     }
     const ida = makeEdge(rule, 'ida', ra, raPrime, 'inverse-goal');
-    rule.newArtefact('Triangle', { '1': rf, '2': rfStar, o: ida }, { bend: 0 }, 'inverse-goal', withPremiseEquality);
+    rule.newArtefact('category.Triangle', { '1': rf, '2': rfStar, o: ida }, { bend: 0 }, 'inverse-goal', withPremiseEquality);
 
     rule.addLayer('conclusion', 'Conclusion', 'root');
     rule.newArtefact('isIso', { arrow: rf }, {}, 'conclusion');
@@ -411,8 +436,8 @@ function buildAddIsoScenario(withPremiseEquality: boolean): { rule: Drawing; hos
     host.newEqualityArtefact([ha, hb], 'root');
     const hi = makeEdge(host, 'i', ha, hb);
     const hiStar = makeEdge(host, 'i*', hb, ha);
-    host.newArtefact('isId', { arrow: hi }, {}, 'root');
-    host.newArtefact('isId', { arrow: hiStar }, {}, 'root');
+    host.newArtefact('category.isId', { arrow: hi }, {}, 'root');
+    host.newArtefact('category.isId', { arrow: hiStar }, {}, 'root');
     host.addLayer('goal', 'Goal', 'root');
     host.newArtefact('isIso', { arrow: hi }, {}, 'goal');
 

@@ -95,8 +95,14 @@ describe('HRX archive support', () => {
 
     it('exports only the sorts and modules needed by the selected drawings', () => {
         const sortStore = new SortStore();
+        sortStore.newSort('Vertex', {}, { position: 'position' }, () => null);
+        sortStore.setSortSource('Vertex', { drawBody: 'return 1;', requires: [] });
+        sortStore.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
+        sortStore.setSortSource('Edge', { drawBody: '//!Require geometry\nreturn 1;', requires: ['geometry'] });
+        sortStore.newSort('Pullback', { p1: 'Edge', p2: 'Edge', q1: 'Edge', q2: 'Edge' }, {}, () => null);
+        sortStore.setSortSource('Pullback', { drawBody: 'return 1;', requires: [] });
+        sortStore.registerModuleSource('geometry', { source: 'return 1;', requires: [] });
         const drawingStore = new DrawingStore();
-        registerDefaultSorts(sortStore);
         loadHrxArchive(EXAMPLE, sortStore, drawingStore);
 
         const hrx = exportHrx(['Example'], sortStore, drawingStore);
@@ -110,7 +116,7 @@ describe('HRX archive support', () => {
         expect(sections.has('sorts/Pullback.js')).toBe(false);
         expect(sections.has('js/geometry.js')).toBe(true);
         expect(sections.has('js/arrow.js')).toBe(false);
-        expect(sections.has('drawings.json')).toBe(true);
+        expect(sections.has('category/drawings.json')).toBe(true);
 
         const freshSorts = new SortStore();
         const freshDrawings = new DrawingStore();
@@ -121,32 +127,55 @@ describe('HRX archive support', () => {
 
     it('round-trips a reversible second-order rule through an HRX archive', () => {
         const sortStore = new SortStore();
-        registerDefaultSorts(sortStore);
         const drawingStore = new DrawingStore();
+        registerDefaultSorts(sortStore, drawingStore);
 
         const rule = new Drawing(sortStore);
-        const v0 = rule.newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
-        const v1 = rule.newArtefact('Vertex', {}, { position: [1, 0], label: 'v1' }, 'root');
+        const v0 = rule.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
+        const v1 = rule.newArtefact('category.Vertex', {}, { position: [1, 0], label: 'v1' }, 'root');
         rule.addLayer('conclusion', 'Conclusion', 'root');
-        rule.newArtefact('Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'concl-edge' }, 'conclusion');
+        rule.newArtefact('category.Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'concl-edge' }, 'conclusion');
         rule.addLayer('premise', 'Premise', 'root');
-        const dv = rule.newArtefact('Vertex', {}, { position: [2, 0], label: 'dv' }, 'premise');
+        const dv = rule.newArtefact('category.Vertex', {}, { position: [2, 0], label: 'dv' }, 'premise');
         rule.addLayer('premise-concl', 'Premise concl', 'premise');
-        rule.newArtefact('Edge', { source: dv, target: v1 }, { width: 2, bend: 0, label: 'premise-edge' }, 'premise-concl');
+        rule.newArtefact('category.Edge', { source: dv, target: v1 }, { width: 2, bend: 0, label: 'premise-edge' }, 'premise-concl');
         rule.setIsRule(true);
         rule.setIsReversible(true);
-        drawingStore.addDrawing('Rev', rule);
+        drawingStore.addDrawing('Rev', rule, 'category');
 
         const hrx = exportHrx(['Rev'], sortStore, drawingStore);
 
         const freshSorts = new SortStore();
         const freshDrawings = new DrawingStore();
+        registerDefaultSorts(freshSorts, freshDrawings);
         loadHrxArchive(hrx, freshSorts, freshDrawings);
 
         const reloaded = freshDrawings.getDrawing('Rev')!.drawing;
         expect(reloaded.isRule).toBe(true);
         expect(freshDrawings.checkIsFirstOrder(reloaded)).toBe(false);
         expect(reloaded.isReversible).toBe(true);
+    });
+
+    it('rejects a top-level drawing that declares no structure', () => {
+        const sections = parseHrx(EXAMPLE).sections;
+        const payload = JSON.parse(sections.get('drawings.json')!);
+        delete payload.drawings[0].structureName;
+        sections.set('drawings.json', JSON.stringify(payload));
+
+        expect(() => loadHrxArchive(serializeHrx(sections), new SortStore(), new DrawingStore()))
+            .toThrow(/not attached to an algebraic structure/);
+    });
+
+    it('exports drawings under their structure and never at the archive root', () => {
+        const sortStore = newSortStore();
+        const drawingStore = new DrawingStore();
+        const drawing = new Drawing(sortStore);
+        makeVertex(drawing, 'a');
+        drawingStore.addDrawing('Loose', drawing, 'category');
+
+        const sections = parseHrx(exportHrx(['Loose'], sortStore, drawingStore)).sections;
+        expect(sections.has('category/drawings.json')).toBe(true);
+        expect(sections.has('drawings.json')).toBe(false);
     });
 
     it('treats a sort without a data field as having empty data', () => {
@@ -230,7 +259,9 @@ describe('HRX archive support', () => {
         const archive = serializeHrx(sections);
 
         const sortStore = new SortStore();
-        registerDefaultSorts(sortStore);
+        sortStore.newSort('Vertex', {}, { position: 'position' }, () => null);
+        sortStore.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
+        sortStore.setSortSource('Vertex', { drawBody: 'return 42;', requires: [] });
         const drawingStore = new DrawingStore();
         const originalSource = sortStore.getSortSource('Vertex');
         const originalDraw = sortStore.getSort('Vertex')!.drawFunction;
@@ -271,7 +302,8 @@ describe('HRX archive support', () => {
         const archive = serializeHrx(sections);
 
         const sortStore = new SortStore();
-        registerDefaultSorts(sortStore);
+        sortStore.newSort('Vertex', {}, { position: 'position' }, () => null);
+        sortStore.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
         const drawingStore = new DrawingStore();
         const plan = analyseHrxArchive(archive, sortStore, drawingStore, { ui: true });
         expect(plan.sorts).toEqual([]);
@@ -329,7 +361,7 @@ describe('built-in sorts', () => {
         const sortStore = new SortStore();
         registerDefaultSorts(sortStore);
 
-        const edge = sortStore.getSort('Edge')!;
+        const edge = sortStore.getSort('category.Edge')!;
         const result = edge.drawFunction(
             {
                 source: { position: [0, 0] },
@@ -356,7 +388,8 @@ describe('HRX merge policy', () => {
     it('keeps an existing matching sort definition', () => {
         const sortStore = new SortStore();
         const drawingStore = new DrawingStore();
-        registerDefaultSorts(sortStore);
+        sortStore.newSort('Vertex', {}, { position: 'position' }, () => null);
+        sortStore.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
         const originalVertex = sortStore.getSort('Vertex')!.drawFunction;
 
         const result = loadHrxArchive(EXAMPLE, sortStore, drawingStore);
@@ -423,7 +456,8 @@ describe('HRX import preview', () => {
         expect(validateHrxPlan(freshPlan, freshSorts, freshDrawings).hasErrors).toBe(false);
 
         const sortStore = new SortStore();
-        registerDefaultSorts(sortStore);
+        sortStore.newSort('Vertex', {}, { position: 'position' }, () => null);
+        sortStore.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
         const drawingStore = new DrawingStore();
         loadHrxArchive(EXAMPLE, sortStore, drawingStore);
 
@@ -535,16 +569,39 @@ describe('HRX import preview', () => {
         expect(drawingStore.getDrawing('Example (1)')).toBeDefined();
     });
 
+function flatSortStore(): SortStore {
+    const sortStore = new SortStore();
+    sortStore.newSort('Vertex', {}, { position: 'position' }, () => null);
+    sortStore.setSortSource('Vertex', { drawBody: 'return 1;', requires: [] });
+    sortStore.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
+    sortStore.setSortSource('Edge', { drawBody: 'return 1;', requires: [] });
+    sortStore.newSort('Triangle', { '1': 'Edge', '2': 'Edge', o: 'Edge' }, { bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null, undefined, [
+        '1.source = o.source',
+        '1.target = 2.source',
+        '2.target = o.target'
+    ]);
+    sortStore.setSortSource('Triangle', { drawBody: 'return 1;', requires: [] });
+    return sortStore;
+}
+
+function flatVertex(drawing: Drawing, label: string): ReturnType<Drawing['newArtefact']> {
+    return drawing.newArtefact('Vertex', {}, { position: [0, 0], label }, 'root');
+}
+
+function flatEdge(drawing: Drawing, label: string, source: ReturnType<Drawing['newArtefact']>, target: ReturnType<Drawing['newArtefact']>): ReturnType<Drawing['newArtefact']> {
+    return drawing.newArtefact('Edge', { source, target }, { width: 2, bend: 0, label }, 'root');
+}
+
     it('applies the two existing-sort toggles independently', () => {
-        const archiveSorts = newSortStore();
+        const archiveSorts = flatSortStore();
         const archiveDrawing = new Drawing(archiveSorts);
-        const v = makeVertex(archiveDrawing, 'v');
-        const e1 = makeEdge(archiveDrawing, 'e1', v, v);
-        const e2 = makeEdge(archiveDrawing, 'e2', v, v);
-        const e3 = makeEdge(archiveDrawing, 'e3', v, v);
+        const v = flatVertex(archiveDrawing, 'v');
+        const e1 = flatEdge(archiveDrawing, 'e1', v, v);
+        const e2 = flatEdge(archiveDrawing, 'e2', v, v);
+        const e3 = flatEdge(archiveDrawing, 'e3', v, v);
         archiveDrawing.newArtefact('Triangle', { '1': e1, '2': e2, o: e3 }, { bend: 0 }, 'root');
         const archiveStore = new DrawingStore();
-        archiveStore.addDrawing('TriangleDrawing', archiveDrawing);
+        archiveStore.addDrawing('TriangleDrawing', archiveDrawing, 'category');
 
         const sections = parseHrx(exportHrx(['TriangleDrawing'], archiveSorts, archiveStore)).sections;
         sections.set('sorts/Vertex.js', `${sections.get('sorts/Vertex.js')}\n// preview marker\n`);
@@ -553,7 +610,7 @@ describe('HRX import preview', () => {
         sections.set('sorts.json', JSON.stringify(records));
         const archive = serializeHrx(sections);
 
-        const workspace = newSortStore();
+        const workspace = flatSortStore();
         const originalEquations = workspace.getSort('Triangle')!.equations.length;
         const originalBody = workspace.getSortSource('Vertex')!.drawBody;
         const plan = analyseHrxArchive(archive, workspace, new DrawingStore(), { ui: true });
@@ -575,15 +632,15 @@ describe('HRX import preview', () => {
     });
 
     it('reports incompatible equations without marking them as weaker', () => {
-        const sortStore = newSortStore();
+        const sortStore = flatSortStore();
         const drawing = new Drawing(sortStore);
-        const v = makeVertex(drawing, 'v');
-        const e1 = makeEdge(drawing, 'e1', v, v);
-        const e2 = makeEdge(drawing, 'e2', v, v);
-        const e3 = makeEdge(drawing, 'e3', v, v);
+        const v = flatVertex(drawing, 'v');
+        const e1 = flatEdge(drawing, 'e1', v, v);
+        const e2 = flatEdge(drawing, 'e2', v, v);
+        const e3 = flatEdge(drawing, 'e3', v, v);
         drawing.newArtefact('Triangle', { '1': e1, '2': e2, o: e3 }, { bend: 0 }, 'root');
         const drawingStore = new DrawingStore();
-        drawingStore.addDrawing('TriangleDrawing', drawing);
+        drawingStore.addDrawing('TriangleDrawing', drawing, 'category');
 
         const sections = parseHrx(exportHrx(['TriangleDrawing'], sortStore, drawingStore)).sections;
         const records = JSON.parse(sections.get('sorts.json')!);

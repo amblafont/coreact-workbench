@@ -112,7 +112,6 @@ export {
     unmarkInvalidRules,
     setActiveDrawing,
     getSelectedDrawingNames,
-    downloadDrawingsJson,
     openCodeExport,
     closeCodeExport,
     copyCodeToClipboard,

@@ -37,9 +37,9 @@ describe('rule filter reactivity (ui.* state)', () => {
         drawingStore.clear();
         getDrawing().clear(true);
         const { rule } = buildComposableEdgesRule();
-        drawingStore.addDrawing('Rule', rule);
+        drawingStore.addDrawing('Rule', rule, 'category');
         const { host } = buildComposableHost();
-        drawingStore.addDrawing('Host', host);
+        drawingStore.addDrawing('Host', host, 'category');
         setActiveDrawing('Host');
 
         let entries = $derived(computeRuleApplications());
@@ -79,10 +79,10 @@ describe('rule filter reactivity (ui.* state)', () => {
         ui.filterFlexibleMatches = false;
         ui.ruleFilterArtefacts.clear();
         const { rule } = buildComposableEdgesRule();
-        drawingStore.addDrawing('Rule', rule);
+        drawingStore.addDrawing('Rule', rule, 'category');
         const { host } = buildComposableHost();
         const unrelated = makeVertex(host, 'unrelated');
-        drawingStore.addDrawing('Host', host);
+        drawingStore.addDrawing('Host', host, 'category');
         setActiveDrawing('Host');
 
         let entries = $derived(computeRuleApplications());

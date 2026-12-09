@@ -191,7 +191,8 @@
         }
       ],
       "isRule": true,
-      "isFirstOrder": false
+      "isFirstOrder": false,
+      "structureName": "category"
     },
     {
       "name": "Main",
@@ -258,7 +259,8 @@
         }
       ],
       "isRule": false,
-      "isFirstOrder": false
+      "isFirstOrder": false,
+      "structureName": "category"
     }
   ]
 }

@@ -32,8 +32,31 @@ export function sanitizeIdent(raw: string): string {
     return s;
 }
 
-export function rocqSortIdent(sortName: string): string {
-    return sanitizeIdent(sortName);
+export function findSharedStructurePrefix(sortNames: string[]): string {
+    const nonEquality = sortNames.filter(n => n !== "Equality");
+    if (nonEquality.length === 0) return "";
+    let commonPrefix: string | null = null;
+    for (const name of nonEquality) {
+        const dotIndex = name.indexOf(".");
+        if (dotIndex === -1) {
+            return "";
+        }
+        const prefix = name.slice(0, dotIndex + 1);
+        if (commonPrefix === null) {
+            commonPrefix = prefix;
+        } else if (commonPrefix !== prefix) {
+            return "";
+        }
+    }
+    return commonPrefix ?? "";
+}
+
+export function rocqSortIdent(sortName: string, sharedPrefix: string = ""): string {
+    let name = sortName;
+    if (sharedPrefix && name.startsWith(sharedPrefix)) {
+        name = name.slice(sharedPrefix.length);
+    }
+    return sanitizeIdent(name);
 }
 
 export function ruleParamBaseName(drawingName: string): string {
@@ -267,10 +290,12 @@ function sortHeaderType(sortStore: SortStore, def: SortDefinition): string {
         }
     };
 
+    const sharedPrefix = findSharedStructurePrefix(sortStore.getSortNames());
     const dependencyType = (sortName: string, prefix: DependencyPath): string => {
         const current = getSort(sortStore, sortName);
         const args = Object.keys(current.dependencies).map(depKey => resolveName([...prefix, depKey]));
-        return args.length === 0 ? rocqSortIdent(sortName) : `${rocqSortIdent(sortName)} ${args.join(" ")}`;
+        const ident = rocqSortIdent(sortName, sharedPrefix);
+        return args.length === 0 ? ident : `${ident} ${args.join(" ")}`;
     };
 
     for (const [depKey, depSortName] of deps) {
@@ -311,7 +336,8 @@ export interface DrawingModel {
 export function buildDrawingModel(
     drawing: Drawing,
     name: string,
-    registry: NameRegistry
+    registry: NameRegistry,
+    sharedPrefix: string = ""
 ): DrawingModel {
     const layers = drawing.getAllLayers();
     const artefacts = drawing.getArtefacts();
@@ -357,7 +383,9 @@ export function buildDrawingModel(
 
     const fieldNames = new Map<string, string>();
     for (const art of artefacts) {
-        const baseName = sanitizeIdent(typeof art.data.label === "string" && art.data.label ? art.data.label : art.sortName);
+        const baseName = typeof art.data.label === "string" && art.data.label
+            ? sanitizeIdent(art.data.label)
+            : rocqSortIdent(art.sortName, sharedPrefix);
         fieldNames.set(art.id, registry.unique(baseName));
     }
 
@@ -385,8 +413,10 @@ function refFrom(model: DrawingModel, fromLayerId: string, artefactId: string): 
     return fieldName;
 }
 
-function labelOf(art: Artefact): string {
-    return typeof art.data.label === "string" && art.data.label ? art.data.label : art.sortName;
+function labelOf(art: Artefact, sharedPrefix: string = ""): string {
+    return typeof art.data.label === "string" && art.data.label
+        ? art.data.label
+        : rocqSortIdent(art.sortName, sharedPrefix);
 }
 
 function stringDepEntries(dependencies: Record<string, Artefact>): Array<[string, string]> {
@@ -397,21 +427,23 @@ function stringDepEntries(dependencies: Record<string, Artefact>): Array<[string
 }
 
 function fieldType(model: DrawingModel, sortStore: SortStore, art: Artefact): string {
+    const sharedPrefix = findSharedStructurePrefix(sortStore.getSortNames());
     const def = getSort(sortStore, art.sortName);
     const depRefs: string[] = [];
     for (const [depKey] of Object.entries(def.dependencies)) {
         const depValue = art.dependencies[depKey];
         if (!depValue) {
             throw new Error(
-                `Consistency Check Failed: Missing artefact dependency '${depKey}' for artefact '${labelOf(art)}' (sort '${art.sortName}').`
+                `Consistency Check Failed: Missing artefact dependency '${depKey}' for artefact '${labelOf(art, sharedPrefix)}' (sort '${art.sortName}').`
             );
         }
         depRefs.push(refFrom(model, art.layerId, depValue.id));
     }
-    return depRefs.length === 0 ? rocqSortIdent(art.sortName) : `${rocqSortIdent(art.sortName)} ${depRefs.join(" ")}`;
+    const ident = rocqSortIdent(art.sortName, sharedPrefix);
+    return depRefs.length === 0 ? ident : `${ident} ${depRefs.join(" ")}`;
 }
 
-function equalityFieldName(model: DrawingModel, art: Artefact): string {
+function equalityFieldName(model: DrawingModel, art: Artefact, sharedPrefix: string = ""): string {
     const label = art.data.label;
     if (typeof label === "string" && label) {
         return `eq_${sanitizeIdent(label)}`;
@@ -420,7 +452,7 @@ function equalityFieldName(model: DrawingModel, art: Artefact): string {
     const childLabels = childIds
         .map(id => model.artefactById.get(id))
         .filter((child): child is Artefact => !!child)
-        .map(labelOf)
+        .map(child => labelOf(child, sharedPrefix))
         .map(sanitizeIdent);
     return childLabels.length > 0 ? `eq_${childLabels.join("_")}` : "eq_x";
 }
@@ -449,7 +481,8 @@ export interface ProofFieldNames {
 export function computeProofFieldNames(
     drawing: Drawing,
     model: DrawingModel,
-    registry: NameRegistry
+    registry: NameRegistry,
+    sharedPrefix: string = ""
 ): ProofFieldNames {
     const equalityFieldNames = new Map<string, string[]>();
     for (const layer of model.layerOrder) {
@@ -458,7 +491,7 @@ export function computeProofFieldNames(
             if (art.sortName !== "Equality") {
                 continue;
             }
-            const base = equalityFieldName(model, art);
+            const base = equalityFieldName(model, art, sharedPrefix);
             const names: string[] = [];
             for (let i = 0; i < equalityConjunctCount(art); i++) {
                 names.push(registry.unique(base));
@@ -703,8 +736,9 @@ export function ruleTypeInfo(
     registry: NameRegistry,
     options: RuleTypeOptions
 ): RuleTypeInfo {
-    const model = buildDrawingModel(drawing, name, registry);
-    const proofNames = computeProofFieldNames(drawing, model, registry);
+    const sharedPrefix = findSharedStructurePrefix(sortStore.getSortNames());
+    const model = buildDrawingModel(drawing, name, registry, sharedPrefix);
+    const proofNames = computeProofFieldNames(drawing, model, registry, sharedPrefix);
     const sortOrder = sortStore.getSortNames();
 
     const rootLayers = drawing.getAllLayers().filter(l => l.parentId === null);
@@ -788,9 +822,10 @@ export function ruleTypeInfo(
 }
 
 export function newExportRegistry(sortStore: SortStore): NameRegistry {
+    const sharedPrefix = findSharedStructurePrefix(sortStore.getSortNames());
     const registry = new NameRegistry();
     for (const sortName of sortStore.getSortNames()) {
-        registry.reserve(rocqSortIdent(sortName));
+        registry.reserve(rocqSortIdent(sortName, sharedPrefix));
     }
     registry.reserve("Equality");
     return registry;
@@ -833,9 +868,10 @@ export function exportDrawingsToRocq(
     lines.push("");
     lines.push("");
 
+    const sharedPrefix = findSharedStructurePrefix(sortStore.getSortNames());
     for (const sortName of sortStore.getSortNames()) {
         const def = getSort(sortStore, sortName);
-        lines.push(`Parameter ${rocqSortIdent(def.name)} : ${sortHeaderType(sortStore, def)}.`);
+        lines.push(`Parameter ${rocqSortIdent(def.name, sharedPrefix)} : ${sortHeaderType(sortStore, def)}.`);
     }
 
     const rules = drawings.filter(ref => ref.drawing.isRule);
@@ -1025,10 +1061,11 @@ export function planFieldRenames(
 }
 
 export function drawingExportNames(drawing: Drawing, name: string, sortStore: SortStore): DrawingExportNames {
+    const sharedPrefix = findSharedStructurePrefix(sortStore.getSortNames());
     const registry = new NameRegistry();
 
     for (const sortName of sortStore.getSortNames()) {
-        registry.reserve(rocqSortIdent(sortName));
+        registry.reserve(rocqSortIdent(sortName, sharedPrefix));
     }
     registry.reserve("Equality");
     if (drawing.isRule) {
@@ -1036,8 +1073,8 @@ export function drawingExportNames(drawing: Drawing, name: string, sortStore: So
     }
 
     const moduleName = registry.unique(sanitizeIdent(name || "Drawing"));
-    const model = buildDrawingModel(drawing, name, registry);
-    const proofNames = computeProofFieldNames(drawing, model, registry);
+    const model = buildDrawingModel(drawing, name, registry, sharedPrefix);
+    const proofNames = computeProofFieldNames(drawing, model, registry, sharedPrefix);
     let ruleParam: string | null = null;
     if (drawing.isRule) {
         ruleParam = registry.unique(ruleParamBaseName(name));

@@ -29,7 +29,7 @@ describe('DrawingsStorePanel reversible checkbox', () => {
     }
 
     it('never renders a "Gen Reverse" button', () => {
-        drawingStore.addDrawing('SO', buildSecondOrderRule());
+        drawingStore.addDrawing('SO', buildSecondOrderRule(), 'category');
         render();
 
         expect(document.querySelector('.gen-reverse-btn')).toBeNull();
@@ -37,16 +37,16 @@ describe('DrawingsStorePanel reversible checkbox', () => {
     });
 
     it('shows a reversible checkbox only for a second-order rule row', () => {
-        drawingStore.addDrawing('SO', buildSecondOrderRule());
+        drawingStore.addDrawing('SO', buildSecondOrderRule(), 'category');
         const { rule } = buildComposableEdgesRule();
-        drawingStore.addDrawing('FO', rule);
+        drawingStore.addDrawing('FO', rule, 'category');
         render();
 
         expect(document.querySelectorAll('.reversible-checkbox-label')).toHaveLength(1);
     });
 
     it('toggling the checkbox marks the rule reversible', () => {
-        drawingStore.addDrawing('SO', buildSecondOrderRule());
+        drawingStore.addDrawing('SO', buildSecondOrderRule(), 'category');
         render();
 
         const checkbox = document.querySelector<HTMLInputElement>('.reversible-checkbox-label input');

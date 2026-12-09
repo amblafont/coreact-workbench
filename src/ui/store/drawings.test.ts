@@ -3,6 +3,8 @@ import { SvelteSet } from 'svelte/reactivity';
 import { Artefact, Drawing, DrawingStore, getFirstOrderStatementChildLayer } from '../../index.svelte.ts';
 import { registerDefaultSorts } from '../../demo/buildDemo';
 import { buildSecondOrderRule, makeDrawing, makeEdge, makeVertex } from '../../demo/helpers';
+import { exportHrx } from '../../hrx/export';
+import { loadHrxArchive } from '../../hrx/load';
 import { sortStore, drawingStore, getDrawing, rocqRecorder, ui } from './state.svelte.ts';
 import {
     deleteSelectedDrawings,
@@ -29,8 +31,8 @@ describe('export selection bookkeeping', () => {
     beforeEach(() => {
         getDrawing().clear(false);
         drawingStore.clear();
-        drawingStore.addDrawing('Initial Drawing', new Drawing(sortStore));
-        drawingStore.addDrawing('Rule Drawing Demo', new Drawing(sortStore));
+        drawingStore.addDrawing('Initial Drawing', new Drawing(sortStore), 'category');
+        drawingStore.addDrawing('Rule Drawing Demo', new Drawing(sortStore), 'category');
         ui.exportSelection = new SvelteSet(['Initial Drawing', 'Rule Drawing Demo']);
         vi.stubGlobal('confirm', () => true);
     });
@@ -62,9 +64,9 @@ describe('export selection bookkeeping', () => {
 
 describe('first-order statement proved status', () => {
     beforeEach(() => {
-        registerDefaultSorts(sortStore);
         getDrawing().clear(true);
         drawingStore.clear();
+        registerDefaultSorts(sortStore, drawingStore);
         ui.activeDrawingName = null;
         vi.stubGlobal('confirm', () => true);
     });
@@ -75,18 +77,18 @@ describe('first-order statement proved status', () => {
     });
 
     function buildStatement(provable: boolean): void {
-        const a = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'a' }, 'root');
-        const b = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'b' }, 'root');
+        const a = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'a' }, 'root');
+        const b = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'b' }, 'root');
         if (provable) {
-            getDrawing().newArtefact('Edge', { source: a, target: b }, { width: 2, bend: 0, label: 'g' }, 'root');
+            getDrawing().newArtefact('category.Edge', { source: a, target: b }, { width: 2, bend: 0, label: 'g' }, 'root');
         }
         getDrawing().addLayer('goal', 'Goal', 'root');
-        getDrawing().newArtefact('Edge', { source: a, target: b }, { width: 2, bend: 0, label: 'c' }, 'goal');
+        getDrawing().newArtefact('category.Edge', { source: a, target: b }, { width: 2, bend: 0, label: 'c' }, 'goal');
     }
 
     it('marks a provable first-order statement as proved', () => {
         buildStatement(true);
-        drawingStore.addDrawing('Statement', getDrawing());
+        drawingStore.addDrawing('Statement', getDrawing(), 'category');
         ui.activeDrawingName = 'Statement';
         syncProvedStatus();
         expect(drawingStore.getDrawing('Statement')?.proved).toBe(false || true);
@@ -94,7 +96,7 @@ describe('first-order statement proved status', () => {
 
     it('clears a previously set proved flag when the statement is no longer provable', () => {
         buildStatement(false);
-        drawingStore.addDrawing('Statement', getDrawing());
+        drawingStore.addDrawing('Statement', getDrawing(), 'category');
         drawingStore.setDrawingProved('Statement', true);
         ui.activeDrawingName = 'Statement';
         syncProvedStatus();
@@ -109,7 +111,7 @@ describe('first-order statement proved status', () => {
 
     it('records an exact proof to the rocq recorder when proved', () => {
         buildStatement(true);
-        drawingStore.addDrawing('Statement', getDrawing());
+        drawingStore.addDrawing('Statement', getDrawing(), 'category');
         ui.activeDrawingName = 'Statement';
         rocqRecorder.start(getDrawing(), 'Statement', sortStore);
         syncProvedStatus();
@@ -133,7 +135,7 @@ describe('setDrawingReversible', () => {
     });
 
     it('marks a valid second-order rule reversible', () => {
-        drawingStore.addDrawing('SO', buildSecondOrderRule());
+        drawingStore.addDrawing('SO', buildSecondOrderRule(), 'category');
         setDrawingReversible('SO', true);
         expect(drawingStore.getDrawing('SO')!.drawing.isReversible).toBe(true);
         expect(ui.toasts).toEqual([]);
@@ -143,7 +145,7 @@ describe('setDrawingReversible', () => {
         const rule = makeDrawing();
         rule.addLayer('conclusion', 'Conclusion', 'root');
         rule.setIsRule(true);
-        drawingStore.addDrawing('FO', rule);
+        drawingStore.addDrawing('FO', rule, 'category');
 
         setDrawingReversible('FO', true);
 
@@ -159,7 +161,7 @@ describe('setDrawingReversible', () => {
     });
 
     it('can be toggled back off', () => {
-        drawingStore.addDrawing('SO', buildSecondOrderRule());
+        drawingStore.addDrawing('SO', buildSecondOrderRule(), 'category');
         setDrawingReversible('SO', true);
         setDrawingReversible('SO', false);
         expect(drawingStore.getDrawing('SO')!.drawing.isReversible).toBe(false);
@@ -168,9 +170,9 @@ describe('setDrawingReversible', () => {
 
 describe('rocq recording proof attachment', () => {
     beforeEach(() => {
-        registerDefaultSorts(sortStore);
         getDrawing().clear(true);
         drawingStore.clear();
+        registerDefaultSorts(sortStore, drawingStore);
         ui.activeDrawingName = null;
         ui.exportSelection = new SvelteSet();
         closeCodeExport();
@@ -200,7 +202,7 @@ describe('rocq recording proof attachment', () => {
 
     it('renames the working drawing to "(proof)" and adds a first-order rule clone carrying the proof', () => {
         const stmt = buildStatement();
-        drawingStore.addDrawing('Statement', stmt);
+        drawingStore.addDrawing('Statement', stmt, 'category');
         ui.activeDrawingName = 'Statement';
         ui.exportSelection = new SvelteSet(['Statement']);
 
@@ -222,9 +224,9 @@ describe('rocq recording proof attachment', () => {
 
     it('auto-uniquifies the proof working name on collision', () => {
         const stmt = buildStatement();
-        drawingStore.addDrawing('Statement', stmt);
+        drawingStore.addDrawing('Statement', stmt, 'category');
         const snapshot = DrawingStore.cloneDrawing(stmt, sortStore);
-        drawingStore.addDrawing('Statement (proof)', new Drawing(sortStore));
+        drawingStore.addDrawing('Statement (proof)', new Drawing(sortStore), 'category');
 
         const { proofName } = splitFirstOrderRecording('Statement', snapshot, 'Lemma Statement_rule : True.\\nexact I.\\nQed.\\n');
         expect(proofName).toBe('Statement (proof) (2)');
@@ -242,7 +244,7 @@ describe('rocq recording proof attachment', () => {
         const nonStatement = new Drawing(sortStore);
         makeVertex(nonStatement, 'x');
         makeVertex(nonStatement, 'y');
-        drawingStore.addDrawing('NotStatement', nonStatement);
+        drawingStore.addDrawing('NotStatement', nonStatement, 'category');
 
         const snapshot = DrawingStore.cloneDrawing(nonStatement, sortStore);
         expect(() => splitFirstOrderRecording('NotStatement', snapshot, 'script')).toThrow(/not a first-order statement/);
@@ -254,24 +256,25 @@ describe('rocq recording proof attachment', () => {
         expect(() => splitFirstOrderRecording('Missing', snapshot, 'script')).toThrow(/does not exist/);
     });
 
-    it('round-trips the attached proof through drawing JSON export and import', () => {
+    it('round-trips the attached proof through HRX export and import', () => {
         const stmt = buildStatement();
         stmt.setIsRule(true);
-        stmt.setRocqProof('Lemma Statement_rule : True.\\nexact I.\\nQed.\\n');
-        drawingStore.addDrawing('Statement', stmt);
+        stmt.setRocqProof('Lemma Statement_rule : True.\nexact I.\nQed.\n');
+        drawingStore.addDrawing('Statement', stmt, 'category');
 
-        const json = drawingStore.exportDrawingsJSON(['Statement']);
+        const hrx = exportHrx(['Statement'], sortStore, drawingStore);
         const freshStore = new DrawingStore();
-        freshStore.importDrawingsJSON(json, sortStore);
+        registerDefaultSorts(sortStore, freshStore);
+        loadHrxArchive(hrx, sortStore, freshStore);
 
         const restored = freshStore.getDrawing('Statement');
-        expect(restored?.drawing.rocqProof).toBe('Lemma Statement_rule : True.\\nexact I.\\nQed.\\n');
+        expect(restored?.drawing.rocqProof).toBe('Lemma Statement_rule : True.\nexact I.\nQed.\n');
         expect(restored?.drawing.isRule).toBe(true);
     });
 
     it('openProofEditor and closeProofEditor track the edited drawing in ui', () => {
         const stmt = buildStatement();
-        drawingStore.addDrawing('Statement', stmt);
+        drawingStore.addDrawing('Statement', stmt, 'category');
 
         openProofEditor('Statement');
         expect(ui.proofEditorName).toBe('Statement');
@@ -283,7 +286,7 @@ describe('rocq recording proof attachment', () => {
     it('openProofEditor with a draft prefills the editor without attaching', () => {
         const stmt = buildStatement();
         stmt.setRocqProof(null);
-        drawingStore.addDrawing('Statement', stmt);
+        drawingStore.addDrawing('Statement', stmt, 'category');
 
         openProofEditor('Statement', { rocq: 'draft script' });
         expect(ui.proofEditorName).toBe('Statement');
@@ -295,7 +298,7 @@ describe('rocq recording proof attachment', () => {
     it('updateDrawingProof replaces the attached proof', () => {
         const stmt = buildStatement();
         stmt.setRocqProof('old script');
-        drawingStore.addDrawing('Statement', stmt);
+        drawingStore.addDrawing('Statement', stmt, 'category');
 
         updateDrawingProof('Statement', 'rocq', 'new script');
         expect(ui.proofEditorName).toBeNull();
@@ -305,7 +308,7 @@ describe('rocq recording proof attachment', () => {
     it('updateDrawingProof with an empty script clears the proof', () => {
         const stmt = buildStatement();
         stmt.setRocqProof('some script');
-        drawingStore.addDrawing('Statement', stmt);
+        drawingStore.addDrawing('Statement', stmt, 'category');
 
         updateDrawingProof('Statement', 'rocq', '   \n  ');
         expect(drawingStore.getDrawing('Statement')?.drawing.rocqProof).toBeNull();
@@ -322,7 +325,7 @@ describe('rocq recording proof attachment', () => {
     it('removeDrawingProofs clears the attached proof', () => {
         const stmt = buildStatement();
         stmt.setRocqProof('Lemma Statement_rule : True.\\nexact I.\\nQed.');
-        drawingStore.addDrawing('Statement', stmt);
+        drawingStore.addDrawing('Statement', stmt, 'category');
 
         removeDrawingProofs('Statement');
         expect(drawingStore.getDrawing('Statement')?.drawing.rocqProof).toBeNull();
@@ -331,7 +334,7 @@ describe('rocq recording proof attachment', () => {
     it('suggestAdmittedProof opens the editor with a generated admitted draft without attaching it', () => {
         const stmt = buildStatement();
         stmt.setRocqProof(null);
-        drawingStore.addDrawing('Statement', stmt);
+        drawingStore.addDrawing('Statement', stmt, 'category');
 
         suggestAdmittedProof('Statement');
 
@@ -354,7 +357,7 @@ describe('rocq recording proof attachment', () => {
 
     it('toggleProofRecording records and opens the proof export window with the Rocq proof', () => {
         const stmt = buildStatement();
-        drawingStore.addDrawing('Statement', stmt);
+        drawingStore.addDrawing('Statement', stmt, 'category');
         ui.activeDrawingName = 'Statement';
 
         toggleProofRecording();
@@ -384,7 +387,7 @@ describe('rocq recording proof attachment', () => {
 
     it('discards a recording whose drawing stopped being a first-order statement', () => {
         const stmt = buildStatement();
-        drawingStore.addDrawing('Statement', stmt);
+        drawingStore.addDrawing('Statement', stmt, 'category');
         ui.activeDrawingName = 'Statement';
 
         toggleProofRecording();
@@ -412,7 +415,7 @@ describe('rocq recording proof attachment', () => {
     it('refuses to start proof recording when the drawing is not a first-order statement', () => {
         buildStatement();
         getDrawing().addLayer('extra', 'Extra', 'root');
-        drawingStore.addDrawing('NotStatement', getDrawing());
+        drawingStore.addDrawing('NotStatement', getDrawing(), 'category');
         ui.activeDrawingName = 'NotStatement';
 
         toggleProofRecording();
@@ -428,9 +431,9 @@ describe('rocq recording proof attachment', () => {
 
 describe('proof recording subgoal navigation', () => {
     beforeEach(() => {
-        registerDefaultSorts(sortStore);
         getDrawing().clear(true);
         drawingStore.clear();
+        registerDefaultSorts(sortStore, drawingStore);
         ui.activeDrawingName = null;
         ui.recordingActive = false;
         ui.toasts = [];
@@ -473,7 +476,7 @@ describe('proof recording subgoal navigation', () => {
         makeEdge(stmt, 'g', a, b);
         stmt.addLayer('conc', 'Conclusion', 'root');
         makeEdge(stmt, 'c', a, b, 'conc');
-        drawingStore.addDrawing(name, stmt);
+        drawingStore.addDrawing(name, stmt, 'category');
         return stmt;
     }
 
@@ -489,11 +492,11 @@ describe('proof recording subgoal navigation', () => {
         const v1 = makeVertex(rule, 'rv1');
         const re = makeEdge(rule, 're', v0, v1);
         rule.addLayer('conclusion', 'Conclusion', 'root');
-        rule.newArtefact('isMono', { arrow: re }, {}, 'conclusion');
+        rule.newArtefact('category.isMono', { arrow: re }, {}, 'conclusion');
         premiseNames.forEach((name, i) => {
             const premiseId = `premise-${i}`;
             rule.addLayer(premiseId, name, 'root');
-            const pv = rule.newArtefact('Vertex', {}, { position: [0, 0], label: `pv${i}` }, premiseId);
+            const pv = rule.newArtefact('category.Vertex', {}, { position: [0, 0], label: `pv${i}` }, premiseId);
             if (solvablePremises) {
                 makeEdge(rule, `pce${i}`, pv, v0, premiseId);
             }
@@ -502,7 +505,7 @@ describe('proof recording subgoal navigation', () => {
             makeEdge(rule, `pc${i}`, pv, v0, childId);
         });
         rule.setIsRule(true);
-        drawingStore.addDrawing('SO', rule);
+        drawingStore.addDrawing('SO', rule, 'category');
         return rule;
     }
 
@@ -540,7 +543,7 @@ describe('proof recording subgoal navigation', () => {
         expect(goal).not.toBeNull();
         if (getDrawing().checkLayerProvable(goal!.id).provable === false) {
             getDrawing().newArtefact(
-                'Edge',
+                'category.Edge',
                 { source: byLabel(getDrawing(), 'pv0'), target: byLabel(getDrawing(), 'a') },
                 { width: 2, bend: 0, label: 'supplied' },
                 'root'
@@ -551,7 +554,7 @@ describe('proof recording subgoal navigation', () => {
     }
 
     it('loads the next pending subgoal as soon as a subgoal is solved', () => {
-        drawingStore.addDrawing('Host', buildHost());
+        drawingStore.addDrawing('Host', buildHost(), 'category');
         buildSubgoalSecondOrderRule(['Premise A', 'Premise B']);
         setActiveDrawing('Host');
 
@@ -571,7 +574,7 @@ describe('proof recording subgoal navigation', () => {
 
     it('stops the recording and opens the export window when the last subgoal is solved', () => {
         const host = buildHost();
-        drawingStore.addDrawing('Host', host);
+        drawingStore.addDrawing('Host', host, 'category');
         buildSubgoalSecondOrderRule(['Premise A']);
         setActiveDrawing('Host');
 
@@ -599,7 +602,7 @@ describe('proof recording subgoal navigation', () => {
 
     it('removes the whole proof tree once every goal of a recording closes', () => {
         const host = buildHost();
-        drawingStore.addDrawing('Host', host);
+        drawingStore.addDrawing('Host', host, 'category');
         buildSubgoalSecondOrderRule(['Premise A', 'Premise B'], true);
         setActiveDrawing('Host');
 
@@ -613,7 +616,7 @@ describe('proof recording subgoal navigation', () => {
         // recorder walks through them.
         const goal = goalLayerOfCurrentDrawing()!;
         host.newArtefact(
-            'Edge',
+            'category.Edge',
             { source: byLabel(host, 'b'), target: byLabel(host, 'a') },
             { width: 2, bend: 0, label: 'back' },
             'root'
@@ -635,7 +638,7 @@ describe('proof recording subgoal navigation', () => {
 
     it('solving the main goal with a pending subgoal loads that subgoal instead of stopping', () => {
         const host = buildHost();
-        drawingStore.addDrawing('Host', host);
+        drawingStore.addDrawing('Host', host, 'category');
         buildSubgoalSecondOrderRule(['Premise A']);
         setActiveDrawing('Host');
 
@@ -646,7 +649,7 @@ describe('proof recording subgoal navigation', () => {
         // Satisfy the main goal: it asks for the reverse edge, which the rule's
         // conclusion does not supply.
         const goal = goalLayerOfCurrentDrawing()!;
-        host.newArtefact('Edge', { source: byLabel(host, 'b'), target: byLabel(host, 'a') }, { width: 2, bend: 0, label: 'back' }, 'root');
+        host.newArtefact('category.Edge', { source: byLabel(host, 'b'), target: byLabel(host, 'a') }, { width: 2, bend: 0, label: 'back' }, 'root');
         expect(host.checkLayerProvable(goal.id).provable).toBe(true);
 
         syncProvedStatus();
@@ -681,7 +684,7 @@ describe('proof recording subgoal navigation', () => {
 
     it('a rule application that solves the main goal with no subgoal pending stops the recording', () => {
         const host = buildHost();
-        drawingStore.addDrawing('Host', host);
+        drawingStore.addDrawing('Host', host, 'category');
         // A first-order rule whose conclusion is the reverse edge the host goal
         // asks for: applying it solves the main goal outright.
         const rule = new Drawing(sortStore);
@@ -690,7 +693,7 @@ describe('proof recording subgoal navigation', () => {
         rule.addLayer('conclusion', 'Conclusion', 'root');
         makeEdge(rule, 'rce', v1, v0, 'conclusion');
         rule.setIsRule(true);
-        drawingStore.addDrawing('FO', rule);
+        drawingStore.addDrawing('FO', rule, 'category');
         setActiveDrawing('Host');
 
         startRecording();
@@ -703,7 +706,7 @@ describe('proof recording subgoal navigation', () => {
     });
 
     it('re-solving an already solved subgoal does not skip the queue', () => {
-        drawingStore.addDrawing('Host', buildHost());
+        drawingStore.addDrawing('Host', buildHost(), 'category');
         buildSubgoalSecondOrderRule(['Premise A', 'Premise B']);
         setActiveDrawing('Host');
 
@@ -722,7 +725,7 @@ describe('proof recording subgoal navigation', () => {
     });
 
     it('chains through a subgoal that is already provable when it is loaded', () => {
-        drawingStore.addDrawing('Host', buildHost());
+        drawingStore.addDrawing('Host', buildHost(), 'category');
         buildSubgoalSecondOrderRule(['Premise A', 'Premise B'], true);
         setActiveDrawing('Host');
 
@@ -740,7 +743,7 @@ describe('proof recording subgoal navigation', () => {
     });
 
     it('proving an unregistered drawing advances nothing while recording is on', () => {
-        drawingStore.addDrawing('Host', buildHost());
+        drawingStore.addDrawing('Host', buildHost(), 'category');
         buildSolvableStatement('Other');
         buildSubgoalSecondOrderRule(['Premise A', 'Premise B']);
         setActiveDrawing('Host');
@@ -759,7 +762,7 @@ describe('proof recording subgoal navigation', () => {
     });
 
     it('proving a goal with no recording running advances nothing', () => {
-        drawingStore.addDrawing('Host', buildHost());
+        drawingStore.addDrawing('Host', buildHost(), 'category');
         setActiveDrawing('Host');
         expect(rocqRecorder.isActive()).toBe(false);
 
@@ -787,7 +790,7 @@ describe('auto-unmark invalid rules', () => {
         const rule = makeDrawing();
         rule.addLayer('conclusion', 'Conclusion', 'root');
         rule.setIsRule(true);
-        drawingStore.addDrawing('ValidRule', rule);
+        drawingStore.addDrawing('ValidRule', rule, 'category');
         expect(rule.isRule).toBe(true);
 
         rule.addLayer('extra', 'Extra', null);
@@ -805,7 +808,7 @@ describe('auto-unmark invalid rules', () => {
         const rule = makeDrawing();
         rule.addLayer('conclusion', 'Conclusion', 'root');
         rule.setIsRule(true);
-        drawingStore.addDrawing('ValidRule', rule);
+        drawingStore.addDrawing('ValidRule', rule, 'category');
 
         unmarkInvalidRules();
 
@@ -829,7 +832,7 @@ describe('unmarkInvalidRules clears a broken reversible flag', () => {
 
     it('unmarks reversible when the rule structurally degrades to first-order', () => {
         const rule = buildSecondOrderRule();
-        drawingStore.addDrawing('SO', rule);
+        drawingStore.addDrawing('SO', rule, 'category');
         setDrawingReversible('SO', true);
 
         // Remove the premise layer: the rule keeps exactly one childless

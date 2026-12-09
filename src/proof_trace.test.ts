@@ -22,7 +22,7 @@ function recordedEqualityProof(beforeProve?: (host: Drawing, recorder: RocqRecor
     const host = new Drawing(sortStore);
     makeVertex(host, 'a');
     makeVertex(host, 'b');
-    store.addDrawing('Main', host);
+    store.addDrawing('Main', host, 'category');
 
     const rule = new Drawing(sortStore);
     const rx = makeVertex(rule, 'x');
@@ -30,7 +30,7 @@ function recordedEqualityProof(beforeProve?: (host: Drawing, recorder: RocqRecor
     rule.addLayer('conclusion', 'Conclusion', 'root');
     rule.newEqualityArtefact([rx, ry], 'conclusion');
     rule.setIsRule(true);
-    store.addDrawing('EqRule', rule);
+    store.addDrawing('EqRule', rule, 'category');
 
     const applications = findFirstOrderRuleApplications(rule, host);
     expect(applications.length).toBeGreaterThan(0);
@@ -71,7 +71,7 @@ describe('proof trace', () => {
 
         snapshot.setRocqProof(script);
         snapshot.setProofTrace(trace);
-        store.addDrawing('Main proof', snapshot);
+        store.addDrawing('Main proof', snapshot, 'category');
 
         const replay = replayRocqProofTrace(trace, store, sortStore);
         expect(replay.stepCount).toBe(2);
@@ -87,7 +87,7 @@ describe('proof trace', () => {
         const host = new Drawing(sortStore);
         makeVertex(host, 'a');
         makeVertex(host, 'b');
-        store.addDrawing('Main', host);
+        store.addDrawing('Main', host, 'category');
 
         const rule = new Drawing(sortStore);
         const rx = makeVertex(rule, 'x');
@@ -99,7 +99,7 @@ describe('proof trace', () => {
         rule.addLayer('conclusion', 'Conclusion', 'root');
         makeEdge(rule, 'ce', rx, ry, 'conclusion');
         rule.setIsRule(true);
-        store.addDrawing('SecondOrderRule', rule);
+        store.addDrawing('SecondOrderRule', rule, 'category');
 
         const recorder = new RocqRecorder();
         recorder.start(host, 'Main', sortStore);
@@ -109,7 +109,7 @@ describe('proof trace', () => {
         expect(apps.length).toBeGreaterThan(0);
         const result = applySecondOrderRule(rule, host, apps[0], { hostName: 'Main', ruleName: 'SecondOrderRule' });
         const sub = result.derivedRules[0];
-        store.addDrawing(sub.name, sub.drawing);
+        store.addDrawing(sub.name, sub.drawing, 'category');
         recorder.recordRuleApply(
             rule,
             'SecondOrderRule',
@@ -140,7 +140,7 @@ describe('proof trace', () => {
 
         snapshot.setRocqProof(script);
         snapshot.setProofTrace(trace);
-        store.addDrawing('Main proof', snapshot);
+        store.addDrawing('Main proof', snapshot, 'category');
 
         const replay = replayRocqProofTrace(trace, store, sortStore);
         expect(replay.script).toBe(script);
@@ -154,7 +154,7 @@ describe('proof trace', () => {
         const host = new Drawing(sortStore);
         makeVertex(host, 'a');
         makeVertex(host, 'b');
-        store.addDrawing('Main', host);
+        store.addDrawing('Main', host, 'category');
 
         const rule = new Drawing(sortStore);
         const rx = makeVertex(rule, 'x');
@@ -166,7 +166,7 @@ describe('proof trace', () => {
         rule.addLayer('conclusion', 'Conclusion', 'root');
         makeEdge(rule, 'ce', rx, ry, 'conclusion');
         rule.setIsRule(true);
-        store.addDrawing('SecondOrderRule', rule);
+        store.addDrawing('SecondOrderRule', rule, 'category');
 
         const recorder = new RocqRecorder();
         recorder.start(host, 'Main', sortStore);
@@ -178,7 +178,7 @@ describe('proof trace', () => {
             ruleName: 'SecondOrderRule'
         });
         const derived = result.derivedRules[0];
-        store.addDrawing(derived.name, derived.drawing);
+        store.addDrawing(derived.name, derived.drawing, 'category');
         recorder.recordRuleApply(
             rule,
             'SecondOrderRule',
@@ -209,7 +209,7 @@ describe('proof trace', () => {
 
         snapshot.setRocqProof(script);
         snapshot.setProofTrace(trace);
-        store.addDrawing('Main proof', snapshot);
+        store.addDrawing('Main proof', snapshot, 'category');
 
         const replay = replayRocqProofTrace(trace, store, sortStore);
         expect(replay.script).toBe(script);
@@ -225,7 +225,7 @@ describe('proof trace', () => {
         ruleApply.created[sourceId] = 'a999999';
 
         snapshot.setProofTrace(tampered);
-        store.addDrawing('Main proof', snapshot);
+        store.addDrawing('Main proof', snapshot, 'category');
 
         expect(() => replayRocqProofTrace(tampered, store, sortStore))
             .toThrow(/created artefact ids/);
@@ -249,8 +249,8 @@ describe('proof trace', () => {
         const host = new Drawing(sortStore);
         const a = makeVertex(host, 'a');
         const b = makeVertex(host, 'b');
-        const f = host.newArtefact('Edge', { source: a, target: b }, { width: 2, bend: 0, label: 'f' }, 'root');
-        store.addDrawing('Main', host);
+        const f = host.newArtefact('category.Edge', { source: a, target: b }, { width: 2, bend: 0, label: 'f' }, 'root');
+        store.addDrawing('Main', host, 'category');
 
         const recorder = new RocqRecorder();
         recorder.start(host, 'Main', sortStore);
@@ -268,7 +268,7 @@ describe('proof trace', () => {
         expect(trace.steps.map(step => step.kind)).toEqual(['duplicate', 'prove']);
         snapshot.setRocqProof(script);
         snapshot.setProofTrace(trace);
-        store.addDrawing('Main proof', snapshot);
+        store.addDrawing('Main proof', snapshot, 'category');
 
         const replay = replayRocqProofTrace(trace, store, sortStore);
         expect(replay.script).toBe(script);
@@ -279,7 +279,7 @@ describe('proof trace', () => {
         let firstVertexId = '';
         let secondVertexId = '';
         const { sortStore, store, snapshot, script, trace } = recordedEqualityProof((host, recorder) => {
-            const vertices = host.getArtefacts().filter(art => art.sortName === 'Vertex');
+            const vertices = host.getArtefacts().filter(art => art.sortName === 'category.Vertex');
             const firstVertex = vertices[0];
             const secondVertex = vertices[1];
             firstVertexId = firstVertex.id;
@@ -304,7 +304,7 @@ describe('proof trace', () => {
 
         snapshot.setRocqProof(script);
         snapshot.setProofTrace(trace);
-        store.addDrawing('Main proof', snapshot);
+        store.addDrawing('Main proof', snapshot, 'category');
 
         const replay = replayRocqProofTrace(trace, store, sortStore);
         expect(replay.script).toBe(script);
@@ -411,7 +411,7 @@ describe('proof trace', () => {
 
     it('survives a saved-drawing JSON round trip with data changes', () => {
         const { sortStore, snapshot, trace } = recordedEqualityProof((host, recorder) => {
-            const vertex = host.getArtefacts().find(art => art.sortName === 'Vertex')!;
+            const vertex = host.getArtefacts().find(art => art.sortName === 'category.Vertex')!;
             recorder.recordDataChange('Main', vertex.id, 'position', [7, 8]);
         });
         expect(trace.steps.some(step => step.kind === 'dataChange')).toBe(true);
@@ -439,12 +439,13 @@ describe('proof trace', () => {
             steps: []
         };
         drawing.setProofTrace(existingTrace);
-        store.addDrawing('Main', drawing);
+        store.addDrawing('Main', drawing, 'category');
 
         const imported = JSON.parse(JSON.stringify(
             DrawingStore.drawingToSavedDrawing('Main', drawing)
         ));
         imported.rocqProof = 'imported proof';
+        imported.structureName = 'category';
         const importedTrace: ProofTrace = {
             ...existingTrace,
             usedRuleNames: ['SomeRule']
@@ -478,11 +479,12 @@ describe('proof trace', () => {
             steps: []
         };
         drawing.setProofTrace(trace);
-        store.addDrawing('Main', drawing);
+        store.addDrawing('Main', drawing, 'category');
 
         const identical = JSON.parse(JSON.stringify(
             DrawingStore.drawingToSavedDrawing('Main', drawing)
         ));
+        identical.structureName = 'category';
         expect(store.inspectDrawingImport(identical, sortStore).collision).toBe('duplicate');
 
         const scriptOnly = JSON.parse(JSON.stringify(identical));

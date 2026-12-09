@@ -6,7 +6,7 @@ describe('consistency checks', () => {
     it('rejects an invalid position attribute', () => {
         const drawing = makeDrawing();
         expect(() =>
-            drawing.newArtefact('Vertex', {}, { position: '200, 300', label: 'InvalidPos' })
+            drawing.newArtefact('category.Vertex', {}, { position: '200, 300', label: 'InvalidPos' })
         ).toThrowError(/Consistency Check Failed/);
     });
 
@@ -14,7 +14,7 @@ describe('consistency checks', () => {
         const drawing = makeDrawing();
         const v0 = makeVertex(drawing, 'v0');
         expect(() =>
-            drawing.newArtefact('Edge', { source: v0 }, { width: 4, bend: 0 })
+            drawing.newArtefact('category.Edge', { source: v0 }, { width: 4, bend: 0 })
         ).toThrowError(/Consistency Check Failed/);
     });
 
@@ -24,7 +24,7 @@ describe('consistency checks', () => {
         const v1 = makeVertex(drawing, 'v1');
         const e0 = makeEdge(drawing, 'e0', v0, v1);
         expect(() =>
-            drawing.newArtefact('Edge', { source: v0, target: e0 }, { width: 4, bend: 0 })
+            drawing.newArtefact('category.Edge', { source: v0, target: e0 }, { width: 4, bend: 0 })
         ).toThrowError(/Consistency Check Failed/);
     });
 
@@ -33,7 +33,7 @@ describe('consistency checks', () => {
         const v0 = makeVertex(drawing, 'v0');
         const v1 = makeVertex(drawing, 'v1');
         expect(() =>
-            drawing.newArtefact('Edge', { source: v0, target: v1, unexpected: v0 }, { width: 4, bend: 0 })
+            drawing.newArtefact('category.Edge', { source: v0, target: v1, unexpected: v0 }, { width: 4, bend: 0 })
         ).toThrowError(/Consistency Check Failed/);
     });
 
@@ -41,9 +41,9 @@ describe('consistency checks', () => {
         const drawing = makeDrawing();
         drawing.addLayer('layer-1', 'Child Layer 1', 'root');
         const v0 = makeVertex(drawing, 'v0');
-        const v1 = drawing.newArtefact('Vertex', {}, { position: [100, 100], label: 'v_top' }, 'layer-1');
+        const v1 = drawing.newArtefact('category.Vertex', {}, { position: [100, 100], label: 'v_top' }, 'layer-1');
         expect(() =>
-            drawing.newArtefact('Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'invalid_edge' }, 'root')
+            drawing.newArtefact('category.Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'invalid_edge' }, 'root')
         ).toThrowError(/Consistency Check Failed/);
     });
 });
@@ -53,8 +53,8 @@ describe('Drawing.setArtefactLayer automatic relocation', () => {
         const drawing = makeDrawing();
         drawing.addLayer('sub', 'Sub', 'root');
         drawing.addLayer('deep', 'Deep', 'sub');
-        const v0 = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'deep');
-        const v1 = drawing.newArtefact('Vertex', {}, { position: [100, 100], label: 'v1' }, 'deep');
+        const v0 = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0' }, 'deep');
+        const v1 = drawing.newArtefact('category.Vertex', {}, { position: [100, 100], label: 'v1' }, 'deep');
         const edge = makeEdge(drawing, 'e', v0, v1, 'deep');
 
         const moved = drawing.setArtefactLayer(edge, 'sub');
@@ -84,11 +84,11 @@ describe('Drawing.setArtefactLayer automatic relocation', () => {
         const drawing = makeDrawing();
         drawing.addLayer('p', 'P', 'root');
         drawing.addLayer('q', 'Q', 'root');
-        const unrelated = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'unrelated' }, 'q');
-        const v0 = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'q');
-        const v1 = drawing.newArtefact('Vertex', {}, { position: [100, 100], label: 'v1' }, 'q');
+        const unrelated = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'unrelated' }, 'q');
+        const v0 = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0' }, 'q');
+        const v1 = drawing.newArtefact('category.Vertex', {}, { position: [100, 100], label: 'v1' }, 'q');
         const edge = makeEdge(drawing, 'e', v0, v1, 'q');
-        const mono = drawing.newArtefact('isMono', { arrow: edge }, { label: 'mono' }, 'q');
+        const mono = drawing.newArtefact('category.isMono', { arrow: edge }, { label: 'mono' }, 'q');
 
         const moved = drawing.setArtefactLayer(edge, 'p');
 
@@ -119,8 +119,8 @@ describe('Drawing.setArtefactLayer automatic relocation', () => {
         const drawing = makeDrawing();
         drawing.addLayer('sub', 'Sub', 'root');
         drawing.addLayer('deep', 'Deep', 'sub');
-        const v0 = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'deep');
-        const v1 = drawing.newArtefact('Vertex', {}, { position: [100, 100], label: 'v1' }, 'deep');
+        const v0 = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0' }, 'deep');
+        const v1 = drawing.newArtefact('category.Vertex', {}, { position: [100, 100], label: 'v1' }, 'deep');
         const equality = drawing.newEqualityArtefact([v0, v1], 'deep');
 
         const moved = drawing.setArtefactLayer(equality, 'sub');
@@ -147,7 +147,7 @@ describe('Drawing.getBestLayerForDependencies', () => {
     it('returns the dependency layer when there is a single dependency', () => {
         const drawing = makeDrawing();
         drawing.addLayer('child', 'Child', 'root');
-        const v0 = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'child');
+        const v0 = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0' }, 'child');
         expect(drawing.getBestLayerForDependencies([v0.layerId])).toBe('child');
     });
 
@@ -156,8 +156,8 @@ describe('Drawing.getBestLayerForDependencies', () => {
         drawing.addLayer('mid', 'Mid', 'root');
         drawing.addLayer('deep', 'Deep', 'mid');
         const vRoot = makeVertex(drawing, 'vRoot');
-        const vMid = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'vMid' }, 'mid');
-        const vDeep = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'vDeep' }, 'deep');
+        const vMid = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'vMid' }, 'mid');
+        const vDeep = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'vDeep' }, 'deep');
         expect(drawing.getBestLayerForDependencies([vRoot.layerId, vMid.layerId, vDeep.layerId])).toBe('deep');
     });
 
@@ -166,8 +166,8 @@ describe('Drawing.getBestLayerForDependencies', () => {
         drawing.addLayer('root2', 'Root 2', null, '#e74c3c');
         drawing.addLayer('a', 'A', 'root');
         drawing.addLayer('b', 'B', 'root2');
-        const va = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'va' }, 'a');
-        const vb = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'vb' }, 'b');
+        const va = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'va' }, 'a');
+        const vb = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'vb' }, 'b');
         expect(drawing.getBestLayerForDependencies([va.layerId, vb.layerId])).toBeNull();
     });
 });
@@ -195,7 +195,7 @@ describe('equality artefacts', () => {
         const v0 = makeVertex(drawing, 'v0');
         const v1 = makeVertex(drawing, 'v1');
         const v2 = makeVertex(drawing, 'v2');
-        const sq_v0 = drawing.newArtefact('Vertex', {}, { position: [400, 400], label: 'A' }, 'root');
+        const sq_v0 = drawing.newArtefact('category.Vertex', {}, { position: [400, 400], label: 'A' }, 'root');
 
         const eqRoot = drawing.newEqualityArtefact([v0, v1], 'root');
         const eqLayer1 = drawing.newEqualityArtefact([v2, sq_v0], 'layer-1');
@@ -318,10 +318,10 @@ describe('artefact merge', () => {
     it('merges two vertices and updates dependent artefacts', () => {
         const drawing = makeDrawing();
         drawing.addLayer('layer-1', 'Child Layer 1', 'root');
-        const tv0 = drawing.newArtefact('Vertex', {}, { position: [100, 100], label: 'tv0' }, 'root');
-        const tv1 = drawing.newArtefact('Vertex', {}, { position: [200, 200], label: 'tv1' }, 'root');
-        const sq_v1 = drawing.newArtefact('Vertex', {}, { position: [600, 400], label: 'B' }, 'root');
-        const te0 = drawing.newArtefact('Edge', { source: tv0, target: sq_v1 }, { width: 2, bend: 0, label: 'te0' }, 'layer-1');
+        const tv0 = drawing.newArtefact('category.Vertex', {}, { position: [100, 100], label: 'tv0' }, 'root');
+        const tv1 = drawing.newArtefact('category.Vertex', {}, { position: [200, 200], label: 'tv1' }, 'root');
+        const sq_v1 = drawing.newArtefact('category.Vertex', {}, { position: [600, 400], label: 'B' }, 'root');
+        const te0 = drawing.newArtefact('category.Edge', { source: tv0, target: sq_v1 }, { width: 2, bend: 0, label: 'te0' }, 'layer-1');
 
         expect(drawing.areDependenciesEqual(tv0, tv1)).toBe(true);
 
@@ -351,12 +351,12 @@ describe('artefact merge', () => {
 describe('artefact duplicate', () => {
     it('duplicates a vertex and adds an equality artefact relating them', () => {
         const drawing = makeDrawing();
-        const v0 = drawing.newArtefact('Vertex', {}, { position: [100, 200], label: 'v0' }, 'root');
+        const v0 = drawing.newArtefact('category.Vertex', {}, { position: [100, 200], label: 'v0' }, 'root');
 
         const { artefact: v0Dup, equality } = drawing.duplicateArtefact(v0, {}, { position: [150, 250], label: 'v0_copy' }, 'root');
 
         expect(v0Dup).toBeDefined();
-        expect(v0Dup.sortName).toBe('Vertex');
+        expect(v0Dup.sortName).toBe('category.Vertex');
         expect(v0Dup.data.label).toBe('v0_copy');
         expect(v0Dup.data.position).toEqual([150, 250]);
         expect(v0Dup).not.toBe(v0);
@@ -381,7 +381,7 @@ describe('artefact duplicate', () => {
         );
 
         expect(e0Dup).toBeDefined();
-        expect(e0Dup.sortName).toBe('Edge');
+        expect(e0Dup.sortName).toBe('category.Edge');
         expect(e0Dup.data.width).toBe(3);
         expect(e0Dup.dependencies.source).toBe(v0);
         expect(e0Dup.dependencies.target).toBe(v1);
@@ -456,17 +456,17 @@ describe('artefact duplicate', () => {
     it('can duplicate an artefact together with selected dependants, remapping dependencies', () => {
         const drawing = makeDrawing();
 
-        const v1 = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
-        const v2 = drawing.newArtefact('Vertex', {}, { position: [100, 0], label: 'v2' }, 'root');
-        const v3 = drawing.newArtefact('Vertex', {}, { position: [50, 100], label: 'v3' }, 'root');
-        const e = drawing.newArtefact('Edge', { source: v1, target: v2 }, { width: 2, bend: 0, label: 'e' }, 'root');
-        const e2 = drawing.newArtefact('Edge', { source: v2, target: v3 }, { width: 2, bend: 0, label: 'e2' }, 'root');
-        const e3 = drawing.newArtefact('Edge', { source: v1, target: v3 }, { width: 2, bend: 0, label: 'e3' }, 'root');
-        const mono = drawing.newArtefact('isMono', { arrow: e }, { label: 'mono' }, 'root');
-        const tri = drawing.newArtefact('Triangle', { '1': e, '2': e2, 'o': e3 }, { bend: 0, label: 'tri' }, 'root');
+        const v1 = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
+        const v2 = drawing.newArtefact('category.Vertex', {}, { position: [100, 0], label: 'v2' }, 'root');
+        const v3 = drawing.newArtefact('category.Vertex', {}, { position: [50, 100], label: 'v3' }, 'root');
+        const e = drawing.newArtefact('category.Edge', { source: v1, target: v2 }, { width: 2, bend: 0, label: 'e' }, 'root');
+        const e2 = drawing.newArtefact('category.Edge', { source: v2, target: v3 }, { width: 2, bend: 0, label: 'e2' }, 'root');
+        const e3 = drawing.newArtefact('category.Edge', { source: v1, target: v3 }, { width: 2, bend: 0, label: 'e3' }, 'root');
+        const mono = drawing.newArtefact('category.isMono', { arrow: e }, { label: 'mono' }, 'root');
+        const tri = drawing.newArtefact('category.Triangle', { '1': e, '2': e2, 'o': e3 }, { bend: 0, label: 'tri' }, 'root');
 
         const deps = drawing.getDirectDependants(e);
-        expect(deps.map(d => d.artefact.sortName).sort()).toEqual(['Triangle', 'isMono']);
+        expect(deps.map(d => d.artefact.sortName).sort()).toEqual(['category.Triangle', 'category.isMono']);
 
         const result = drawing.duplicateArtefacts(e, { source: v1, target: v2 }, { width: 2, bend: 0, label: 'e_copy' }, 'root', [mono, tri]);
         expect(result.created).toHaveLength(3);
@@ -475,9 +475,9 @@ describe('artefact duplicate', () => {
         const monoCopy = result.created.find(r => r.original === mono)!.artefact;
         const triCopy = result.created.find(r => r.original === tri)!.artefact;
 
-        expect(monoCopy.sortName).toBe('isMono');
+        expect(monoCopy.sortName).toBe('category.isMono');
         expect(monoCopy.dependencies.arrow).toBe(eCopy);
-        expect(triCopy.sortName).toBe('Triangle');
+        expect(triCopy.sortName).toBe('category.Triangle');
         expect(triCopy.dependencies['1']).toBe(eCopy);
         expect(triCopy.dependencies['2']).toBe(e2);
         expect(triCopy.dependencies['o']).toBe(e3);
@@ -495,10 +495,10 @@ describe('artefact duplicate', () => {
     it('does not duplicate unselected dependants', () => {
         const drawing = makeDrawing();
 
-        const v1 = drawing.newArtefact('Vertex', {}, { position: [0, 0] }, 'root');
-        const v2 = drawing.newArtefact('Vertex', {}, { position: [100, 0] }, 'root');
-        const e = drawing.newArtefact('Edge', { source: v1, target: v2 }, { width: 2, bend: 0 }, 'root');
-        drawing.newArtefact('isMono', { arrow: e }, {}, 'root');
+        const v1 = drawing.newArtefact('category.Vertex', {}, { position: [0, 0] }, 'root');
+        const v2 = drawing.newArtefact('category.Vertex', {}, { position: [100, 0] }, 'root');
+        const e = drawing.newArtefact('category.Edge', { source: v1, target: v2 }, { width: 2, bend: 0 }, 'root');
+        drawing.newArtefact('category.isMono', { arrow: e }, {}, 'root');
 
         const before = drawing.getArtefacts().length;
         const result = drawing.duplicateArtefacts(e, { source: v1, target: v2 }, { width: 2, bend: 0, label: 'e2' }, 'root', []);
@@ -515,13 +515,13 @@ describe('layer provability', () => {
         const pv0 = makeVertex(drawing, 'pv0');
         const pv1 = makeVertex(drawing, 'pv1');
         const pre = makeEdge(drawing, 'pre', pv0, pv1);
-        const pce = drawing.newArtefact('Edge', { source: pv0, target: pv1 }, { width: 2, bend: 0, label: 'pce' }, 'prov-child');
+        const pce = drawing.newArtefact('category.Edge', { source: pv0, target: pv1 }, { width: 2, bend: 0, label: 'pce' }, 'prov-child');
 
         drawing.addEqualityArtefactUnchecked([pre, pce], 'root');
 
         expect(drawing.checkLayerProvable('prov-child').provable).toBe(true);
 
-        drawing.newArtefact('isMono', { arrow: pre }, {}, 'prov-child');
+        drawing.newArtefact('category.isMono', { arrow: pre }, {}, 'prov-child');
 
         expect(drawing.checkLayerProvable('prov-child').provable).toBe(false);
     });
@@ -532,13 +532,13 @@ describe('layer provability', () => {
         const pv0 = makeVertex(drawing, 'pv0');
         const pv1 = makeVertex(drawing, 'pv1');
         const pre = makeEdge(drawing, 'pre', pv0, pv1);
-        const pce = drawing.newArtefact('Edge', { source: pv0, target: pv1 }, { width: 2, bend: 0, label: 'pce' }, 'prov-child');
+        const pce = drawing.newArtefact('category.Edge', { source: pv0, target: pv1 }, { width: 2, bend: 0, label: 'pce' }, 'prov-child');
 
         drawing.addEqualityArtefactUnchecked([pre, pce], 'root');
 
         // isMono established in root AND prov-child
-        drawing.newArtefact('isMono', { arrow: pre }, {}, 'root');
-        drawing.newArtefact('isMono', { arrow: pre }, {}, 'prov-child');
+        drawing.newArtefact('category.isMono', { arrow: pre }, {}, 'root');
+        drawing.newArtefact('category.isMono', { arrow: pre }, {}, 'prov-child');
 
         expect(drawing.checkLayerProvable('prov-child').provable).toBe(true);
     });
@@ -549,7 +549,7 @@ describe('layer provability', () => {
         const pv0 = makeVertex(drawing, 'pv0');
         const pv1 = makeVertex(drawing, 'pv1');
         makeEdge(drawing, 'pre', pv0, pv1);
-        drawing.newArtefact('Edge', { source: pv0, target: pv1 }, { width: 2, bend: 0, label: 'pce' }, 'prov-child');
+        drawing.newArtefact('category.Edge', { source: pv0, target: pv1 }, { width: 2, bend: 0, label: 'pce' }, 'prov-child');
 
         expect(drawing.checkLayerProvable('prov-child').provable).toBe(true);
     });
@@ -587,9 +587,9 @@ describe('layer provability', () => {
         const rx = makeVertex(drawing, 'rx');
         const ry = makeVertex(drawing, 'ry');
         makeEdge(drawing, 'rf', rx, ry);
-        const ca = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'ca' }, 'prov-child');
-        const cb = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'cb' }, 'prov-child');
-        drawing.newArtefact('Edge', { source: ca, target: cb }, { width: 2, bend: 0, label: 'ce' }, 'prov-child');
+        const ca = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'ca' }, 'prov-child');
+        const cb = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'cb' }, 'prov-child');
+        drawing.newArtefact('category.Edge', { source: ca, target: cb }, { width: 2, bend: 0, label: 'ce' }, 'prov-child');
 
         expect(drawing.checkLayerProvable('prov-child').provable).toBe(true);
     });
@@ -600,7 +600,7 @@ describe('layer provability', () => {
         const a = makeVertex(drawing, 'a');
         const b = makeVertex(drawing, 'b');
         makeEdge(drawing, 'f', a, b);
-        drawing.newArtefact('Edge', { source: b, target: a }, { width: 2, bend: 0, label: 'g' }, 'prov-child');
+        drawing.newArtefact('category.Edge', { source: b, target: a }, { width: 2, bend: 0, label: 'g' }, 'prov-child');
 
         expect(drawing.checkLayerProvable('prov-child').provable).toBe(false);
     });
@@ -610,9 +610,9 @@ describe('layer provability', () => {
         drawing.addLayer('prov-child', 'Prov Child', 'root');
         const x = makeVertex(drawing, 'x');
         makeEdge(drawing, 'loop', x, x);
-        const ca = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'ca' }, 'prov-child');
-        const cb = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'cb' }, 'prov-child');
-        drawing.newArtefact('Edge', { source: ca, target: cb }, { width: 2, bend: 0, label: 'ce' }, 'prov-child');
+        const ca = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'ca' }, 'prov-child');
+        const cb = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'cb' }, 'prov-child');
+        drawing.newArtefact('category.Edge', { source: ca, target: cb }, { width: 2, bend: 0, label: 'ce' }, 'prov-child');
 
         expect(drawing.checkLayerProvable('prov-child').provable).toBe(true);
     });
@@ -623,9 +623,9 @@ describe('layer provability', () => {
         const rx = makeVertex(drawing, 'rx');
         const ry = makeVertex(drawing, 'ry');
         makeEdge(drawing, 'rf', rx, ry);
-        const ca = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'ca' }, 'prov-child');
-        const cb = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'cb' }, 'prov-child');
-        drawing.newArtefact('Edge', { source: ca, target: cb }, { width: 2, bend: 0, label: 'ce' }, 'prov-child');
+        const ca = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'ca' }, 'prov-child');
+        const cb = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'cb' }, 'prov-child');
+        drawing.newArtefact('category.Edge', { source: ca, target: cb }, { width: 2, bend: 0, label: 'ce' }, 'prov-child');
         drawing.addEqualityArtefactUnchecked([ca, cb], 'prov-child');
         drawing.addEqualityArtefactUnchecked([rx, ry], 'root');
 
@@ -638,9 +638,9 @@ describe('layer provability', () => {
         const rx = makeVertex(drawing, 'rx');
         const ry = makeVertex(drawing, 'ry');
         makeEdge(drawing, 'rf', rx, ry);
-        const ca = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'ca' }, 'prov-child');
-        const cb = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'cb' }, 'prov-child');
-        drawing.newArtefact('Edge', { source: ca, target: cb }, { width: 2, bend: 0, label: 'ce' }, 'prov-child');
+        const ca = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'ca' }, 'prov-child');
+        const cb = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'cb' }, 'prov-child');
+        drawing.newArtefact('category.Edge', { source: ca, target: cb }, { width: 2, bend: 0, label: 'ce' }, 'prov-child');
         drawing.addEqualityArtefactUnchecked([ca, cb], 'prov-child');
 
         expect(drawing.checkLayerProvable('prov-child').provable).toBe(false);
@@ -654,11 +654,11 @@ describe('layer provability', () => {
         const rz = makeVertex(drawing, 'rz');
         makeEdge(drawing, 'r1', rx, ry);
         makeEdge(drawing, 'r2', ry, rz);
-        const ca = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'ca' }, 'prov-child');
-        const cb = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'cb' }, 'prov-child');
-        const cc = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'cc' }, 'prov-child');
-        drawing.newArtefact('Edge', { source: ca, target: cb }, { width: 2, bend: 0, label: 'c1' }, 'prov-child');
-        drawing.newArtefact('Edge', { source: cb, target: cc }, { width: 2, bend: 0, label: 'c2' }, 'prov-child');
+        const ca = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'ca' }, 'prov-child');
+        const cb = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'cb' }, 'prov-child');
+        const cc = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'cc' }, 'prov-child');
+        drawing.newArtefact('category.Edge', { source: ca, target: cb }, { width: 2, bend: 0, label: 'c1' }, 'prov-child');
+        drawing.newArtefact('category.Edge', { source: cb, target: cc }, { width: 2, bend: 0, label: 'c2' }, 'prov-child');
 
         expect(drawing.checkLayerProvable('prov-child').provable).toBe(true);
     });
@@ -672,11 +672,11 @@ describe('layer provability', () => {
         const rw = makeVertex(drawing, 'rw');
         makeEdge(drawing, 'r1', rx, ry);
         makeEdge(drawing, 'r2', rz, rw);
-        const ca = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'ca' }, 'prov-child');
-        const cb = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'cb' }, 'prov-child');
-        const cc = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'cc' }, 'prov-child');
-        drawing.newArtefact('Edge', { source: ca, target: cb }, { width: 2, bend: 0, label: 'c1' }, 'prov-child');
-        drawing.newArtefact('Edge', { source: cb, target: cc }, { width: 2, bend: 0, label: 'c2' }, 'prov-child');
+        const ca = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'ca' }, 'prov-child');
+        const cb = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'cb' }, 'prov-child');
+        const cc = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'cc' }, 'prov-child');
+        drawing.newArtefact('category.Edge', { source: ca, target: cb }, { width: 2, bend: 0, label: 'c1' }, 'prov-child');
+        drawing.newArtefact('category.Edge', { source: cb, target: cc }, { width: 2, bend: 0, label: 'c2' }, 'prov-child');
 
         expect(drawing.checkLayerProvable('prov-child').provable).toBe(false);
     });
@@ -686,7 +686,7 @@ describe('Drawing.duplicateLayerSubtree', () => {
     it('copies a single layer as a sibling and preserves its presentation', () => {
         const drawing = makeDrawing();
         drawing.addLayer('mid', 'Mid', 'root', '#ff0000', true, false);
-        drawing.newArtefact('Vertex', {}, { position: [1, 2], label: 'v0' }, 'mid');
+        drawing.newArtefact('category.Vertex', {}, { position: [1, 2], label: 'v0' }, 'mid');
 
         const copy = drawing.duplicateLayerSubtree('mid', 'Mid copy');
 
@@ -705,8 +705,8 @@ describe('Drawing.duplicateLayerSubtree', () => {
         const drawing = makeDrawing();
         drawing.addLayer('mid', 'Mid', 'root');
         drawing.addLayer('leaf', 'Leaf', 'mid');
-        const a = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'a' }, 'leaf');
-        const b = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'b' }, 'leaf');
+        const a = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'a' }, 'leaf');
+        const b = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'b' }, 'leaf');
         const edge = makeEdge(drawing, 'e', a, b, 'leaf');
 
         const copy = drawing.duplicateLayerSubtree('mid');
@@ -715,7 +715,7 @@ describe('Drawing.duplicateLayerSubtree', () => {
         expect(copyLeaf).toBeDefined();
         expect(copyLeaf.parentId).toBe(copy.id);
 
-        const copyEdge = drawing.getArtefacts().find(x => x.layerId === copyLeaf.id && x.sortName === 'Edge')!;
+        const copyEdge = drawing.getArtefacts().find(x => x.layerId === copyLeaf.id && x.sortName === 'category.Edge')!;
         expect(copyEdge).not.toBe(edge);
         expect(copyEdge.layerId).toBe(copyLeaf.id);
         expect(copyEdge.dependencies.source.layerId).toBe(copyLeaf.id);
@@ -731,9 +731,9 @@ describe('Drawing.duplicateLayerSubtree', () => {
         const drawing = makeDrawing();
         drawing.addLayer('mid', 'Mid', 'root');
         const outside = makeVertex(drawing, 'outside');
-        const inside = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'inside' }, 'mid');
+        const inside = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'inside' }, 'mid');
         const cross = drawing.newArtefact(
-            'Edge',
+            'category.Edge',
             { source: outside, target: inside },
             { width: 2, bend: 0, label: 'cross' },
             'mid'
@@ -741,7 +741,7 @@ describe('Drawing.duplicateLayerSubtree', () => {
 
         const copy = drawing.duplicateLayerSubtree('mid');
 
-        const copyCross = drawing.getArtefacts().find(x => x.layerId === copy.id && x.sortName === 'Edge')!;
+        const copyCross = drawing.getArtefacts().find(x => x.layerId === copy.id && x.sortName === 'category.Edge')!;
         expect(copyCross.dependencies.source).toBe(outside);
         expect(copyCross.dependencies.target).not.toBe(inside);
         expect(cross.dependencies.target).toBe(inside);
@@ -750,8 +750,8 @@ describe('Drawing.duplicateLayerSubtree', () => {
     it('copies equality artefacts with their children remapped to the copies', () => {
         const drawing = makeDrawing();
         drawing.addLayer('mid', 'Mid', 'root');
-        const a = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'a' }, 'mid');
-        const b = drawing.newArtefact('Vertex', {}, { position: [0, 0], label: 'b' }, 'mid');
+        const a = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'a' }, 'mid');
+        const b = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'b' }, 'mid');
         const eq = drawing.addEqualityArtefactUnchecked([a, b], 'mid');
 
         const copy = drawing.duplicateLayerSubtree('mid');
@@ -769,7 +769,7 @@ describe('Drawing.duplicateLayerSubtree', () => {
     it('deep-copies artefact data', () => {
         const drawing = makeDrawing();
         drawing.addLayer('mid', 'Mid', 'root');
-        const original = drawing.newArtefact('Vertex', {}, { position: [1, 2], label: 'v0' }, 'mid');
+        const original = drawing.newArtefact('category.Vertex', {}, { position: [1, 2], label: 'v0' }, 'mid');
 
         const copy = drawing.duplicateLayerSubtree('mid');
 

@@ -122,9 +122,9 @@ describe('substructure rule instances', () => {
         setupDoublecategory(sortStore, drawingStore);
 
         const derived = makeDrawing();
-        const v0 = derived.newArtefact('Vertex', {}, { position: [0, 0], label: 'd0' }, 'root');
-        const v1 = derived.newArtefact('Vertex', {}, { position: [1, 0], label: 'd1' }, 'root');
-        derived.newArtefact('Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'de' }, 'root');
+        const v0 = derived.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'd0' }, 'root');
+        const v1 = derived.newArtefact('category.Vertex', {}, { position: [1, 0], label: 'd1' }, 'root');
+        derived.newArtefact('category.Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'de' }, 'root');
         derived.addLayer('conclusion', 'Conclusion', 'root');
         derived.setIsRule(true);
         derived.setProofTrace({

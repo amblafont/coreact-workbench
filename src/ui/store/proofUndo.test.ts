@@ -65,7 +65,7 @@ describe('proof step undo', () => {
     });
 
     function startRecording(stmt: Drawing, name = 'Statement'): void {
-        drawingStore.addDrawing(name, stmt);
+        drawingStore.addDrawing(name, stmt, 'category');
         ui.activeDrawingName = name;
         rocqRecorder.start(stmt, name, sortStore);
         ui.recordingActive = true;
@@ -95,17 +95,17 @@ describe('proof step undo', () => {
         const v1 = makeVertex(rule, 'rv1');
         const re = makeEdge(rule, 're', v0, v1);
         rule.addLayer('conclusion', 'Conclusion', 'root');
-        rule.newArtefact('isMono', { arrow: re }, {}, 'conclusion');
+        rule.newArtefact('category.isMono', { arrow: re }, {}, 'conclusion');
         ['Premise A', 'Premise B'].forEach((name, i) => {
             const premiseId = `premise-${i}`;
             rule.addLayer(premiseId, name, 'root');
-            const pv = rule.newArtefact('Vertex', {}, { position: [0, 0], label: `pv${i}` }, premiseId);
+            const pv = rule.newArtefact('category.Vertex', {}, { position: [0, 0], label: `pv${i}` }, premiseId);
             const childId = `premise-${i}-child`;
             rule.addLayer(childId, `${name} Child`, premiseId);
             makeEdge(rule, `pc${i}`, pv, v0, childId);
         });
         rule.setIsRule(true);
-        drawingStore.addDrawing('SO', rule);
+        drawingStore.addDrawing('SO', rule, 'category');
     }
 
     function buildGoalHost(): Drawing {
@@ -115,13 +115,13 @@ describe('proof step undo', () => {
         makeEdge(host, 'g', a, b);
         host.addLayer('conc', 'Conclusion', 'root');
         makeEdge(host, 'reverse', b, a, 'conc');
-        drawingStore.addDrawing('Host', host);
+        drawingStore.addDrawing('Host', host, 'category');
         return host;
     }
 
     it('undoes a rule application and rewinds the recording', () => {
         const { rule } = buildComposableEdgesRule();
-        drawingStore.addDrawing('CompRule', rule);
+        drawingStore.addDrawing('CompRule', rule, 'category');
         const stmt = buildPlainStatement();
         startRecording(stmt);
 
@@ -233,7 +233,7 @@ describe('proof step undo', () => {
     });
 
     it('undoes a whole automatic equality-rule pass at once', () => {
-        drawingStore.addDrawing('EqEnds', buildEdgeEndpointEqualityRule());
+        drawingStore.addDrawing('EqEnds', buildEdgeEndpointEqualityRule(), 'category');
         const stmt = buildPlainStatement();
         startRecording(stmt);
 
@@ -257,7 +257,7 @@ describe('proof step undo', () => {
         rev.addLayer('conclusion', 'Conclusion', 'root');
         makeEdge(rev, 'rg', rv1, rv0, 'conclusion');
         rev.setIsRule(true);
-        drawingStore.addDrawing('RevRule', rev);
+        drawingStore.addDrawing('RevRule', rev, 'category');
         setActiveDrawing('Host');
 
         toggleProofRecording();
@@ -297,7 +297,7 @@ describe('proof step undo', () => {
         expect(canUndoProofStep()).toBe(false);
 
         const positions = new Map(stmt.getArtefacts()
-            .filter(art => art.sortName === 'Vertex')
+            .filter(art => art.sortName === 'category.Vertex')
             .map(art => [String(art.data.label), art.data.position]));
         // The first edit falls outside the five-entry window and survives.
         expect(positions.get('v0')).toEqual([1, 1]);
@@ -313,7 +313,7 @@ describe('proof step undo', () => {
         makeEdge(stmt, 'g', a, b);
         stmt.addLayer('conc', 'Conclusion', 'root');
         makeEdge(stmt, 'c', a, b, 'conc');
-        drawingStore.addDrawing('Statement', stmt);
+        drawingStore.addDrawing('Statement', stmt, 'category');
         ui.activeDrawingName = 'Statement';
 
         toggleProofRecording();
@@ -334,7 +334,7 @@ describe('proof step undo', () => {
         makeEdge(stmt, 'g', a, b);
         stmt.addLayer('conc', 'Conclusion', 'root');
         makeEdge(stmt, 'c', a, b, 'conc');
-        drawingStore.addDrawing('Statement', stmt);
+        drawingStore.addDrawing('Statement', stmt, 'category');
         ui.activeDrawingName = 'Statement';
 
         toggleProofRecording();

@@ -45,7 +45,7 @@ describe('first-order rule matching', () => {
     it('restricts matches to those involving all required artefacts', () => {
         const { rule } = buildComposableEdgesRule();
         const { host, edges } = buildComposableHost();
-        const vertices = host.getArtefacts().filter(a => a.sortName === 'Vertex');
+        const vertices = host.getArtefacts().filter(a => a.sortName === 'category.Vertex');
         const unrelated = makeVertex(host, 'unrelated');
 
         expect(findRuleApplications(rule, host)).toHaveLength(1);
@@ -112,7 +112,7 @@ describe('first-order rule matching', () => {
 
     it('assigns a scarce dependent before its dependencies via forward constraints', () => {
         const rule = makeDrawing();
-        rule.sortStore.newSort('Tag', { arrow: 'Edge' }, {}, () => null);
+        rule.sortStore.newSort('Tag', { arrow: 'category.Edge' }, {}, () => null);
         const rv0 = makeVertex(rule, 'rv0');
         const rv1 = makeVertex(rule, 'rv1');
         const re = makeEdge(rule, 're', rv0, rv1);
@@ -121,7 +121,7 @@ describe('first-order rule matching', () => {
         rule.setIsRule(true);
 
         const host = makeDrawing();
-        host.sortStore.newSort('Tag', { arrow: 'Edge' }, {}, () => null);
+        host.sortStore.newSort('Tag', { arrow: 'category.Edge' }, {}, () => null);
         const hv0 = makeVertex(host, 'hv0');
         const hv1 = makeVertex(host, 'hv1');
         const hv2 = makeVertex(host, 'hv2');
@@ -254,7 +254,7 @@ describe('applying first-order rules', () => {
 
         applyFirstOrderRule(rule, host, apps[0]);
 
-        const monoArtefacts = host.getArtefacts().filter(a => a.sortName === 'isMono');
+        const monoArtefacts = host.getArtefacts().filter(a => a.sortName === 'category.isMono');
         expect(monoArtefacts.length).toBe(1);
         expect(monoArtefacts[0].layerId).toBe('root');
         const arrow = monoArtefacts[0].dependencies['arrow'];
@@ -269,15 +269,15 @@ describe('applying first-order rules', () => {
         const omv1 = makeVertex(host, 'omv1');
         const omv2 = makeVertex(host, 'omv2');
         makeEdge(host, 'ome1', omv0, omv1);
-        const ome2 = host.newArtefact('Edge', { source: omv1, target: omv2 }, { width: 2, bend: 0, label: 'ome2' }, 'root');
+        const ome2 = host.newArtefact('category.Edge', { source: omv1, target: omv2 }, { width: 2, bend: 0, label: 'ome2' }, 'root');
         host.addLayer('mono-layer', 'Mono Layer', 'root');
-        host.newArtefact('isMono', { arrow: ome2 }, {}, 'mono-layer');
+        host.newArtefact('category.isMono', { arrow: ome2 }, {}, 'mono-layer');
 
         const apps = findFirstOrderRuleApplications(rule, host);
         expect(apps.length).toBe(1);
         applyFirstOrderRule(rule, host, apps[0]);
 
-        const monoArtefacts = host.getArtefacts().filter(a => a.sortName === 'isMono');
+        const monoArtefacts = host.getArtefacts().filter(a => a.sortName === 'category.isMono');
         expect(monoArtefacts.length).toBe(2);
         const rootMonos = monoArtefacts.filter(a => a.layerId === 'root');
         const childMonos = monoArtefacts.filter(a => a.layerId === 'mono-layer');
@@ -297,8 +297,8 @@ describe('applying first-order rules', () => {
         const addedEqualities = applied.filter(a => a.sortName === 'Equality');
         expect(addedEqualities.length).toBe(2);
 
-        const vertexEq = addedEqualities.find(eq => eq instanceof EqualityArtefact && (eq as EqualityArtefact).children.every(c => c.sortName === 'Vertex'));
-        const edgeEq = addedEqualities.find(eq => eq instanceof EqualityArtefact && (eq as EqualityArtefact).children.every(c => c.sortName === 'Edge'));
+        const vertexEq = addedEqualities.find(eq => eq instanceof EqualityArtefact && (eq as EqualityArtefact).children.every(c => c.sortName === 'category.Vertex'));
+        const edgeEq = addedEqualities.find(eq => eq instanceof EqualityArtefact && (eq as EqualityArtefact).children.every(c => c.sortName === 'category.Edge'));
         expect(vertexEq).toBeInstanceOf(EqualityArtefact);
         expect(edgeEq).toBeInstanceOf(EqualityArtefact);
     });
@@ -339,12 +339,12 @@ describe('second-order rules', () => {
         expect(dr.drawing.getArtefacts().some(a => a.data.label === 'sh')).toBe(false);
         expect(host.getArtefacts().some(a => a.data.label === 'sh' && a.layerId === 'root')).toBe(true);
 
-        const hostMonoArtefacts = host.getArtefacts().filter(a => a.sortName === 'isMono');
+        const hostMonoArtefacts = host.getArtefacts().filter(a => a.sortName === 'category.isMono');
         expect(hostMonoArtefacts.length).toBe(1);
         expect(hostMonoArtefacts[0].layerId).toBe('root');
         const arrow = hostMonoArtefacts[0].dependencies['arrow'];
         expect(arrow.data.label).toBe('he1');
-        expect(dr.drawing.getArtefacts().filter(a => a.sortName === 'isMono').length).toBe(0);
+        expect(dr.drawing.getArtefacts().filter(a => a.sortName === 'category.isMono').length).toBe(0);
     });
 });
 
@@ -402,17 +402,17 @@ describe('generating first-order reverse rules from second-order rules', () => {
         const f = makeEdge(host, 'f', v0, v1);
         makeEdge(host, 'g', v1, v2);
         makeEdge(host, 'h', v0, v2);
-        host.newArtefact('isMono', { arrow: f }, {}, 'root');
+        host.newArtefact('category.isMono', { arrow: f }, {}, 'root');
         makeVertex(host, 'dv');
 
         const apps = findFirstOrderRuleApplications(reverse, host);
         expect(apps.length).toBeGreaterThanOrEqual(1);
 
         // Applying should add the premise goal edge ('sb' shape: dv -> v1)
-        const before = host.getArtefacts().filter(a => a.sortName === 'Edge').length;
+        const before = host.getArtefacts().filter(a => a.sortName === 'category.Edge').length;
         const applied = applyFirstOrderRule(reverse, host, apps[0]).artefacts;
         expect(applied.length).toBeGreaterThan(0);
-        const after = host.getArtefacts().filter(a => a.sortName === 'Edge').length;
+        const after = host.getArtefacts().filter(a => a.sortName === 'category.Edge').length;
         expect(after).toBe(before + 1);
     });
 
@@ -464,9 +464,9 @@ describe('rules with an empty root layer', () => {
     it('matches exactly once in any drawing and applies its conclusion', () => {
         const rule = makeDrawing();
         rule.addLayer('conclusion', 'Conclusion', 'root');
-        const cv0 = rule.newArtefact('Vertex', {}, { position: [0, 0], label: 'cv0' }, 'conclusion');
-        const cv1 = rule.newArtefact('Vertex', {}, { position: [1, 0], label: 'cv1' }, 'conclusion');
-        rule.newArtefact('Edge', { source: cv0, target: cv1 }, { width: 2, bend: 0, label: 'ce' }, 'conclusion');
+        const cv0 = rule.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'cv0' }, 'conclusion');
+        const cv1 = rule.newArtefact('category.Vertex', {}, { position: [1, 0], label: 'cv1' }, 'conclusion');
+        rule.newArtefact('category.Edge', { source: cv0, target: cv1 }, { width: 2, bend: 0, label: 'ce' }, 'conclusion');
         rule.setIsRule(true);
 
         const emptyHost = makeDrawing();
@@ -611,7 +611,7 @@ describe('redundant match filtering', () => {
         const rv1 = makeVertex(rule, 'b');
         const re1 = makeEdge(rule, 'e', rv0, rv1);
         rule.addLayer('conclusion', 'Conclusion', 'root');
-        rule.newArtefact('isMono', { arrow: re1 }, {}, 'conclusion');
+        rule.newArtefact('category.isMono', { arrow: re1 }, {}, 'conclusion');
         rule.setIsRule(true);
 
         const host = makeDrawing();
@@ -668,7 +668,7 @@ describe('no-progress match filtering', () => {
         const g = makeEdge(host, 'g', y, z);
         if (withThirdEdge) {
             const h = makeEdge(host, 'h', x, z);
-            host.newArtefact('Triangle', { '1': f, '2': g, o: h }, {}, 'root');
+            host.newArtefact('category.Triangle', { '1': f, '2': g, o: h }, {}, 'root');
         }
         return host;
     }
@@ -1012,7 +1012,7 @@ describe('solves-the-goal filter', () => {
         const hv2 = makeVertex(host, 'hv2');
         makeEdge(host, 'he1', hv0, hv1);
         const he2 = makeEdge(host, 'he2', hv1, hv2);
-        host.newArtefact('isMono', { arrow: he2 }, {}, 'goal');
+        host.newArtefact('category.isMono', { arrow: he2 }, {}, 'goal');
 
         expect(host.checkLayerProvable('goal').provable).toBe(false);
 
@@ -1052,7 +1052,7 @@ describe('solves-the-goal filter', () => {
         rule.addLayer('conclusion', 'Conclusion', 'root');
         makeEdge(rule, 're3', rv0, rv2, 'conclusion');
         rule.addLayer('premise', 'Premise', 'root');
-        const pv = rule.newArtefact('Vertex', {}, { position: [150, 150], label: 'pv' }, 'premise');
+        const pv = rule.newArtefact('category.Vertex', {}, { position: [150, 150], label: 'pv' }, 'premise');
         rule.addLayer('premise-goal', 'Premise Goal', 'premise');
         makeEdge(rule, 'pg', pv, rv1, 'premise-goal');
         rule.setIsRule(true);
@@ -1111,7 +1111,7 @@ describe('label substitution in rule conclusion', () => {
         expect(apps.length).toBe(1);
         applyFirstOrderRule(rule, host, apps[0]);
 
-        const edges = host.getArtefacts().filter(a => a.sortName === 'Edge');
+        const edges = host.getArtefacts().filter(a => a.sortName === 'category.Edge');
         expect(edges.length).toBe(2);
         const conclusionEdge = edges.find(e => e.data.label?.includes('->'));
         expect(conclusionEdge).toBeDefined();
@@ -1135,7 +1135,7 @@ describe('label substitution in rule conclusion', () => {
         const apps = findFirstOrderRuleApplications(rule, host);
         applyFirstOrderRule(rule, host, apps[0]);
 
-        const edges = host.getArtefacts().filter(a => a.sortName === 'Edge');
+        const edges = host.getArtefacts().filter(a => a.sortName === 'category.Edge');
         expect(edges.length).toBe(2);
         const conclusionEdge = edges.find(e => e.data.label === 'compose');
         expect(conclusionEdge).toBeDefined();
@@ -1158,7 +1158,7 @@ describe('label substitution in rule conclusion', () => {
         const apps = findFirstOrderRuleApplications(rule, host);
         applyFirstOrderRule(rule, host, apps[0]);
 
-        const edges = host.getArtefacts().filter(a => a.sortName === 'Edge');
+        const edges = host.getArtefacts().filter(a => a.sortName === 'category.Edge');
         expect(edges.length).toBe(2);
         const conclusionEdge = edges.find(e => e.data.label?.includes('compose'));
         expect(conclusionEdge).toBeDefined();
@@ -1169,7 +1169,7 @@ describe('label substitution in rule conclusion', () => {
         const rule = makeDrawing();
         makeVertex(rule, 'x');
         rule.addLayer('conclusion', 'Conclusion', 'root');
-        rule.newArtefact('Vertex', {}, { position: [0, 0], label: 'copy of $x' }, 'conclusion');
+        rule.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'copy of $x' }, 'conclusion');
         rule.setIsRule(true);
 
         const host = makeDrawing();
@@ -1178,7 +1178,7 @@ describe('label substitution in rule conclusion', () => {
         const apps = findFirstOrderRuleApplications(rule, host);
         applyFirstOrderRule(rule, host, apps[0]);
 
-        const vertices = host.getArtefacts().filter(a => a.sortName === 'Vertex');
+        const vertices = host.getArtefacts().filter(a => a.sortName === 'category.Vertex');
         expect(vertices.length).toBe(2);
         const newVertex = vertices.find(v => v.data.label === 'copy of p');
         expect(newVertex).toBeDefined();

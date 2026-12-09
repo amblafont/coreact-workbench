@@ -101,7 +101,7 @@ describe('artefact menu sort filter', () => {
         makeEdge(getDrawing(), 'e', v0, v1);
         flushSync();
 
-        expect(sortHeaders()).toEqual(sortStore.getAllSorts().map(sort => sort.name));
+        expect(sortHeaders()).toEqual(sortStore.getAllSorts().map(sort => sort.localName ?? sort.name));
     });
 
     it('lists non-constructible sorts when the checkbox is unchecked', () => {
@@ -116,7 +116,7 @@ describe('artefact menu sort filter', () => {
 
         setConstructibleOnly(false);
 
-        expect(sortHeaders()).toEqual(sortStore.getAllSorts().map(sort => sort.name));
+        expect(sortHeaders()).toEqual(sortStore.getAllSorts().map(sort => sort.localName ?? sort.name));
     });
 
     it('combines the checkbox with the textbox filter', () => {
@@ -134,7 +134,7 @@ describe('artefact menu sort filter', () => {
 
         typeInSortFilter('  *  ');
 
-        expect(sortHeaders()).toEqual(sortStore.getAllSorts().map(sort => sort.name));
+        expect(sortHeaders()).toEqual(sortStore.getAllSorts().map(sort => sort.localName ?? sort.name));
     });
 
     it('limits the sort list to the selected structure', () => {
@@ -144,7 +144,7 @@ describe('artefact menu sort filter', () => {
         makeEdge(axiom, 're', v0, v1);
         axiom.addLayer('conclusion', 'Conclusion', 'root');
         axiom.setIsRule(true);
-        drawingStore.addDrawing('EdgesAxiom', axiom);
+        drawingStore.addDrawing('EdgesAxiom', axiom, 'category');
         drawingStore.setStructure({
             name: 'Edges',
             sorts: [
@@ -213,7 +213,7 @@ describe('artefact menu sort filter', () => {
         // Outside any structure
         const structTitles = [...document.querySelectorAll('.structure-group-title')]
             .map(el => el.textContent?.trim());
-        expect(structTitles).toEqual(['doublecategory']);
+        expect(structTitles).toEqual(['category', 'doublecategory']);
 
         const subTitles = [...document.querySelectorAll('.substructure-group-title')]
             .map(el => el.textContent?.trim());
@@ -245,7 +245,7 @@ describe('artefact menu sort filter', () => {
 
     it('ignores both filters while picking a dependency', () => {
         render();
-        const squareSort = sortStore.getSort('Square')!;
+        const squareSort = sortStore.getSort('category.Square')!;
         startDraftForSort(squareSort);
         flushSync();
 
@@ -278,7 +278,7 @@ describe('equality merge panel', () => {
     }
 
     function makeVertices(...labels: string[]): ReturnType<ReturnType<typeof getDrawing>['newArtefact']>[] {
-        return labels.map(label => getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label }, 'root'));
+        return labels.map(label => getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label }, 'root'));
     }
 
     function openPanel(): void {
@@ -368,12 +368,12 @@ describe('equality merge panel', () => {
     });
 
     it('disables merging and explains why when the checked dependencies differ', () => {
-        const v0 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
-        const v0Alt = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v0Alt' }, 'root');
-        const v1 = getDrawing().newArtefact('Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
+        const v0 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
+        const v0Alt = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0Alt' }, 'root');
+        const v1 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
         getDrawing().newEqualityArtefact([v0, v0Alt], 'root');
-        const e0 = getDrawing().newArtefact('Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e0' }, 'root');
-        const e0Alt = getDrawing().newArtefact('Edge', { source: v0Alt, target: v1 }, { width: 2, bend: 0, label: 'e0Alt' }, 'root');
+        const e0 = getDrawing().newArtefact('category.Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e0' }, 'root');
+        const e0Alt = getDrawing().newArtefact('category.Edge', { source: v0Alt, target: v1 }, { width: 2, bend: 0, label: 'e0Alt' }, 'root');
         getDrawing().newEqualityArtefact([e0, e0Alt], 'root');
         render();
 

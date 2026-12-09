@@ -1,5 +1,5 @@
 import { Drawing, DrawingStore, SortStore } from '../index.svelte.ts';
-import { registerDefaultSorts } from './buildDemo';
+import { defaultCategoryStructure, registerDefaultSorts } from '../default_sorts/index.ts';
 
 export function newSortStore(): SortStore {
     const sortStore = new SortStore();
@@ -12,11 +12,13 @@ export function makeDrawing(): Drawing {
 }
 
 export function makeStore(): DrawingStore {
-    return new DrawingStore();
+    const store = new DrawingStore();
+    store.setStructure(defaultCategoryStructure());
+    return store;
 }
 
 export function makeVertex(drawing: Drawing, label: string): ReturnType<Drawing['newArtefact']> {
-    return drawing.newArtefact('Vertex', {}, { position: [0, 0], label }, 'root');
+    return drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label }, 'root');
 }
 
 export function makeEdge(
@@ -26,7 +28,7 @@ export function makeEdge(
     target: ReturnType<Drawing['newArtefact']>,
     layerId: string = 'root'
 ): ReturnType<Drawing['newArtefact']> {
-    return drawing.newArtefact('Edge', { source, target }, { width: 2, bend: 0, label }, layerId);
+    return drawing.newArtefact('category.Edge', { source, target }, { width: 2, bend: 0, label }, layerId);
 }
 
 export interface CompRule {
@@ -63,10 +65,10 @@ export function buildIsMonoInChildLayerRule(): Drawing {
     const fv1 = makeVertex(drawing, 'fv1');
     const fv2 = makeVertex(drawing, 'fv2');
     makeEdge(drawing, 'fe1', fv0, fv1);
-    const fe2 = drawing.newArtefact('Edge', { source: fv1, target: fv2 }, { width: 2, bend: 0, label: 'fe2' }, 'root');
+    const fe2 = drawing.newArtefact('category.Edge', { source: fv1, target: fv2 }, { width: 2, bend: 0, label: 'fe2' }, 'root');
     drawing.addLayer('isMono-conclusion', 'IsMono Conclusion', 'root');
-    drawing.newArtefact('Edge', { source: fv0, target: fv2 }, { width: 2, bend: 0, label: 'fe3' }, 'isMono-conclusion');
-    drawing.newArtefact('isMono', { arrow: fe2 }, {}, 'isMono-conclusion');
+    drawing.newArtefact('category.Edge', { source: fv0, target: fv2 }, { width: 2, bend: 0, label: 'fe3' }, 'isMono-conclusion');
+    drawing.newArtefact('category.isMono', { arrow: fe2 }, {}, 'isMono-conclusion');
     drawing.setIsRule(true);
     return drawing;
 }
@@ -77,9 +79,9 @@ export function buildIsMonoOnlyConclusionRule(): Drawing {
     const fv1 = makeVertex(drawing, 'fv1');
     const fv2 = makeVertex(drawing, 'fv2');
     makeEdge(drawing, 'fe1', fv0, fv1);
-    const fe2 = drawing.newArtefact('Edge', { source: fv1, target: fv2 }, { width: 2, bend: 0, label: 'fe2' }, 'root');
+    const fe2 = drawing.newArtefact('category.Edge', { source: fv1, target: fv2 }, { width: 2, bend: 0, label: 'fe2' }, 'root');
     drawing.addLayer('isMono-conclusion', 'IsMono Conclusion', 'root');
-    drawing.newArtefact('isMono', { arrow: fe2 }, {}, 'isMono-conclusion');
+    drawing.newArtefact('category.isMono', { arrow: fe2 }, {}, 'isMono-conclusion');
     drawing.setIsRule(true);
     return drawing;
 }
@@ -90,8 +92,8 @@ export function buildIsMonoInRootRule(): Drawing {
     const rfv1 = makeVertex(drawing, 'rfv1');
     const rfv2 = makeVertex(drawing, 'rfv2');
     makeEdge(drawing, 'rfe1', rfv0, rfv1);
-    const rfe2 = drawing.newArtefact('Edge', { source: rfv1, target: rfv2 }, { width: 2, bend: 0, label: 'rfe2' }, 'root');
-    drawing.newArtefact('isMono', { arrow: rfe2 }, {}, 'root');
+    const rfe2 = drawing.newArtefact('category.Edge', { source: rfv1, target: rfv2 }, { width: 2, bend: 0, label: 'rfe2' }, 'root');
+    drawing.newArtefact('category.isMono', { arrow: rfe2 }, {}, 'root');
     drawing.addLayer('isMono-root-conclusion', 'Root IsMono Conclusion', 'root');
     makeEdge(drawing, 'rfe3', rfv0, rfv2);
     drawing.setIsRule(true);
@@ -188,14 +190,14 @@ export function buildSecondOrderRule(): Drawing {
     const sv1 = makeVertex(drawing, 'sv1');
     const sv2 = makeVertex(drawing, 'sv2');
     drawing.addLayer('conclusion2', 'Conclusion', 'root');
-    const sfe = drawing.newArtefact('Edge', { source: sv0, target: sv1 }, { width: 2, bend: 0, label: 'sf' }, 'root');
+    const sfe = drawing.newArtefact('category.Edge', { source: sv0, target: sv1 }, { width: 2, bend: 0, label: 'sf' }, 'root');
     makeEdge(drawing, 'sg', sv1, sv2);
-    drawing.newArtefact('Edge', { source: sv0, target: sv2 }, { width: 2, bend: 0, label: 'sh' }, 'conclusion2');
-    drawing.newArtefact('isMono', { arrow: sfe }, {}, 'conclusion2');
+    drawing.newArtefact('category.Edge', { source: sv0, target: sv2 }, { width: 2, bend: 0, label: 'sh' }, 'conclusion2');
+    drawing.newArtefact('category.isMono', { arrow: sfe }, {}, 'conclusion2');
     drawing.addLayer('premise-a', 'Premise A', 'root');
-    const sdv = drawing.newArtefact('Vertex', {}, { position: [150, 150], label: 'sdv' }, 'premise-a');
+    const sdv = drawing.newArtefact('category.Vertex', {}, { position: [150, 150], label: 'sdv' }, 'premise-a');
     drawing.addLayer('premise-b', 'Premise B', 'premise-a');
-    drawing.newArtefact('Edge', { source: sdv, target: sv1 }, { width: 2, bend: 0, label: 'sb' }, 'premise-b');
+    drawing.newArtefact('category.Edge', { source: sdv, target: sv1 }, { width: 2, bend: 0, label: 'sb' }, 'premise-b');
     drawing.setIsRule(true);
     return drawing;
 }
@@ -204,9 +206,9 @@ export function buildTrianglePairHost(
     host: Drawing,
     mode: 'shared' | 'equal' | 'distinct'
 ): void {
-    const mkVertex = (label: string) => host.newArtefact('Vertex', {}, { position: [0, 0], label }, 'root');
+    const mkVertex = (label: string) => host.newArtefact('category.Vertex', {}, { position: [0, 0], label }, 'root');
     const mkEdge = (label: string, source: ReturnType<Drawing['newArtefact']>, target: ReturnType<Drawing['newArtefact']>) =>
-        host.newArtefact('Edge', { source, target }, { width: 2, bend: 0, label }, 'root');
+        host.newArtefact('category.Edge', { source, target }, { width: 2, bend: 0, label }, 'root');
 
     // Loops on one vertex automatically satisfy the Triangle equations,
     // leaving only the edge-identity matching behaviour under test.
@@ -219,8 +221,8 @@ export function buildTrianglePairHost(
     const b1 = mkEdge('b1', v0, v0);
     const b2 = mkEdge('b2', v0, v0);
 
-    host.newArtefact('Triangle', { '1': a1, '2': a2, o }, {}, 'root');
-    host.newArtefact('Triangle', { '1': b1, '2': b2, o: o2 }, {}, 'root');
+    host.newArtefact('category.Triangle', { '1': a1, '2': a2, o }, {}, 'root');
+    host.newArtefact('category.Triangle', { '1': b1, '2': b2, o: o2 }, {}, 'root');
 
     if (mode === 'equal') {
         host.newEqualityArtefact([o, o2], 'root');

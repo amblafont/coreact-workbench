@@ -13,18 +13,18 @@ export function exportHrx(names: string[], sortStore: SortStore, drawingStore: D
     const structureMap = new Map(allStructures.map(s => [s.name, s]));
 
     // Determine needed structures:
-    // Any structure owning one of the selected drawings, or all structures if drawings belong to them.
+    // Any registered structure owning one of the selected drawings.
     const neededStructureNames = new Set<string>();
     for (const name of names) {
         const entry = drawingStore.getDrawing(name);
-        if (entry?.structureName) {
+        if (entry && structureMap.has(entry.structureName)) {
             neededStructureNames.add(entry.structureName);
         }
     }
-    // If no specific structure was selected by drawings, include non-default user-defined structures
+    // If no selected drawing belongs to a registered structure, include every
+    // known structure.
     if (neededStructureNames.size === 0) {
-        const nonDefaultStructures = allStructures.filter(s => s.name !== 'category');
-        for (const s of nonDefaultStructures) {
+        for (const s of allStructures) {
             neededStructureNames.add(s.name);
         }
     }
@@ -96,24 +96,20 @@ export function exportHrx(names: string[], sortStore: SortStore, drawingStore: D
     const selectedDrawings = names.map(n => drawingStore.getDrawing(n)).filter((d): d is NonNullable<typeof d> => !!d);
 
     const drawingsByStructure = new Map<string, typeof selectedDrawings>();
-    const topLevelDrawings: typeof selectedDrawings = [];
 
     for (const entry of selectedDrawings) {
-        if (entry.structureName && neededStructureNames.has(entry.structureName)) {
-            let list = drawingsByStructure.get(entry.structureName);
-            if (!list) {
-                list = [];
-                drawingsByStructure.set(entry.structureName, list);
-            }
-            list.push(entry);
-        } else {
-            topLevelDrawings.push(entry);
+        let list = drawingsByStructure.get(entry.structureName);
+        if (!list) {
+            list = [];
+            drawingsByStructure.set(entry.structureName, list);
         }
+        list.push(entry);
     }
 
     for (const [sName, list] of drawingsByStructure) {
         const localizedDrawings = list.map(entry => {
             const saved = DS.drawingToSavedDrawing(entry.name, entry.drawing);
+            saved.structureName = entry.structureName;
             if (entry.parentName) saved.parentName = entry.parentName;
             if (entry.proved) saved.proved = true;
             return localizeSavedDrawingForStructure(saved, sName);
@@ -154,16 +150,6 @@ export function exportHrx(names: string[], sortStore: SortStore, drawingStore: D
         if (sortRecords.length > 0) {
             sections.set('sorts.json', `${JSON.stringify(sortRecords, null, 2)}\n`);
         }
-    }
-
-    if (topLevelDrawings.length > 0) {
-        const savedList = topLevelDrawings.map(entry => {
-            const saved = DS.drawingToSavedDrawing(entry.name, entry.drawing);
-            if (entry.parentName) saved.parentName = entry.parentName;
-            if (entry.proved) saved.proved = true;
-            return saved;
-        });
-        sections.set('drawings.json', `${JSON.stringify({ drawings: savedList }, null, 2)}\n`);
     }
 
     // Collect global modules

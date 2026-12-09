@@ -587,10 +587,15 @@ export function applyRuleAt(savedRuleName: string, appIndex: number): void {
  * used to tell success from failure.
  */
 function applyRuleEntry(entry: RuleAppEntry, app: RuleApplication): boolean {
+    const activeName = ui.activeDrawingName ?? 'Unsaved Drawing';
+    const hostStructure = drawingStore.getDrawing(ui.activeDrawingName ?? '')?.structureName ?? ui.selectedStructure ?? undefined;
+    if (!entry.isFirstOrder && !hostStructure) {
+        pushToast('error', 'Select a structure before applying a second-order rule; its derived drawings must be attached to one.');
+        return false;
+    }
     return withProofUndo(() => {
         ui.ruleHoverArtefacts = null;
         const { name, drawing: ruleDrawing } = entry;
-        const activeName = ui.activeDrawingName ?? 'Unsaved Drawing';
         const goalWasProved = computeProved(getDrawing());
         let applicationResult: { artefacts: Artefact[]; created: Map<Artefact, Artefact>; derivedNames?: string[]; derived?: DerivedRule[] } | null = null;
         let applied = false;
@@ -613,7 +618,7 @@ function applyRuleEntry(entry: RuleAppEntry, app: RuleApplication): boolean {
                         derivedName = `${derived.name} (${suffix})`;
                         suffix++;
                     }
-                    drawingStore.addDrawing(derivedName, derived.drawing);
+                    drawingStore.addDrawing(derivedName, derived.drawing, hostStructure!);
                     drawingStore.setDrawingParent(derivedName, activeName);
                     createdNames.push(derivedName);
                     console.log(`Saved derived drawing '${derivedName}': isRule=${derived.drawing.isRule}, artefacts=${derived.drawing.getArtefacts().length}.`);
