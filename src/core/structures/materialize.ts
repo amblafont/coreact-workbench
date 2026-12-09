@@ -194,6 +194,7 @@ export function materializeStructures(
             let dependencies: Record<string, string> = {};
             let equations: string[] = decl.equations ? [...decl.equations] : [];
             let drawFunction: (data: any, context: any) => any = () => null;
+            let initContext: ((context: any) => void) | undefined = undefined;
             let sortSource = undefined;
 
             if (decl.copyOf) {
@@ -204,6 +205,7 @@ export function materializeStructures(
                     if (sourceDef.source) {
                         sortSource = { drawBody: sourceDef.source.drawBody, requires: [...sourceDef.source.requires] };
                         drawFunction = sourceDef.drawFunction;
+                        initContext = sourceDef.initContext;
                     }
                     if (equations.length === 0) {
                         equations = sourceDef.equations.map(eq => eq.raw);
@@ -232,6 +234,7 @@ export function materializeStructures(
             if (customBody) {
                 const api = getModuleApiForStructure(s.name, customBody);
                 drawFunction = compileDrawFunction(customBody, api);
+                initContext = undefined;
                 sortSource = { drawBody: customBody, requires: parseRequires(customBody) };
             }
 
@@ -239,7 +242,13 @@ export function materializeStructures(
             if (existing && existing.name === canonicalName) {
                 existing.dependencies = dependencies;
                 existing.attributes = attributes;
-                existing.drawFunction = drawFunction;
+                // Preserve an existing draw implementation when the structure declaration
+                // doesn't supply a draw body (e.g. built-in/default sorts loaded without
+                // embedded JS in an HRX). Only explicit custom bodies/copyOf sources override it.
+                if (customBody || sortSource) {
+                    existing.drawFunction = drawFunction;
+                    existing.initContext = initContext;
+                }
                 existing.structure = s.name;
                 existing.localName = localName;
                 if (decl.copyOf) existing.copyOf = decl.copyOf;
@@ -251,7 +260,7 @@ export function materializeStructures(
                     dependencies,
                     attributes,
                     drawFunction,
-                    undefined,
+                    initContext,
                     equations
                 );
                 const created = sortStore.getSort(canonicalName)!;
@@ -275,6 +284,7 @@ export function materializeStructures(
             allMaterializedSortNames.add(canonicalName);
 
             let drawFunction = sourceSort.drawFunction;
+            let initContext = sourceSort.initContext;
             let sortSource = sourceSort.source
                 ? { drawBody: sourceSort.source.drawBody, requires: [...sourceSort.source.requires] }
                 : undefined;
@@ -285,6 +295,7 @@ export function materializeStructures(
             if (customBody) {
                 const api = getModuleApiForStructure(s.name, customBody);
                 drawFunction = compileDrawFunction(customBody, api);
+                initContext = undefined;
                 sortSource = { drawBody: customBody, requires: parseRequires(customBody) };
             }
 
@@ -293,6 +304,9 @@ export function materializeStructures(
                 existing.dependencies = remappedDeps;
                 existing.attributes = JSON.parse(JSON.stringify(sourceSort.attributes));
                 existing.drawFunction = drawFunction;
+                if (customBody || sortSource) {
+                    existing.initContext = initContext;
+                }
                 existing.structure = s.name;
                 existing.localName = localName;
                 existing.substructurePath = [subKey];
@@ -310,7 +324,7 @@ export function materializeStructures(
                     remappedDeps,
                     JSON.parse(JSON.stringify(sourceSort.attributes)),
                     drawFunction,
-                    sourceSort.initContext,
+                    initContext,
                     sourceSort.equations.map(eq => eq.raw)
                 );
                 const created = sortStore.getSort(canonicalName)!;
