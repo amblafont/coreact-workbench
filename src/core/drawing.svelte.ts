@@ -90,6 +90,7 @@ export class Drawing {
     private focusedLayerId = $state<string | null>(null);
     private ruleFlag = $state(false);
     private reversibleFlag = $state(false);
+    private axiomFlag = $state(false);
     private rocqProofStr = $state<string | null>(null);
     private proofTraceStr = $state<ProofTrace | null>(null);
     private nextArtefactId: number = 1;
@@ -111,9 +112,10 @@ export class Drawing {
                 throw new Error(`Consistency Check Failed: Drawing cannot be marked as a rule: ${check.reason}`);
             }
         } else {
-            // Reversibility only makes sense for a rule: dropping the rule
-            // marking drops it too, so the flag can never outlive it.
+            // Reversibility and axiom status only make sense for a rule: dropping
+            // the rule marking drops them too, so the flags can never outlive it.
             this.reversibleFlag = false;
+            this.axiomFlag = false;
         }
         this.ruleFlag = isRule;
     }
@@ -135,8 +137,29 @@ export class Drawing {
             // Throws with a precise reason when the rule cannot produce a
             // reverse rule for each of its premise layers.
             generateFirstOrderReverseRules(this);
+            // A reversible rule is a definition; definitions and axioms are mutually exclusive.
+            this.axiomFlag = false;
         }
         this.reversibleFlag = isReversible;
+    }
+
+    public get isAxiom(): boolean {
+        return this.axiomFlag;
+    }
+
+    public setIsAxiom(isAxiom: boolean): void {
+        if (isAxiom) {
+            if (!this.ruleFlag) {
+                const check = this.checkRuleConditions();
+                if (!check.isRule) {
+                    throw new Error(`Consistency Check Failed: Drawing cannot be marked as an axiom: ${check.reason}`);
+                }
+                this.ruleFlag = true;
+            }
+            // An axiom cannot simultaneously be a reversible rule definition.
+            this.reversibleFlag = false;
+        }
+        this.axiomFlag = isAxiom;
     }
 
     public get rocqProof(): string | null {
@@ -806,7 +829,8 @@ export class Drawing {
         // 1. Validate sort uniformity & layer hierarchy
         const firstSort = uniqueArtefacts[0].sortName;
         for (const art of uniqueArtefacts) {
-            if (art.sortName !== firstSort) {
+            if (art.sortName !== firstSort &&
+                this.sortStore.getSort(art.sortName) !== this.sortStore.getSort(firstSort)) {
                 throw new Error(`Consistency Check Failed: All artefacts in an equality artefact must be of the same sort. Found '${firstSort}' and '${art.sortName}'.`);
             }
             if (!allowedAncestors.has(art.layerId)) {
@@ -965,7 +989,8 @@ export class Drawing {
             if (!providedValue) {
                 throw new Error(`Consistency Check Failed: Missing dependency '${depKey}' for artefact of sort '${sortName}'.`);
             }
-            if (providedValue.sortName !== expectedSortName) {
+            if (providedValue.sortName !== expectedSortName &&
+                this.sortStore.getSort(providedValue.sortName) !== this.sortStore.getSort(expectedSortName)) {
                 throw new Error(`Consistency Check Failed: Dependency '${depKey}' expected sort '${expectedSortName}', but got '${providedValue.sortName}'.`);
             }
             // Hierarchy validation: dependency layer must be in allowedAncestors
@@ -1519,7 +1544,8 @@ export class Drawing {
     }
 
     public areDependenciesEqual(a1: Artefact, a2: Artefact): boolean {
-        if (a1.sortName !== a2.sortName) {
+        if (a1.sortName !== a2.sortName &&
+            this.sortStore.getSort(a1.sortName) !== this.sortStore.getSort(a2.sortName)) {
             return false;
         }
 
@@ -1668,43 +1694,12 @@ export class Drawing {
         this.layers = other.layers;
         this.focusedLayerId = other.focusedLayerId;
         this.ruleFlag = other.ruleFlag;
+        this.reversibleFlag = other.reversibleFlag;
+        this.axiomFlag = other.axiomFlag;
         this.rocqProofStr = other.rocqProofStr;
         this.proofTraceStr = other.proofTraceStr;
         this.nextArtefactId = other.nextArtefactId;
         this.nextLayerId = other.nextLayerId;
         this.sortStore = other.sortStore;
     }
-}
-
-/**
- * Sorts occurring outside the conclusion layer of a reversible second-order
- * rule, i.e. everything the rule needs before it can be applied. Returns null
- * when the drawing does not have the second-order rule shape (one root, at
- * least two child layers, one childless conclusion layer).
- */
-export function reversibleNonConclusionSortNames(rule: Drawing): Set<string> | null {
-    const layers = rule.getAllLayers();
-    const rootLayers = layers.filter(l => l.parentId === null);
-    if (rootLayers.length !== 1) {
-        return null;
-    }
-    const root = rootLayers[0];
-    const childLayers = layers.filter(l => l.parentId === root.id);
-    if (childLayers.length < 2) {
-        return null;
-    }
-    const conclusionLayers = childLayers.filter(child =>
-        !layers.some(layer => layer.parentId === child.id)
-    );
-    if (conclusionLayers.length !== 1) {
-        return null;
-    }
-    const conclusion = conclusionLayers[0];
-    const sorts = new Set<string>();
-    for (const artefact of rule.getArtefacts()) {
-        if (artefact.layerId !== conclusion.id) {
-            sorts.add(artefact.sortName);
-        }
-    }
-    return sorts;
 }

@@ -12,17 +12,18 @@ export interface DemoContext {
     drawingStore: DrawingStore;
 }
 
-export function registerDefaultSorts(sortStore: SortStore): void {
-    registerSorts(sortStore);
+export function registerDefaultSorts(sortStore: SortStore, drawingStore?: DrawingStore): void {
+    registerSorts(sortStore, drawingStore);
 }
 
 export function newDemoContext(): DemoContext {
     const sortStore = new SortStore();
-    registerDefaultSorts(sortStore);
+    const drawingStore = new DrawingStore();
+    registerDefaultSorts(sortStore, drawingStore);
     return {
         sortStore,
         drawing: new Drawing(sortStore),
-        drawingStore: new DrawingStore()
+        drawingStore
     };
 }
 

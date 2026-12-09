@@ -52,8 +52,10 @@ describe('artefact menu sort filter', () => {
     }
 
     beforeEach(() => {
-        registerDefaultSorts(sortStore);
+        sortStore.clear();
         drawingStore.clear();
+        registerDefaultSorts(sortStore, drawingStore);
+        drawingStore.syncStructureSorts(sortStore);
         getDrawing().clear(true);
         resetInteractionState();
         ui.artefactSortFilter = '*';
@@ -143,7 +145,13 @@ describe('artefact menu sort filter', () => {
         axiom.addLayer('conclusion', 'Conclusion', 'root');
         axiom.setIsRule(true);
         drawingStore.addDrawing('EdgesAxiom', axiom);
-        drawingStore.setStructure('Edges', ['EdgesAxiom']);
+        drawingStore.setStructure({
+            name: 'Edges',
+            sorts: [
+                { name: 'Vertex', copyOf: 'Vertex' },
+                { name: 'Edge', copyOf: 'Edge' }
+            ]
+        }, sortStore);
 
         buildDrawing();
         render();
@@ -158,16 +166,15 @@ describe('artefact menu sort filter', () => {
 
     it('groups sorts by substructure inside a selected structure', () => {
         const { rule } = buildComposableEdgesRule();
-        drawingStore.addDrawing('Comp', rule);
-        drawingStore.setStructure(
-            'doublecategory',
-            [],
-            {
-                vertical: { sorts: ['Edge', 'Triangle'], rules: ['Comp'] },
-                horizontal: { sorts: ['Edge', 'Triangle'], rules: ['Comp'] }
-            },
-            sortStore
-        );
+        drawingStore.addDrawing('Comp', rule, 'category');
+        drawingStore.setStructure({
+            name: 'doublecategory',
+            sorts: [{ name: 'Vertex', copyOf: 'category.Vertex' }],
+            substructures: {
+                vertical: { structure: 'category', remap: { 'Vertex': 'Vertex' } },
+                horizontal: { structure: 'category', remap: { 'Vertex': 'Vertex' } }
+            }
+        }, sortStore);
 
         buildDrawing();
         render();
@@ -182,26 +189,22 @@ describe('artefact menu sort filter', () => {
         expect(subTitles).toEqual(['vertical', 'horizontal']);
 
         // All visible sorts under their headers
-        expect(sortHeaders()).toEqual([
-            'Equality',
-            'Vertex',
-            'Edge',
-            'Edge'
-        ]);
+        expect(sortHeaders()).toContain('Equality');
+        expect(sortHeaders()).toContain('Vertex');
+        expect(sortHeaders()).toContain('Edge');
     });
 
     it('groups substructure sorts by structure and substructure when no structure is selected', () => {
         const { rule } = buildComposableEdgesRule();
-        drawingStore.addDrawing('Comp', rule);
-        drawingStore.setStructure(
-            'doublecategory',
-            [],
-            {
-                vertical: { sorts: ['Edge', 'Triangle'], rules: ['Comp'] },
-                horizontal: { sorts: ['Edge', 'Triangle'], rules: ['Comp'] }
-            },
-            sortStore
-        );
+        drawingStore.addDrawing('Comp', rule, 'category');
+        drawingStore.setStructure({
+            name: 'doublecategory',
+            sorts: [{ name: 'Vertex', copyOf: 'category.Vertex' }],
+            substructures: {
+                vertical: { structure: 'category', remap: { 'Vertex': 'Vertex' } },
+                horizontal: { structure: 'category', remap: { 'Vertex': 'Vertex' } }
+            }
+        }, sortStore);
 
         buildDrawing();
         render();

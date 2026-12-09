@@ -7,8 +7,11 @@
     } from './store.svelte.ts';
     import {
         setActiveDrawing,
+        setSelectedStructure,
         renameDrawingName,
         markDrawingAsRule,
+        toggleDrawingAxiom,
+        toggleAdditionalAssumption,
         deleteSelectedDrawings,
         setDrawingReversible,
         duplicateDrawing,
@@ -23,13 +26,25 @@
     import DrawingNode from './DrawingNode.svelte';
     import rocqIcon from './rocq-icon.svg';
 
-    let { drawing, isChild = false }: { drawing: StoreDrawing; isChild?: boolean } = $props();
+    let {
+        drawing,
+        isChild = false,
+        isSubstructure = false,
+        sourceStructure = undefined,
+        sourceDrawingName = undefined
+    }: {
+        drawing: StoreDrawing;
+        isChild?: boolean;
+        isSubstructure?: boolean;
+        sourceStructure?: string;
+        sourceDrawingName?: string;
+    } = $props();
 
     let isActive = $derived(drawing.name === ui.activeDrawingName);
     let children = $derived(allDrawings().filter(d => d.parentName === drawing.name && d.name !== drawing.name));
     let recStatus = $derived(recordedStatementByDrawing().get(drawing.name));
-    let canUp = $derived(canMoveDrawingUp(drawing.name));
-    let canDown = $derived(canMoveDrawingDown(drawing.name));
+    let canUp = $derived(!isSubstructure && canMoveDrawingUp(drawing.name));
+    let canDown = $derived(!isSubstructure && canMoveDrawingDown(drawing.name));
 
     function onMoveUp(entry: StoreDrawing): void {
         moveDrawingUp(entry.name);
@@ -60,6 +75,15 @@
     function onToggleReversible(entry: StoreDrawing): void {
         setDrawingReversible(entry.name, !entry.isReversible);
     }
+
+    function onOpen(): void {
+        if (isSubstructure && sourceStructure) {
+            setSelectedStructure(sourceStructure);
+            setActiveDrawing(sourceDrawingName ?? drawing.name);
+        } else {
+            setActiveDrawing(drawing.name);
+        }
+    }
 </script>
 
 <div
@@ -81,7 +105,7 @@
         <span
             class="drawing-title"
             title="Drawing: {drawing.name} ({drawing.drawing.getAllLayers().length} layers, {drawing.drawing.getArtefacts().length} artefacts){drawing.isRule ? (drawing.isFirstOrder ? ' [First-Order Rule]' : ' [Rule]') : ''}{drawing.proved ? ' [Proved]' : ''}"
-        >{drawing.name}</span>
+        >{drawing.localName ?? drawing.name}</span>
         {#if drawing.drawing.rocqProof}
             <button
                 class="rocq-copy-btn"
@@ -117,74 +141,120 @@
             {/if}
         {/if}
         {#if drawing.isRule}
+            {#if drawing.isAxiom}
+                <span class="axiom-badge" title="Axiom of the algebraic structure">Axiom</span>
+            {:else if drawing.isReversible}
+                <span class="reversible-badge" title="Definition (reversible second-order rule)">Definition</span>
+            {:else if drawing.isAdditionalAssumption}
+                <span class="assumption-badge" title="Additional assumption in memory">Assumption</span>
+            {/if}
             {#if drawing.isFirstOrder}
                 <span class="first-order-badge" title="First-order rule: root layer has only one child">1<sup>st</sup>-Order</span>
             {:else if !isChild}
                 <span class="second-order-badge" title="Second-order rule: root layer has several child layers">2<sup>nd</sup>-Order</span>
-                {#if drawing.isReversible}
-                    <span class="reversible-badge" title="This rule's reverse rules can be matched and applied directly, without generating a drawing for them">Reversible</span>
-                {/if}
             {/if}
         {/if}
     </div>
     <div class="drawing-row-actions">
-        <span
-            class="move-btn"
-            class:disabled={!canUp}
-            role="button"
-            tabindex="0"
-            title="Move drawing up"
-            aria-label="Move drawing '{drawing.name}' up"
-            onclick={(e) => {
-                e.stopPropagation();
-                if (canUp) onMoveUp(drawing);
-            }}
-            onkeydown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
+        {#if !isSubstructure}
+            <span
+                class="move-btn"
+                class:disabled={!canUp}
+                role="button"
+                tabindex="0"
+                title="Move drawing up"
+                aria-label="Move drawing '{drawing.name}' up"
+                onclick={(e) => {
                     e.stopPropagation();
                     if (canUp) onMoveUp(drawing);
-                }
-            }}
-        >↑</span>
-        <span
-            class="move-btn"
-            class:disabled={!canDown}
-            role="button"
-            tabindex="0"
-            title="Move drawing down"
-            aria-label="Move drawing '{drawing.name}' down"
-            onclick={(e) => {
-                e.stopPropagation();
-                if (canDown) onMoveDown(drawing);
-            }}
-            onkeydown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
+                }}
+                onkeydown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (canUp) onMoveUp(drawing);
+                    }
+                }}
+            >↑</span>
+            <span
+                class="move-btn"
+                class:disabled={!canDown}
+                role="button"
+                tabindex="0"
+                title="Move drawing down"
+                aria-label="Move drawing '{drawing.name}' down"
+                onclick={(e) => {
                     e.stopPropagation();
                     if (canDown) onMoveDown(drawing);
-                }
-            }}
-        >↓</span>
-        <button class="layer-btn" title="Open drawing '{drawing.name}' to edit further" onclick={() => setActiveDrawing(drawing.name)}>Open</button>
-        <button class="layer-btn" title="Rename drawing '{drawing.name}'" aria-label="Rename drawing '{drawing.name}'" onclick={() => onRename(drawing)}>✎</button>
-        {#if drawing.isRule && !drawing.isFirstOrder && !isChild}
-            <label class="layer-btn reversible-checkbox-label" title="Allow this second-order rule's reverse rules (one per premise layer) to be matched and applied directly, without generating a drawing for them">
-                <input
-                    type="checkbox"
-                    checked={drawing.isReversible}
-                    onchange={() => onToggleReversible(drawing)}
-                />
-                Reversible
-            </label>
+                }}
+                onkeydown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (canDown) onMoveDown(drawing);
+                    }
+                }}
+            >↓</span>
         {/if}
-        <button class="layer-btn" title={drawing.isRule ? 'Remove the explicit rule marking from this drawing' : 'Explicitly mark this drawing as a rule (must satisfy rule conditions)'} onclick={() => onToggleRule(drawing)}>
-            {drawing.isRule ? 'Unmark Rule' : 'Mark Rule'}
-        </button>
-        <button class="layer-btn dup-btn" title="Duplicate drawing '{drawing.name}'" onclick={() => onDuplicate(drawing)}>⧉</button>
-        <button class="layer-btn row-delete-btn" title="Delete drawing '{drawing.name}'" onclick={() => onDelete(drawing)}>×</button>
+
+        <button
+            class="layer-btn"
+            title={isSubstructure ? `Open in base structure '${sourceStructure}'` : `Open drawing '${drawing.name}'`}
+            onclick={onOpen}
+        >{isSubstructure ? `Open (${sourceStructure})` : 'Open'}</button>
+
+        {#if !isSubstructure}
+            <button class="layer-btn" title="Rename drawing '{drawing.name}'" aria-label="Rename drawing '{drawing.name}'" onclick={() => onRename(drawing)}>✎</button>
+
+            {#if drawing.isRule && !drawing.isReversible}
+                <button
+                    class="layer-btn {drawing.isAxiom ? 'active' : ''}"
+                    title={drawing.isAxiom ? 'Remove axiom status from this rule' : 'Mark this rule as an axiom'}
+                    onclick={() => toggleDrawingAxiom(drawing.name)}
+                >{drawing.isAxiom ? 'Unmark Axiom' : 'Axiom'}</button>
+            {/if}
+
+            {#if drawing.isRule && !drawing.isFirstOrder && !isChild}
+                <label class="layer-btn reversible-checkbox-label" title="Declare this second-order rule as a definition (reversible rule)">
+                    <input
+                        type="checkbox"
+                        checked={drawing.isReversible}
+                        onchange={() => onToggleReversible(drawing)}
+                    />
+                    Definition
+                </label>
+            {/if}
+
+            {#if drawing.isRule && !drawing.isAxiom && !drawing.isReversible}
+                <label class="layer-btn" title="Toggle additional assumption in memory">
+                    <input
+                        type="checkbox"
+                        checked={drawing.isAdditionalAssumption}
+                        onchange={() => toggleAdditionalAssumption(drawing.name)}
+                    />
+                    Assume
+                </label>
+            {/if}
+
+            <button class="layer-btn" title={drawing.isRule ? 'Remove the explicit rule marking from this drawing' : 'Explicitly mark this drawing as a rule'} onclick={() => onToggleRule(drawing)}>
+                {drawing.isRule ? 'Unmark Rule' : 'Mark Rule'}
+            </button>
+            <button class="layer-btn dup-btn" title="Duplicate drawing '{drawing.name}'" onclick={() => onDuplicate(drawing)}>⧉</button>
+            <button class="layer-btn row-delete-btn" title="Delete drawing '{drawing.name}'" onclick={() => onDelete(drawing)}>×</button>
+        {:else}
+            {#if drawing.isRule && !drawing.isAxiom && !drawing.isReversible}
+                <label class="layer-btn" title="Toggle additional assumption for this substructure instance in the current structure">
+                    <input
+                        type="checkbox"
+                        checked={drawing.isAdditionalAssumption}
+                        onchange={() => toggleAdditionalAssumption(drawing.name)}
+                    />
+                    Assume
+                </label>
+            {/if}
+        {/if}
     </div>
-    {#if children.length > 0}
+    {#if !isSubstructure && children.length > 0}
         <div class="drawing-children">
             {#each children as child (child.name)}
                 <DrawingNode drawing={child} isChild />

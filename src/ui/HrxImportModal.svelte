@@ -114,20 +114,20 @@
                                         {#if entry.row.action === 'keep'}
                                             Already in the workspace
                                         {:else if entry.row.action === 'replace'}
-                                            Replace · {entry.row.rules.length} axiom(s)
+                                            Replace
                                         {:else}
-                                            Add · {entry.row.rules.length} axiom(s)
+                                            Add
                                         {/if}
                                     </span>
                                 </div>
-                                {#if entry.row.substructures && Object.keys(entry.row.substructures).length > 0}
+                                {#if entry.row.structure.sorts && entry.row.structure.sorts.length > 0}
                                     <div class="hrx-compact">
-                                        Substructures: {Object.entries(entry.row.substructures).map(([sub, def]) => `${sub}: sorts [${def.sorts.join(', ')}]${def.rules?.length ? ` rules [${def.rules.join(', ')}]` : ''}`).join('; ')}
+                                        Sorts: {entry.row.structure.sorts.map(s => s.copyOf ? `${s.name} (copyOf ${s.copyOf})` : s.name).join(', ')}
                                     </div>
                                 {/if}
-                                {#if entry.row.rules.length > 0}
+                                {#if entry.row.structure.substructures && Object.keys(entry.row.structure.substructures).length > 0}
                                     <div class="hrx-compact">
-                                        Rules: {entry.row.rules.join(', ')}
+                                        Substructures: {Object.entries(entry.row.structure.substructures).map(([sub, def]) => `${sub} -> ${def.structure}${def.remap && Object.keys(def.remap).length > 0 ? ` (remap ${JSON.stringify(def.remap)})` : ''}`).join('; ')}
                                     </div>
                                 {/if}
                                 {#if issue}<div class="hrx-error">{issue}</div>{/if}

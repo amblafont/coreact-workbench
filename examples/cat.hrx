@@ -1,14 +1,42 @@
 <===> structures.json
 [
-{ "name": "category",
-  "rules": ["Assoc", "Comp"]
-},
-{ "name": "doublecategory",
-  "substructures": {
-    "vertical": {"sorts": ["Edge", "Triangle"], "rules": ["Assoc", "Comp"]},
-    "horizontal": {"sorts": ["Edge", "Triangle"], "rules": ["Assoc", "Comp"]}
+  {
+    "name": "category",
+    "sorts": [
+      {
+        "name": "Vertex",
+        "data": { "position": "position" },
+        "deps": {}
+      },
+      {
+        "name": "Edge",
+        "data": {
+          "width": "number",
+          "bend": { "type": "slider", "min": -500, "max": 500, "default": 0 }
+        },
+        "deps": { "source": "Vertex", "target": "Vertex" }
+      },
+      {
+        "name": "Triangle",
+        "data": { "bend": { "type": "slider", "min": -500, "max": 500, "default": 0 } },
+        "deps": { "1": "Edge", "2": "Edge", "o": "Edge" },
+        "equations": ["1.source = o.source", "1.target = 2.source", "2.target = o.target"]
+      },
+      {
+        "name": "isMono",
+        "data": {},
+        "deps": { "arrow": "Edge" }
+      }
+    ]
   },
-  "rules": [
-  ]
-}
+  {
+    "name": "doublecategory",
+    "sorts": [
+      { "name": "Vertex", "copyOf": "category.Vertex" }
+    ],
+    "substructures": {
+      "vertical": { "structure": "category", "remap": { "Vertex": "Vertex" } },
+      "horizontal": { "structure": "category", "remap": { "Vertex": "Vertex" } }
+    }
+  }
 ]

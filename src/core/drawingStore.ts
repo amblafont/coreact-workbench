@@ -1,7 +1,7 @@
-import { SvelteMap } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { normalizeProofTrace, proofTracesEqual } from '../proof_trace';
 import type { ProofTrace } from '../proof_trace';
-import type { SortStore } from './sorts';
+import { SortStore } from './sorts';
 import { processWhenReady } from './artefact.svelte.ts';
 import type { Artefact } from './artefact.svelte.ts';
 import { Drawing, checkRuleStructure } from './drawing.svelte.ts';
@@ -9,10 +9,13 @@ import {
     type StructureDefinition,
     type StructureSubstructures,
     type RuleInstanceRef,
+    type StructureSortDecl,
+    type StructureCatalog,
     normalizeStructureDefinition,
     computeStructureAvailability,
     instantiateRuleInstance,
-    syncStructuresToSortStore
+    materializeStructures,
+    buildStructureCatalog
 } from './structures';
 
 export interface LayerData {
@@ -40,17 +43,20 @@ export interface SavedDrawing {
     isRule: boolean;
     isFirstOrder: boolean;
     isReversible: boolean;
+    isAxiom?: boolean;
+    structureName?: string;
     parentName?: string;
     proved?: boolean;
     rocqProof?: string;
     proofTrace?: ProofTrace;
 }
 
-export type { StructureDefinition, StructureSubstructures, RuleInstanceRef } from './structures';
+export type { StructureDefinition, StructureSubstructures, RuleInstanceRef, StructureSortDecl, StructureSubstructureDecl } from './structures';
 export {
     substructureSortName,
     substructureRuleName,
     parseSubstructureSortName,
+    parseCanonicalSortName,
     formatSortNameForStructure,
     formatRuleNameForStructure
 } from './structures';
@@ -60,12 +66,15 @@ export interface DrawingStoreSnapshotEntry {
     name: string;
     saved: SavedDrawing;
     parentName?: string;
+    structureName?: string;
     proved: boolean;
 }
 
 export interface DrawingStoreEntry {
     name: string;
     drawing: Drawing;
+    structureName?: string;
+    localName?: string;
     parentName?: string;
     proved: boolean;
 }
@@ -75,6 +84,10 @@ export class DrawingStore {
     private meta = new SvelteMap<string, { parentName?: string }>();
     private proved = new SvelteMap<string, boolean>();
     private structures = new SvelteMap<string, StructureDefinition>();
+    private drawingStructures = new SvelteMap<string, string>();
+    private additionalAssumptions = new SvelteSet<string>();
+
+    constructor() {}
 
     public checkIsRule(drawing: Drawing): { isRule: boolean; reason?: string } {
         return drawing.checkRuleConditions();
@@ -100,7 +113,7 @@ export class DrawingStore {
         return DrawingStore.firstOrderFromLayers(drawing.getAllLayers());
     }
 
-    public addDrawing(name: string, drawing: Drawing): Drawing {
+    public addDrawing(name: string, drawing: Drawing, structureName?: string): Drawing {
         if (!name || !name.trim()) {
             throw new Error("Consistency Check Failed: Drawing name cannot be empty.");
         }
@@ -115,6 +128,9 @@ export class DrawingStore {
             }
         }
         this.drawings.set(trimmedName, drawing);
+        if (structureName) {
+            this.drawingStructures.set(trimmedName, structureName);
+        }
         return drawing;
     }
 
@@ -124,6 +140,53 @@ export class DrawingStore {
             throw new Error(`Consistency Check Failed: Drawing '${name}' does not exist.`);
         }
         drawing.setIsRule(isRule);
+        if (!isRule) {
+            this.additionalAssumptions.delete(name);
+        }
+    }
+
+    public markAsAxiom(name: string, isAxiom: boolean): void {
+        const drawing = this.drawings.get(name);
+        if (!drawing) {
+            throw new Error(`Consistency Check Failed: Drawing '${name}' does not exist.`);
+        }
+        drawing.setIsAxiom(isAxiom);
+        if (isAxiom) {
+            this.additionalAssumptions.delete(name);
+        }
+    }
+
+    public isAdditionalAssumption(name: string): boolean {
+        if (this.additionalAssumptions.has(name)) return true;
+        const entry = this.getDrawing(name);
+        return entry ? this.additionalAssumptions.has(entry.name) : false;
+    }
+
+    public setAdditionalAssumption(name: string, isAssumption: boolean): void {
+        const entry = this.getDrawing(name);
+        const actualName = entry ? entry.name : name;
+        if (isAssumption) {
+            if (entry && !entry.drawing.isRule) {
+                throw new Error(`Consistency Check Failed: Drawing '${name}' cannot be an additional assumption: it is not a rule.`);
+            }
+            this.additionalAssumptions.add(actualName);
+            this.additionalAssumptions.add(name);
+        } else {
+            this.additionalAssumptions.delete(actualName);
+            this.additionalAssumptions.delete(name);
+        }
+    }
+
+    public toggleAdditionalAssumption(name: string): void {
+        if (this.additionalAssumptions.has(name)) {
+            this.additionalAssumptions.delete(name);
+        } else {
+            this.setAdditionalAssumption(name, true);
+        }
+    }
+
+    public getAdditionalAssumptions(): Set<string> {
+        return new Set(this.additionalAssumptions);
     }
 
     public setDrawingProved(name: string, proved: boolean): void {
@@ -173,6 +236,7 @@ export class DrawingStore {
             isRule: markedAsRule,
             isFirstOrder: markedAsRule && DrawingStore.firstOrderFromLayers(layersData),
             isReversible: drawing.isReversible,
+            ...(drawing.isAxiom ? { isAxiom: true } : {}),
             rocqProof: drawing.rocqProof ?? undefined,
             proofTrace: drawing.proofTrace ?? undefined
         };
@@ -229,6 +293,9 @@ export class DrawingStore {
         drawing.validateDrawingEquations();
         drawing.setIsRule(savedDrawing.isRule);
         drawing.setIsReversible(savedDrawing.isReversible);
+        if (savedDrawing.isAxiom) {
+            drawing.setIsAxiom(true);
+        }
         drawing.setRocqProof(savedDrawing.rocqProof ?? null);
         drawing.setProofTrace(savedDrawing.proofTrace ?? null);
         return drawing;
@@ -355,6 +422,8 @@ export class DrawingStore {
             isRule: markedAsRule,
             isFirstOrder: markedAsRule && DrawingStore.firstOrderFromLayers(p.layers),
             isReversible: markedAsRule && !!p.isReversible,
+            isAxiom: markedAsRule && !p.isReversible && !!p.isAxiom,
+            structureName: typeof p.structureName === 'string' ? p.structureName : undefined,
             parentName: typeof p.parentName === 'string' ? p.parentName : undefined,
             proved: p.proved === true,
             rocqProof: typeof p.rocqProof === 'string' ? p.rocqProof : undefined,
@@ -438,7 +507,7 @@ export class DrawingStore {
         return { requestedName, suggestedName, collision: 'structural', proofDiffers, traceDiffers, built, existing };
     }
 
-    private storeImportedDrawing(parsed: unknown, sortStore: SortStore): { name: string; requestedName: string; renamed: boolean } {
+    private storeImportedDrawing(parsed: unknown, sortStore: SortStore, defaultStructureName?: string): { name: string; requestedName: string; renamed: boolean } {
         const built = DrawingStore.validateAndBuildDrawing(parsed);
         const requestedName = built.name;
         const actualName = this.uniqueName(requestedName);
@@ -446,6 +515,10 @@ export class DrawingStore {
         const live = DrawingStore.hydrateDrawing(built, sortStore);
         live.consolidateEqualities();
         this.drawings.set(actualName, live);
+        const sName = built.structureName ?? defaultStructureName;
+        if (sName) {
+            this.drawingStructures.set(actualName, sName);
+        }
         if (built.parentName) {
             this.meta.set(actualName, { parentName: built.parentName });
         }
@@ -455,11 +528,11 @@ export class DrawingStore {
         return { name: actualName, requestedName, renamed };
     }
 
-    public importDrawingJSON(jsonString: string, sortStore: SortStore): { name: string; requestedName: string; renamed: boolean } {
-        return this.storeImportedDrawing(DrawingStore.parseImportJSON(jsonString), sortStore);
+    public importDrawingJSON(jsonString: string, sortStore: SortStore, defaultStructureName?: string): { name: string; requestedName: string; renamed: boolean } {
+        return this.storeImportedDrawing(DrawingStore.parseImportJSON(jsonString), sortStore, defaultStructureName);
     }
 
-    public importDrawingsJSON(jsonString: string, sortStore: SortStore): { names: string[]; renames: Array<{ requested: string; actual: string }> } {
+    public importDrawingsJSON(jsonString: string, sortStore: SortStore, defaultStructureName?: string): { names: string[]; renames: Array<{ requested: string; actual: string }> } {
         const parsed = DrawingStore.parseImportJSON(jsonString);
         const parsedRecord = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
 
@@ -467,7 +540,7 @@ export class DrawingStore {
             const names: string[] = [];
             const renames: Array<{ requested: string; actual: string }> = [];
             for (const item of parsedRecord.drawings) {
-                const result = this.storeImportedDrawing(item, sortStore);
+                const result = this.storeImportedDrawing(item, sortStore, defaultStructureName);
                 names.push(result.name);
                 if (result.renamed) {
                     renames.push({ requested: result.requestedName, actual: result.name });
@@ -476,7 +549,7 @@ export class DrawingStore {
             return { names, renames };
         }
 
-        const result = this.storeImportedDrawing(parsed, sortStore);
+        const result = this.storeImportedDrawing(parsed, sortStore, defaultStructureName);
         return {
             names: [result.name],
             renames: result.renamed ? [{ requested: result.requestedName, actual: result.name }] : []
@@ -515,6 +588,9 @@ export class DrawingStore {
         const live = DrawingStore.hydrateDrawing(built, sortStore);
         live.consolidateEqualities();
         this.drawings.set(name, live);
+        if (built.structureName) {
+            this.drawingStructures.set(name, built.structureName);
+        }
         if (built.parentName) {
             this.meta.set(name, { parentName: built.parentName });
         } else {
@@ -617,25 +693,47 @@ export class DrawingStore {
     }
 
     public getDrawing(name: string): DrawingStoreEntry | undefined {
-        const drawing = this.drawings.get(name);
+        let drawing = this.drawings.get(name);
+        let actualName = name;
+        if (!drawing) {
+            for (const [key, d] of this.drawings) {
+                const sName = this.drawingStructures.get(key);
+                const local = sName && key.startsWith(`${sName}.`) ? key.slice(sName.length + 1) : key;
+                if (local === name || key.endsWith(`.${name}`) || (sName && `${sName}.${key}` === name) || (sName && `${sName}.${local}` === name)) {
+                    drawing = d;
+                    actualName = key;
+                    break;
+                }
+            }
+        }
         if (!drawing) {
             return undefined;
         }
+        const sName = this.drawingStructures.get(actualName);
+        const localName = sName && actualName.startsWith(`${sName}.`) ? actualName.slice(sName.length + 1) : actualName;
         return {
-            name,
+            name: actualName,
             drawing,
-            parentName: this.meta.get(name)?.parentName,
-            proved: !!this.proved.get(name)
+            structureName: sName,
+            localName,
+            parentName: this.meta.get(actualName)?.parentName,
+            proved: !!this.proved.get(actualName)
         };
     }
 
     public getAllDrawings(): DrawingStoreEntry[] {
-        return Array.from(this.drawings.keys()).map(name => ({
-            name,
-            drawing: this.drawings.get(name)!,
-            parentName: this.meta.get(name)?.parentName,
-            proved: !!this.proved.get(name)
-        }));
+        return Array.from(this.drawings.keys()).map(name => {
+            const sName = this.drawingStructures.get(name);
+            const localName = sName && name.startsWith(`${sName}.`) ? name.slice(sName.length + 1) : name;
+            return {
+                name,
+                drawing: this.drawings.get(name)!,
+                structureName: sName,
+                localName,
+                parentName: this.meta.get(name)?.parentName,
+                proved: !!this.proved.get(name)
+            };
+        });
     }
 
     public getAllNames(): string[] {
@@ -669,8 +767,8 @@ export class DrawingStore {
     public getStructures(): StructureDefinition[] {
         return Array.from(this.structures.values()).map(s => ({
             name: s.name,
-            substructures: s.substructures ? JSON.parse(JSON.stringify(s.substructures)) : undefined,
-            rules: [...s.rules]
+            sorts: s.sorts ? JSON.parse(JSON.stringify(s.sorts)) : undefined,
+            substructures: s.substructures ? JSON.parse(JSON.stringify(s.substructures)) : undefined
         }));
     }
 
@@ -678,8 +776,8 @@ export class DrawingStore {
         const s = this.structures.get(name);
         return s ? {
             name: s.name,
-            substructures: s.substructures ? JSON.parse(JSON.stringify(s.substructures)) : undefined,
-            rules: [...s.rules]
+            sorts: s.sorts ? JSON.parse(JSON.stringify(s.sorts)) : undefined,
+            substructures: s.substructures ? JSON.parse(JSON.stringify(s.substructures)) : undefined
         } : undefined;
     }
 
@@ -687,28 +785,31 @@ export class DrawingStore {
      * Add or replace a structure.
      */
     public setStructure(
-        name: string,
-        rules: string[],
+        nameOrDef: string | StructureDefinition,
+        sortsOrSortStore?: StructureSortDecl[] | SortStore,
         substructures?: StructureSubstructures,
         sortStore?: SortStore
     ): "added" | "replaced" | "kept" {
-        const def = normalizeStructureDefinition({ name, rules, substructures });
-        for (const sourceName of def.rules) {
-            const source = this.drawings.get(sourceName);
-            if (source && !source.isRule) {
-                throw new Error(`Consistency Check Failed: Rule '${sourceName}' is not a rule.`);
+        let rawDef: StructureDefinition;
+        let actualSortStore: SortStore | undefined = sortStore;
+
+        if (typeof nameOrDef === 'string') {
+            if (sortsOrSortStore instanceof SortStore) {
+                actualSortStore = sortsOrSortStore;
+                rawDef = { name: nameOrDef, substructures };
+            } else if (Array.isArray(sortsOrSortStore)) {
+                rawDef = { name: nameOrDef, sorts: sortsOrSortStore, substructures };
+            } else {
+                rawDef = { name: nameOrDef, substructures };
+            }
+        } else {
+            rawDef = nameOrDef;
+            if (sortsOrSortStore instanceof SortStore) {
+                actualSortStore = sortsOrSortStore;
             }
         }
-        if (def.substructures) {
-            for (const subDef of Object.values(def.substructures)) {
-                for (const sourceName of (subDef.rules ?? [])) {
-                    const source = this.drawings.get(sourceName);
-                    if (source && !source.isRule) {
-                        throw new Error(`Consistency Check Failed: Rule '${sourceName}' is not a rule.`);
-                    }
-                }
-            }
-        }
+
+        const def = normalizeStructureDefinition(rawDef);
         const existing = this.structures.get(def.name);
         let result: "added" | "replaced" | "kept";
         if (!existing) {
@@ -716,17 +817,16 @@ export class DrawingStore {
             result = "added";
         } else {
             const sameSub = JSON.stringify(existing.substructures ?? {}) === JSON.stringify(def.substructures ?? {});
-            const sameRules = existing.rules.length === def.rules.length &&
-                existing.rules.every((r, i) => r === def.rules[i]);
-            if (sameSub && sameRules) {
+            const sameSorts = JSON.stringify(existing.sorts ?? []) === JSON.stringify(def.sorts ?? []);
+            if (sameSub && sameSorts) {
                 result = "kept";
             } else {
                 this.structures.set(def.name, def);
                 result = "replaced";
             }
         }
-        if (sortStore) {
-            this.syncStructureSorts(sortStore);
+        if (actualSortStore) {
+            this.syncStructureSorts(actualSortStore);
         }
         return result;
     }
@@ -741,25 +841,37 @@ export class DrawingStore {
             }
             return false;
         };
-        syncStructuresToSortStore(Array.from(this.structures.values()), () => this.getAllDrawings(), sortStore, inUse);
+        materializeStructures(Array.from(this.structures.values()), sortStore, { isSortInUse: inUse });
     }
 
-    public getStructureRuleNames(name: string, sortStore?: SortStore): Set<string> {
+    public getStructureCatalog(name: string): StructureCatalog | undefined {
+        const s = this.structures.get(name);
+        if (!s) return undefined;
+        return buildStructureCatalog(
+            s,
+            n => this.getStructure(n),
+            () => this.getAllDrawings(),
+            this.additionalAssumptions,
+            d => this.checkIsFirstOrder(d)
+        );
+    }
+
+    public getStructureRuleNames(name: string, sortStore: SortStore): Set<string> {
         const s = this.structures.get(name);
         if (!s) return new Set();
-        return computeStructureAvailability(s, () => this.getAllDrawings(), sortStore).ruleNames;
+        return computeStructureAvailability(s, n => this.getStructure(n), () => this.getAllDrawings(), sortStore, this.additionalAssumptions).ruleNames;
     }
 
-    public getStructureRuleInstances(name: string, sortStore?: SortStore): Map<string, RuleInstanceRef> {
+    public getStructureRuleInstances(name: string, sortStore: SortStore): Map<string, RuleInstanceRef> {
         const s = this.structures.get(name);
         if (!s) return new Map();
-        return computeStructureAvailability(s, () => this.getAllDrawings(), sortStore).instances;
+        return computeStructureAvailability(s, n => this.getStructure(n), () => this.getAllDrawings(), sortStore, this.additionalAssumptions).instances;
     }
 
     public getStructureSortNames(name: string, sortStore: SortStore): Set<string> {
         const s = this.structures.get(name);
         if (!s) return new Set(["Equality"]);
-        return computeStructureAvailability(s, () => this.getAllDrawings(), sortStore).sortNames;
+        return computeStructureAvailability(s, n => this.getStructure(n), () => this.getAllDrawings(), sortStore, this.additionalAssumptions).sortNames;
     }
 
     // Drawings are displayed as a forest: roots first, then each drawing's
@@ -838,6 +950,15 @@ export class DrawingStore {
             this.proved.delete(oldName);
             this.proved.set(trimmed, p);
         }
+        if (this.drawingStructures.has(oldName)) {
+            const s = this.drawingStructures.get(oldName)!;
+            this.drawingStructures.delete(oldName);
+            this.drawingStructures.set(trimmed, s);
+        }
+        if (this.additionalAssumptions.has(oldName)) {
+            this.additionalAssumptions.delete(oldName);
+            this.additionalAssumptions.add(trimmed);
+        }
         for (const [childName, child] of Array.from(this.meta.entries())) {
             if (child.parentName === oldName) {
                 this.meta.set(childName, { parentName: trimmed });
@@ -859,6 +980,8 @@ export class DrawingStore {
         const removed = this.drawings.delete(name);
         this.meta.delete(name);
         this.proved.delete(name);
+        this.drawingStructures.delete(name);
+        this.additionalAssumptions.delete(name);
         return removed;
     }
 
@@ -874,6 +997,8 @@ export class DrawingStore {
         this.meta.clear();
         this.proved.clear();
         this.structures.clear();
+        this.drawingStructures.clear();
+        this.additionalAssumptions.clear();
     }
 
     /** Serialize every drawing-store entry, including its tree metadata. */
@@ -882,6 +1007,7 @@ export class DrawingStore {
             name: entry.name,
             saved: DrawingStore.drawingToSavedDrawing(entry.name, entry.drawing),
             parentName: entry.parentName,
+            structureName: entry.structureName,
             proved: entry.proved
         }));
     }
@@ -913,6 +1039,11 @@ export class DrawingStore {
             this.meta.delete(entry.name);
             if (entry.parentName) {
                 this.meta.set(entry.name, { parentName: entry.parentName });
+            }
+            if (entry.structureName) {
+                this.drawingStructures.set(entry.name, entry.structureName);
+            } else {
+                this.drawingStructures.delete(entry.name);
             }
             if (entry.proved) {
                 this.proved.set(entry.name, true);

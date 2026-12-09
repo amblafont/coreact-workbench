@@ -45,6 +45,8 @@ export interface StoreDrawing extends DrawingStoreEntry {
     isRule: boolean;
     isFirstOrder: boolean;
     isReversible: boolean;
+    isAxiom: boolean;
+    isAdditionalAssumption: boolean;
 }
 
 export function allDrawings(): StoreDrawing[] {
@@ -52,7 +54,9 @@ export function allDrawings(): StoreDrawing[] {
         ...entry,
         isRule: entry.drawing.isRule,
         isFirstOrder: drawingStore.checkIsFirstOrder(entry.drawing),
-        isReversible: entry.drawing.isReversible
+        isReversible: entry.drawing.isReversible,
+        isAxiom: entry.drawing.isAxiom,
+        isAdditionalAssumption: drawingStore.isAdditionalAssumption(entry.name)
     }));
 }
 
@@ -358,7 +362,8 @@ export function duplicateDrawing(name: string): void {
         clearProofUndoHistory();
         const copy = DrawingStore.cloneDrawing(source.drawing, sortStore);
         source.drawing.forgetSvgRefs();
-        drawingStore.addDrawing(newName, copy);
+        const sName = source.structureName ?? ui.selectedStructure ?? undefined;
+        drawingStore.addDrawing(newName, copy, sName);
         setDrawing(copy);
         ui.activeDrawingName = newName;
         resetInteractionState();
@@ -379,7 +384,8 @@ export function newDrawing(): void {
     const fresh = new Drawing(sortStore);
     try {
         clearProofUndoHistory();
-        drawingStore.addDrawing(name, fresh);
+        const sName = ui.selectedStructure ?? undefined;
+        drawingStore.addDrawing(name, fresh, sName);
         getDrawing().forgetSvgRefs();
         setDrawing(fresh);
         ui.activeDrawingName = name;
@@ -541,6 +547,29 @@ export function markDrawingAsRule(name: string, isRule: boolean): void {
         clearProofUndoHistory();
         drawingStore.markAsRule(name, isRule);
 
+    } catch (err) {
+        pushToast('error', (err as Error).message);
+    }
+}
+
+export function markDrawingAsAxiom(name: string, isAxiom: boolean): void {
+    try {
+        clearProofUndoHistory();
+        drawingStore.markAsAxiom(name, isAxiom);
+    } catch (err) {
+        pushToast('error', (err as Error).message);
+    }
+}
+
+export function toggleDrawingAxiom(name: string): void {
+    const entry = drawingStore.getDrawing(name);
+    if (!entry) return;
+    markDrawingAsAxiom(name, !entry.drawing.isAxiom);
+}
+
+export function toggleAdditionalAssumption(name: string): void {
+    try {
+        drawingStore.toggleAdditionalAssumption(name);
     } catch (err) {
         pushToast('error', (err as Error).message);
     }

@@ -1,10 +1,12 @@
 <script lang="ts">
     import DrawingNode from './DrawingNode.svelte';
+    import DrawingCategorySection from './DrawingCategorySection.svelte';
     import ProofEditorModal from './ProofEditorModal.svelte';
     import ExportModal from './ExportModal.svelte';
     import HrxImportModal from './HrxImportModal.svelte';
     import {
         allDrawings,
+        drawingStore,
         ui
     } from './store.svelte.ts';
     import {
@@ -23,6 +25,7 @@
     let names = $derived(new Set(allDrawings().map(d => d.name)));
     let roots = $derived(allDrawings().filter(d => !d.parentName || !names.has(d.parentName)));
     let collapsed = $derived(ui.drawingsStoreCollapsed);
+    let catalog = $derived(ui.selectedStructure ? drawingStore.getStructureCatalog(ui.selectedStructure) : undefined);
 
     function toggleCollapsed(): void {
         ui.drawingsStoreCollapsed = !ui.drawingsStoreCollapsed;
@@ -97,13 +100,40 @@
     </div>
 
     {#if !collapsed}
-    {#if allDrawings().length === 0}
-        <div class="empty-msg">No drawings saved yet.</div>
-    {:else}
-        {#each roots as savedDrawing (savedDrawing.name)}
-            <DrawingNode drawing={savedDrawing} />
-        {/each}
-    {/if}
+        {#if catalog}
+            <DrawingCategorySection
+                title="Axioms"
+                items={catalog.axioms}
+                substructures={catalog.substructures}
+                categoryKey="axioms"
+            />
+            <DrawingCategorySection
+                title="Additional assumptions"
+                items={catalog.additionalAssumptions}
+                substructures={catalog.substructures}
+                categoryKey="additionalAssumptions"
+            />
+            <DrawingCategorySection
+                title="Definitions"
+                items={catalog.definitions}
+                substructures={catalog.substructures}
+                categoryKey="definitions"
+            />
+            <DrawingCategorySection
+                title="Other drawings"
+                items={catalog.other}
+                substructures={catalog.substructures}
+                categoryKey="other"
+            />
+        {:else}
+            {#if allDrawings().length === 0}
+                <div class="empty-msg">No drawings saved yet.</div>
+            {:else}
+                {#each roots as savedDrawing (savedDrawing.name)}
+                    <DrawingNode drawing={savedDrawing} />
+                {/each}
+            {/if}
+        {/if}
     {/if}
 
     <ProofEditorModal />

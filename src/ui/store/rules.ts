@@ -166,6 +166,7 @@ export function matchingRuleNames(query: string): string[] {
     }
     const globalSubInstances = getAllSubstructureRuleInstances(
         drawingStore.getStructures(),
+        n => drawingStore.getStructure(n),
         () => drawingStore.getAllDrawings(),
         sortStore
     );
@@ -390,6 +391,7 @@ export function computeRuleMatches(
 
     const globalSubInstances = getAllSubstructureRuleInstances(
         drawingStore.getStructures(),
+        n => drawingStore.getStructure(n),
         () => drawingStore.getAllDrawings(),
         sortStore
     );

@@ -66,4 +66,105 @@ describe('DrawingsStorePanel reversible checkbox', () => {
         expect(drawingStore.getDrawing('SO')!.drawing.isReversible).toBe(false);
         expect(document.querySelector('.reversible-badge')).toBeNull();
     });
+
+    it('renders 4 collapsible categories when a structure is selected', () => {
+        drawingStore.setStructure({
+            name: 'category',
+            sorts: [
+                { name: 'Vertex', data: { position: 'position' }, deps: {} },
+                { name: 'Edge', deps: { source: 'Vertex', target: 'Vertex' } }
+            ]
+        }, sortStore);
+        ui.selectedStructure = 'category';
+
+        const { rule } = buildComposableEdgesRule();
+        drawingStore.addDrawing('Comp', rule, 'category');
+        render();
+
+        const categoryTitles = [...document.querySelectorAll('.drawing-category-title')]
+            .map(el => el.textContent?.trim());
+        expect(categoryTitles).toEqual([
+            'Axioms (0)',
+            'Additional assumptions (0)',
+            'Definitions (0)',
+            'Other drawings (1)'
+        ]);
+    });
+
+    it('marking as axiom moves the drawing to Axioms section', () => {
+        drawingStore.setStructure({ name: 'category' }, sortStore);
+        ui.selectedStructure = 'category';
+
+        const { rule } = buildComposableEdgesRule();
+        drawingStore.addDrawing('Comp', rule, 'category');
+        render();
+
+        const axiomBtn = [...document.querySelectorAll<HTMLButtonElement>('.layer-btn')]
+            .find(btn => btn.textContent?.trim() === 'Axiom');
+        expect(axiomBtn).toBeDefined();
+
+        axiomBtn!.click();
+        flushSync();
+
+        expect(drawingStore.getDrawing('Comp')!.drawing.isAxiom).toBe(true);
+        const categoryTitles = [...document.querySelectorAll('.drawing-category-title')]
+            .map(el => el.textContent?.trim());
+        expect(categoryTitles).toEqual([
+            'Axioms (1)',
+            'Additional assumptions (0)',
+            'Definitions (0)',
+            'Other drawings (0)'
+        ]);
+        expect(document.querySelector('.axiom-badge')).not.toBeNull();
+    });
+
+    it('marking a second-order rule as definition moves it to Definitions section', () => {
+        drawingStore.setStructure({ name: 'category' }, sortStore);
+        ui.selectedStructure = 'category';
+
+        drawingStore.addDrawing('SO', buildSecondOrderRule(), 'category');
+        render();
+
+        const checkbox = document.querySelector<HTMLInputElement>('.reversible-checkbox-label input');
+        expect(checkbox).not.toBeNull();
+        checkbox!.click();
+        flushSync();
+
+        expect(drawingStore.getDrawing('SO')!.drawing.isReversible).toBe(true);
+        const categoryTitles = [...document.querySelectorAll('.drawing-category-title')]
+            .map(el => el.textContent?.trim());
+        expect(categoryTitles).toEqual([
+            'Axioms (0)',
+            'Additional assumptions (0)',
+            'Definitions (1)',
+            'Other drawings (0)'
+        ]);
+    });
+
+    it('clicking Open on a substructure drawing switches to the base structure', () => {
+        drawingStore.setStructure({ name: 'category' }, sortStore);
+        const { rule } = buildComposableEdgesRule();
+        rule.setIsAxiom(true);
+        drawingStore.addDrawing('Comp', rule, 'category');
+
+        drawingStore.setStructure({
+            name: 'doublecategory',
+            substructures: {
+                vertical: { structure: 'category' }
+            }
+        }, sortStore);
+        ui.selectedStructure = 'doublecategory';
+
+        render();
+
+        const openBtn = [...document.querySelectorAll<HTMLButtonElement>('.layer-btn')]
+            .find(btn => btn.textContent?.includes('Open (category)'));
+        expect(openBtn).toBeDefined();
+
+        openBtn!.click();
+        flushSync();
+
+        expect(ui.selectedStructure).toBe('category');
+        expect(ui.activeDrawingName).toBe('Comp');
+    });
 });

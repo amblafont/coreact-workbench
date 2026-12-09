@@ -2,6 +2,7 @@
     import type { Artefact, SortDefinition } from '../index.svelte.ts';
     import {
         sortStore,
+        drawingStore,
         getDrawing,
         allArtefacts,
         ui,
@@ -16,7 +17,13 @@
 
     let structureSorts = $derived(selectedStructureSortNames());
     let sortDefs: SortDefinition[] = $derived(
-        sortStore.getAllSorts().filter(sortDef => !structureSorts || structureSorts.has(sortDef.name))
+        sortStore.getAllSorts().filter(sortDef => {
+            if (sortDef.name === 'Equality') return true;
+            if (structureSorts) {
+                return structureSorts.has(sortDef.name) || (sortDef.localName ? structureSorts.has(sortDef.localName) : false);
+            }
+            return true;
+        })
     );
     let grouped: Record<string, Artefact[]> = $derived(allArtefacts().reduce((acc, artefact) => {
         if (!acc[artefact.sortName]) acc[artefact.sortName] = [];
@@ -56,16 +63,29 @@
 
     interface StructureSortGroup {
         name: string;
+        ownSorts: SortDefinition[];
         substructures: SubstructureSortGroup[];
     }
 
     // Top-level sorts (not part of any substructure of the current view)
     let topLevelSorts: SortDefinition[] = $derived.by(() => {
         const curStructure = ui.selectedStructure;
+        let list: SortDefinition[];
         if (curStructure) {
-            return sortDefs.filter(s => !s.substructureOf || s.substructureOf.structure !== curStructure);
+            list = sortDefs.filter(s => s.name === 'Equality' || (!s.substructureOf && s.structure === curStructure));
+        } else {
+            list = sortDefs.filter(s => s.name === 'Equality' || (!s.substructureOf && (!s.structure || s.structure === 'category')));
         }
-        return sortDefs.filter(s => !s.substructureOf);
+        const seen = new Set<string>();
+        const deduped: SortDefinition[] = [];
+        for (const s of list) {
+            const key = s.localName ?? s.name;
+            if (!seen.has(key)) {
+                seen.add(key);
+                deduped.push(s);
+            }
+        }
+        return deduped;
     });
 
     // In-structure substructure groups (when ui.selectedStructure is set)
@@ -90,26 +110,34 @@
     // Global structure groups (when ui.selectedStructure is null)
     let globalStructureGroups: StructureSortGroup[] = $derived.by(() => {
         if (ui.selectedStructure) return [];
-        const structMap = new Map<string, Map<string, SortDefinition[]>>();
+        const activeStructures = new Set(drawingStore.getStructures().map(st => st.name));
+        const structMap = new Map<string, { ownSorts: SortDefinition[]; subMap: Map<string, SortDefinition[]> }>();
         for (const s of sortDefs) {
+            if (s.name === 'Equality') continue;
+            const structName = s.structure && s.structure !== 'category' ? s.structure : (s.substructureOf ? s.substructureOf.structure : null);
+            if (!structName || structName === 'category' || !activeStructures.has(structName)) continue;
+
+            let group = structMap.get(structName);
+            if (!group) {
+                group = { ownSorts: [], subMap: new Map() };
+                structMap.set(structName, group);
+            }
             if (s.substructureOf) {
-                const { structure, substructure } = s.substructureOf;
-                let subMap = structMap.get(structure);
-                if (!subMap) {
-                    subMap = new Map();
-                    structMap.set(structure, subMap);
-                }
-                let list = subMap.get(substructure);
+                const sub = s.substructureOf.substructure;
+                let list = group.subMap.get(sub);
                 if (!list) {
                     list = [];
-                    subMap.set(substructure, list);
+                    group.subMap.set(sub, list);
                 }
                 list.push(s);
+            } else {
+                group.ownSorts.push(s);
             }
         }
-        return Array.from(structMap.entries()).map(([name, subMap]) => ({
+        return Array.from(structMap.entries()).map(([name, group]) => ({
             name,
-            substructures: Array.from(subMap.entries()).map(([subName, sorts]) => ({ name: subName, sorts }))
+            ownSorts: group.ownSorts,
+            substructures: Array.from(group.subMap.entries()).map(([subName, sorts]) => ({ name: subName, sorts }))
         }));
     });
 </script>
@@ -185,7 +213,7 @@
 
 <!-- Top-level / un-remapped sorts -->
 {#each topLevelSorts as sortDef (sortDef.name)}
-    {@render sortSection(sortDef, sortDef.name, displaySortName(sortDef.name))}
+    {@render sortSection(sortDef, sortDef.localName ?? sortDef.name, displaySortName(sortDef.name))}
 {/each}
 
 <!-- Inside a selected structure: substructure groups -->
@@ -204,11 +232,14 @@
 
 <!-- Outside any structure: nested structure & substructure groups -->
 {#each globalStructureGroups as structGroup (structGroup.name)}
-    {@const visibleInStruct = structGroup.substructures.some(sub => sub.sorts.some(isSortVisible))}
+    {@const visibleInStruct = structGroup.ownSorts.some(isSortVisible) || structGroup.substructures.some(sub => sub.sorts.some(isSortVisible))}
     {#if visibleInStruct}
         <details open class="structure-group">
             <summary class="structure-group-title">{structGroup.name}</summary>
             <div class="structure-group-content">
+                {#each structGroup.ownSorts as sortDef (sortDef.name)}
+                    {@render sortSection(sortDef, sortDef.localName ?? sortDef.name, displaySortName(sortDef.name))}
+                {/each}
                 {#each structGroup.substructures as sub (sub.name)}
                     {#if sub.sorts.some(isSortVisible)}
                         <details open class="substructure-group">

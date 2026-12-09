@@ -314,7 +314,7 @@ describe('HRX archive support', () => {
         const plan = analyseHrxArchive(archive, sortStore, drawingStore, { ui: true });
         expect(plan.sorts).toEqual([]);
         expect(plan.drawings).toEqual([]);
-        expect(plan.structures).toEqual([{ name: 'Mono', substructures: undefined, rules: [], action: 'add' }]);
+        expect(plan.structures).toEqual([{ name: 'Mono', structure: { name: 'Mono' }, action: 'add' }]);
         expect(validateHrxPlan(plan, sortStore, drawingStore).hasErrors).toBe(false);
 
         const result = loadHrxArchive(archive, sortStore, drawingStore);
@@ -667,18 +667,18 @@ describe('HRX algebraic structures', () => {
         const sortStore = newSortStore();
         const drawingStore = new DrawingStore();
         loadHrxArchive(EXAMPLE, sortStore, drawingStore);
-        drawingStore.setStructure('Mono', ['Axiom', 'Comp']);
-        drawingStore.setStructure('Empty', []);
+        drawingStore.setStructure({ name: 'Mono', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] });
+        drawingStore.setStructure({ name: 'Empty' });
 
         const sections = parseHrx(exportHrx(['Example'], sortStore, drawingStore)).sections;
         expect(JSON.parse(sections.get('structures.json')!)).toEqual([
-            { name: 'Mono', rules: ['Axiom', 'Comp'] },
-            { name: 'Empty', rules: [] }
+            { name: 'Mono', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] },
+            { name: 'Empty' }
         ]);
     });
 
     it('imports structures and round-trips them through export', () => {
-        const archive = archiveWithStructures([{ name: 'Mono', rules: ['Axiom', 'Comp'] }]);
+        const archive = archiveWithStructures([{ name: 'Mono', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] }]);
         const sortStore = new SortStore();
         const drawingStore = new DrawingStore();
 
@@ -687,11 +687,11 @@ describe('HRX algebraic structures', () => {
         expect(result.structuresAdded).toEqual(['Mono']);
         expect(result.structuresReplaced).toEqual([]);
         expect(result.structuresKept).toEqual([]);
-        expect(drawingStore.getStructures()).toEqual([{ name: 'Mono', rules: ['Axiom', 'Comp'] }]);
+        expect(drawingStore.getStructures()).toEqual([{ name: 'Mono', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] }]);
 
         const exported = parseHrx(exportHrx(['Example'], sortStore, drawingStore)).sections;
         expect(JSON.parse(exported.get('structures.json')!)).toEqual([
-            { name: 'Mono', rules: ['Axiom', 'Comp'] }
+            { name: 'Mono', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] }
         ]);
     });
 
@@ -699,14 +699,14 @@ describe('HRX algebraic structures', () => {
         const sortStore = newSortStore();
         const drawingStore = new DrawingStore();
         loadHrxArchive(EXAMPLE, sortStore, drawingStore);
-        drawingStore.setStructure('Mono', ['Axiom']);
-        drawingStore.setStructure('Kept', ['Axiom']);
+        drawingStore.setStructure({ name: 'Mono', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] });
+        drawingStore.setStructure({ name: 'Kept', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] });
 
         const result = loadHrxArchive(
             archiveWithStructures([
-                { name: 'Mono', rules: ['Comp'] },
-                { name: 'Kept', rules: ['Axiom'] },
-                { name: 'New', rules: [] }
+                { name: 'Mono', sorts: [{ name: 'Edge', deps: { source: 'Vertex', target: 'Vertex' } }] },
+                { name: 'Kept', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] },
+                { name: 'New' }
             ]),
             sortStore,
             drawingStore
@@ -715,42 +715,39 @@ describe('HRX algebraic structures', () => {
         expect(result.structuresReplaced).toEqual(['Mono']);
         expect(result.structuresKept).toEqual(['Kept']);
         expect(result.structuresAdded).toEqual(['New']);
-        expect(drawingStore.getStructure('Mono')).toEqual({ name: 'Mono', rules: ['Comp'] });
+        expect(drawingStore.getStructure('Mono')).toEqual({ name: 'Mono', sorts: [{ name: 'Edge', deps: { source: 'Vertex', target: 'Vertex' } }] });
     });
 
     it('previews which structures will be added, replaced, or kept', () => {
         const sortStore = newSortStore();
         const drawingStore = new DrawingStore();
         loadHrxArchive(EXAMPLE, sortStore, drawingStore);
-        drawingStore.setStructure('Mono', ['Axiom']);
-        drawingStore.setStructure('Kept', ['Axiom']);
+        drawingStore.setStructure({ name: 'Mono', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] });
+        drawingStore.setStructure({ name: 'Kept', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] });
 
         const plan = analyseHrxArchive(
             archiveWithStructures([
-                { name: 'Mono', rules: ['Comp'] },
-                { name: 'Kept', rules: ['Axiom'] },
-                { name: 'New', rules: [] }
+                { name: 'Mono', sorts: [{ name: 'Edge', deps: { source: 'Vertex', target: 'Vertex' } }] },
+                { name: 'Kept', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] },
+                { name: 'New' }
             ]),
             sortStore,
             drawingStore
         );
 
-        expect(plan.structures).toEqual([
-            { name: 'Mono', rules: ['Comp'], action: 'replace' },
-            { name: 'Kept', rules: ['Axiom'], action: 'keep' },
-            { name: 'New', rules: [], action: 'add' }
+        expect(plan.structures.map(s => ({ name: s.name, action: s.action }))).toEqual([
+            { name: 'Mono', action: 'replace' },
+            { name: 'Kept', action: 'keep' },
+            { name: 'New', action: 'add' }
         ]);
     });
 
     it('rejects malformed structures.json sections', () => {
         const cases: Array<{ value: unknown; message: RegExp }> = [
-            { value: { name: 'Mono', rules: [] }, message: /must contain an array/ },
-            { value: [{ name: '', rules: [] }], message: /Invalid structure record/ },
-            { value: [{ name: 'Mono' }], message: /must have an array of rule names/ },
-            { value: [{ name: 'Mono', rules: [42] }], message: /must have an array of rule names/ },
-            { value: [{ name: 'Mono', rules: [' '] }], message: /empty rule name/ },
+            { value: { name: 'Mono' }, message: /must contain an array/ },
+            { value: [{ name: '' }], message: /Invalid structure record/ },
             {
-                value: [{ name: 'Mono', rules: [] }, { name: 'Mono', rules: ['Axiom'] }],
+                value: [{ name: 'Mono' }, { name: 'Mono' }],
                 message: /Duplicate structure 'Mono'/
             }
         ];

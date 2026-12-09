@@ -1,0 +1,388 @@
+import type { SortStore } from '../sorts';
+import { Drawing } from '../drawing.svelte.ts';
+import { DrawingStore } from '../drawingStore';
+import type { DrawingStoreEntry } from '../drawingStore';
+import type { StructureDefinition, RuleInstanceRef, StructureAvailability } from './types';
+import { substructureRuleName } from './naming';
+
+export interface CatalogDrawingItem {
+    name: string;
+    displayName: string;
+    localName: string;
+    drawing: Drawing;
+    sourceStructure?: string;
+    sourceDrawingName?: string;
+    isSubstructure: boolean;
+    substructurePath?: string[];
+    parentName?: string;
+    proved?: boolean;
+    isRule: boolean;
+    isFirstOrder: boolean;
+    isReversible: boolean;
+    isAxiom: boolean;
+    isAdditionalAssumption: boolean;
+}
+
+export interface SubstructureCatalogNode {
+    name: string;
+    targetStructure: string;
+    substructurePath: string[];
+    axioms: CatalogDrawingItem[];
+    additionalAssumptions: CatalogDrawingItem[];
+    definitions: CatalogDrawingItem[];
+    other: CatalogDrawingItem[];
+    substructures: SubstructureCatalogNode[];
+}
+
+export interface StructureCatalog {
+    structureName: string;
+    axioms: CatalogDrawingItem[];
+    additionalAssumptions: CatalogDrawingItem[];
+    definitions: CatalogDrawingItem[];
+    other: CatalogDrawingItem[];
+    substructures: SubstructureCatalogNode[];
+}
+
+/** Check if a drawing is a definition: a reversible second-order rule. */
+export function isDefinition(drawing: Drawing, isFirstOrder: boolean): boolean {
+    return drawing.isRule && !isFirstOrder && drawing.isReversible;
+}
+
+/**
+ * Build the full 4-category drawing catalog for a structure and its substructures.
+ */
+export function buildStructureCatalog(
+    structure: StructureDefinition,
+    getStructure: (name: string) => StructureDefinition | undefined,
+    getAllDrawings: () => DrawingStoreEntry[],
+    additionalAssumptions: Set<string>,
+    checkIsFirstOrder: (d: Drawing) => boolean
+): StructureCatalog {
+    const drawingsByStructure = new Map<string, DrawingStoreEntry[]>();
+    for (const entry of getAllDrawings()) {
+        const sName = entry.structureName || 'category';
+        let list = drawingsByStructure.get(sName);
+        if (!list) {
+            list = [];
+            drawingsByStructure.set(sName, list);
+        }
+        list.push(entry);
+    }
+
+    const classify = (
+        entry: DrawingStoreEntry,
+        canonicalName: string,
+        displayName: string,
+        localName: string,
+        isSubstructure: boolean,
+        substructurePath?: string[],
+        sourceStructure?: string
+    ): CatalogDrawingItem => {
+        const isFO = checkIsFirstOrder(entry.drawing);
+        const isDef = isDefinition(entry.drawing, isFO);
+        const isAx = !isDef && entry.drawing.isAxiom;
+        const isAssump = !isDef && !isAx && (additionalAssumptions.has(canonicalName) || additionalAssumptions.has(entry.name));
+
+        return {
+            name: canonicalName,
+            displayName,
+            localName,
+            drawing: entry.drawing,
+            sourceStructure: sourceStructure ?? entry.structureName,
+            sourceDrawingName: entry.name,
+            isSubstructure,
+            substructurePath,
+            parentName: entry.parentName,
+            proved: entry.proved,
+            isRule: entry.drawing.isRule,
+            isFirstOrder: isFO,
+            isReversible: entry.drawing.isReversible,
+            isAxiom: isAx,
+            isAdditionalAssumption: isAssump
+        };
+    };
+
+    const ownEntries = drawingsByStructure.get(structure.name) ?? [];
+    const ownAxioms: CatalogDrawingItem[] = [];
+    const ownAssumptions: CatalogDrawingItem[] = [];
+    const ownDefinitions: CatalogDrawingItem[] = [];
+    const ownOther: CatalogDrawingItem[] = [];
+
+    for (const entry of ownEntries) {
+        const item = classify(entry, entry.name, entry.localName ?? entry.name, entry.localName ?? entry.name, false);
+        if (item.isAxiom) ownAxioms.push(item);
+        else if (item.isAdditionalAssumption) ownAssumptions.push(item);
+        else if (isDefinition(entry.drawing, item.isFirstOrder)) ownDefinitions.push(item);
+        else ownOther.push(item);
+    }
+
+    const buildSubNode = (
+        subKey: string,
+        targetName: string,
+        parentPath: string[]
+    ): SubstructureCatalogNode => {
+        const currentPath = [...parentPath, subKey];
+        const targetDef = getStructure(targetName);
+        const targetEntries = drawingsByStructure.get(targetName) ?? [];
+
+        const axioms: CatalogDrawingItem[] = [];
+        const additionalAssumptionsList: CatalogDrawingItem[] = [];
+        const definitions: CatalogDrawingItem[] = [];
+        const other: CatalogDrawingItem[] = [];
+
+        for (const entry of targetEntries) {
+            const baseName = entry.localName ?? (entry.name.includes('.') ? entry.name.split('.').pop()! : entry.name);
+            const canonicalName = substructureRuleName(structure.name, currentPath, baseName);
+            const displayName = `${currentPath.join('.')}.${baseName}`;
+            const localName = baseName;
+            const item = classify(entry, canonicalName, displayName, localName, true, currentPath, targetName);
+
+            if (item.isAxiom) axioms.push(item);
+            else if (item.isAdditionalAssumption) additionalAssumptionsList.push(item);
+            else if (isDefinition(entry.drawing, item.isFirstOrder)) definitions.push(item);
+            else other.push(item);
+        }
+
+        const childSubNodes: SubstructureCatalogNode[] = [];
+        if (targetDef && targetDef.substructures) {
+            for (const [childSubKey, childSubDecl] of Object.entries(targetDef.substructures)) {
+                childSubNodes.push(buildSubNode(childSubKey, childSubDecl.structure, currentPath));
+            }
+        }
+
+        return {
+            name: subKey,
+            targetStructure: targetName,
+            substructurePath: currentPath,
+            axioms,
+            additionalAssumptions: additionalAssumptionsList,
+            definitions,
+            other,
+            substructures: childSubNodes
+        };
+    };
+
+    const subNodes: SubstructureCatalogNode[] = [];
+    if (structure.substructures) {
+        for (const [subKey, subDecl] of Object.entries(structure.substructures)) {
+            subNodes.push(buildSubNode(subKey, subDecl.structure, []));
+        }
+    }
+
+    return {
+        structureName: structure.name,
+        axioms: ownAxioms,
+        additionalAssumptions: ownAssumptions,
+        definitions: ownDefinitions,
+        other: ownOther,
+        substructures: subNodes
+    };
+}
+
+/**
+ * Compute the closure of available rules and sorts for an algebraic structure.
+ * Only rules deducible from axioms, additional assumptions, and definitions are available.
+ */
+export function computeStructureAvailability(
+    structure: StructureDefinition,
+    getStructure: (name: string) => StructureDefinition | undefined,
+    getAllDrawings: () => DrawingStoreEntry[],
+    sortStore: SortStore,
+    additionalAssumptions: Set<string> = new Set()
+): StructureAvailability {
+    const sortNames = new Set<string>(["Equality"]);
+    const ruleNames = new Set<string>();
+    const instances = new Map<string, RuleInstanceRef>();
+
+    // 1. Gather all sorts belonging to this structure and its substructures
+    for (const def of sortStore.getAllSorts()) {
+        if (def.structure === structure.name) {
+            if (def.substructurePath && def.substructurePath.length > 0) {
+                sortNames.add(def.name);
+            } else {
+                sortNames.add(def.localName ?? def.name);
+            }
+        }
+    }
+
+    // 2. Build drawing catalog to identify base available rules
+    const checkIsFO = (d: Drawing): boolean => {
+        const rootLayers = d.getAllLayers().filter(l => l.parentId === null);
+        if (rootLayers.length !== 1) return false;
+        const children = d.getAllLayers().filter(l => l.parentId === rootLayers[0].id);
+        return children.length === 1;
+    };
+
+    const catalog = buildStructureCatalog(
+        structure,
+        getStructure,
+        getAllDrawings,
+        additionalAssumptions,
+        checkIsFO
+    );
+
+    // Build sort remap for each substructure path
+    const buildRemapForPath = (targetStructureName: string, path: string[], remapFromParent: Record<string, string>): Record<string, string> => {
+        const result: Record<string, string> = {};
+        const targetSorts = sortStore.getAllSorts().filter(s => s.structure === targetStructureName);
+        for (const s of targetSorts) {
+            const local = s.localName ?? s.name;
+            const mapped = remapFromParent[local] ?? remapFromParent[s.name];
+            if (mapped) {
+                const targetLocal = mapped;
+                const resolved = `${structure.name}.${targetLocal}`;
+                result[s.name] = resolved;
+                result[local] = resolved;
+                result[`${targetStructureName}.${local}`] = resolved;
+            } else {
+                const resolved = substructureRuleName(structure.name, path, local);
+                result[s.name] = resolved;
+                result[local] = resolved;
+                result[`${targetStructureName}.${local}`] = resolved;
+            }
+        }
+        return result;
+    };
+
+    const addRuleInstance = (item: CatalogDrawingItem): void => {
+        if (instances.has(item.name)) return;
+        let substructureInfo = undefined;
+        if (item.isSubstructure && item.substructurePath && item.sourceStructure) {
+            const subDecl = structure.substructures?.[item.substructurePath[0]];
+            const remap = subDecl?.remap ?? {};
+            const fullRemap = buildRemapForPath(item.sourceStructure, item.substructurePath, remap);
+            substructureInfo = {
+                structure: structure.name,
+                name: item.substructurePath.join('.'),
+                path: item.substructurePath,
+                source: item.sourceDrawingName ?? item.name,
+                remap: fullRemap
+            };
+        }
+        instances.set(item.name, {
+            name: item.name,
+            displayName: item.displayName,
+            sourceName: item.sourceDrawingName ?? item.name,
+            sourceStructure: item.sourceStructure,
+            substructure: substructureInfo
+        });
+        ruleNames.add(item.name);
+    };
+
+    // Collect base rules: axioms, additional assumptions, definitions
+    const collectBaseFromNode = (items: CatalogDrawingItem[]) => {
+        for (const item of items) {
+            if (item.isRule) {
+                addRuleInstance(item);
+            }
+        }
+    };
+
+    const walkCatalogNode = (node: {
+        axioms: CatalogDrawingItem[];
+        additionalAssumptions: CatalogDrawingItem[];
+        definitions: CatalogDrawingItem[];
+        other: CatalogDrawingItem[];
+        substructures: SubstructureCatalogNode[];
+    }) => {
+        collectBaseFromNode(node.axioms);
+        collectBaseFromNode(node.additionalAssumptions);
+        collectBaseFromNode(node.definitions);
+        for (const sub of node.substructures) {
+            walkCatalogNode(sub);
+        }
+    };
+    walkCatalogNode(catalog);
+
+    // Deductive closure: find other rule drawings whose proof traces are satisfied
+    const allCandidates: CatalogDrawingItem[] = [];
+    const collectOther = (node: { other: CatalogDrawingItem[]; substructures: SubstructureCatalogNode[] }) => {
+        for (const item of node.other) {
+            if (item.isRule) allCandidates.push(item);
+        }
+        for (const sub of node.substructures) collectOther(sub);
+    };
+    collectOther(catalog);
+
+    let changed = true;
+    while (changed) {
+        changed = false;
+        for (const item of allCandidates) {
+            if (ruleNames.has(item.name)) continue;
+            const trace = item.drawing.proofTrace;
+            if (!trace) continue;
+
+            const path = item.substructurePath;
+            const transportUsed = (used: string): string => {
+                if (!path || path.length === 0) return used;
+                const subUsed = substructureRuleName(structure.name, path, used);
+                return ruleNames.has(subUsed) ? subUsed : used;
+            };
+
+            const traceSatisfied = trace.usedRuleNames.length > 0 &&
+                trace.usedRuleNames.every(used => {
+                    const transported = transportUsed(used);
+                    if (ruleNames.has(transported)) return true;
+                    if (ruleNames.has(used)) return true;
+                    const local = used.includes('.') ? used.split('.').pop()! : used;
+                    return ruleNames.has(local);
+                });
+
+            if (traceSatisfied) {
+                addRuleInstance(item);
+                changed = true;
+            }
+        }
+    }
+
+    return { ruleNames, sortNames, instances };
+}
+
+/**
+ * Materialize a rule instance on demand. Plain rules are returned directly;
+ * substructure rule copies are cloned and have their artefact sorts remapped.
+ */
+export function instantiateRuleInstance(
+    ref: RuleInstanceRef,
+    getStoredDrawing: (name: string) => Drawing | undefined,
+    sortStore: SortStore
+): Drawing | undefined {
+    const source = getStoredDrawing(ref.sourceName);
+    if (!source) return undefined;
+    if (!ref.substructure) {
+        return source;
+    }
+    const remap = ref.substructure.remap;
+    const saved = DrawingStore.drawingToSavedDrawing(ref.name, source);
+    saved.artefacts = saved.artefacts.map(artefact => ({
+        ...artefact,
+        sortName: remap[artefact.sortName] ?? artefact.sortName
+    }));
+    saved.rocqProof = undefined;
+    saved.proofTrace = undefined;
+    return DrawingStore.hydrateDrawing(saved, sortStore);
+}
+
+/**
+ * Return all substructure rule instances across all structures.
+ */
+export function getAllSubstructureRuleInstances(
+    structures: StructureDefinition[],
+    getStructure: (name: string) => StructureDefinition | undefined,
+    getAllDrawings: () => DrawingStoreEntry[],
+    sortStore: SortStore
+): Map<string, RuleInstanceRef> {
+    const allInstances = new Map<string, RuleInstanceRef>();
+    for (const structure of structures) {
+        const avail = computeStructureAvailability(structure, getStructure, getAllDrawings, sortStore);
+        for (const [name, ref] of avail.instances) {
+            if (ref.substructure) {
+                allInstances.set(name, {
+                    ...ref,
+                    displayName: name
+                });
+            }
+        }
+    }
+    return allInstances;
+}

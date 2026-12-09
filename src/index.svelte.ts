@@ -13,7 +13,7 @@ export {
 export type { DataAttributeValue, ReverseDependencyInfo } from './core/artefact.svelte.ts';
 
 export {
-    Drawing, checkRuleStructure, reversibleNonConclusionSortNames
+    Drawing, checkRuleStructure
 } from './core/drawing.svelte.ts';
 
 export {
@@ -28,22 +28,26 @@ export {
     substructureSortName,
     substructureRuleName,
     parseSubstructureSortName,
+    parseCanonicalSortName,
     formatSortNameForStructure,
     formatRuleNameForStructure,
     normalizeStructureDefinition,
     computeStructureAvailability,
-    syncStructuresToSortStore,
+    materializeStructures,
     getAllSubstructureRuleInstances,
-    instantiateRuleInstance
+    instantiateRuleInstance,
+    buildStructureCatalog
 } from './core/structures';
 export type {
     StructureDefinition,
     StructureSubstructures,
-    StructureSubstructureDef,
+    StructureSubstructureDecl,
+    StructureSortDecl,
     RuleInstanceRef,
-    SubstructureInfo,
-    DerivedSubstructureSort,
-    StructureAvailability
+    StructureAvailability,
+    StructureCatalog,
+    CatalogDrawingItem,
+    SubstructureCatalogNode
 } from './core/structures';
 
 export {

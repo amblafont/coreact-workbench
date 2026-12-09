@@ -1,4 +1,4 @@
-import type { AttributeType, SortStore } from '../index.svelte.ts';
+import type { AttributeType, SortStore, DrawingStore, StructureDefinition } from '../index.svelte.ts';
 import { buildModuleApi, compileDrawFunction, parseRequires } from '../hrx/moduleRuntime';
 import metadata from './sorts.json';
 
@@ -31,11 +31,38 @@ const drawBodies: Record<string, string> = {
     EqEdges: body(eqEdgesBody)
 };
 
+export function defaultCategoryStructure(): StructureDefinition {
+    const records = metadata as unknown as Array<{
+        name: string;
+        data: Record<string, unknown>;
+        deps: Record<string, string>;
+        equations?: string[];
+    }>;
+    return {
+        name: 'category',
+        sorts: records.map(r => ({
+            name: r.name,
+            data: r.data as Record<string, AttributeType>,
+            deps: r.deps,
+            equations: r.equations
+        }))
+    };
+}
+
 /** Register the built-in sorts together with the source used by HRX export. */
-export function registerDefaultSorts(sortStore: SortStore): void {
-    if (sortStore.getSort('Vertex')) return;
+export function registerDefaultSorts(sortStore: SortStore, drawingStore?: DrawingStore): void {
+    if (sortStore.getSort('Vertex')) {
+        if (drawingStore && !drawingStore.getStructure('category')) {
+            drawingStore.setStructure(defaultCategoryStructure());
+        }
+        return;
+    }
 
     sortStore.registerModuleSource('geometry', {
+        source: geometrySource,
+        requires: parseRequires(geometrySource)
+    });
+    sortStore.registerModuleSource('category/geometry', {
         source: geometrySource,
         requires: parseRequires(geometrySource)
     });
@@ -49,6 +76,7 @@ export function registerDefaultSorts(sortStore: SortStore): void {
         equations?: string[];
     }>;
     for (const record of records) {
+        if (sortStore.getSort(record.name)) continue;
         const drawBody = drawBodies[record.name];
         if (!drawBody) {
             throw new Error(`Consistency Check Failed: No draw body for built-in sort '${record.name}'.`);
@@ -61,9 +89,15 @@ export function registerDefaultSorts(sortStore: SortStore): void {
             undefined,
             record.equations
         );
+        const def = sortStore.getSort(record.name)!;
+        def.localName = record.name;
         sortStore.setSortSource(record.name, {
             drawBody,
             requires: parseRequires(drawBody)
         });
+    }
+
+    if (drawingStore && !drawingStore.getStructure('category')) {
+        drawingStore.setStructure(defaultCategoryStructure());
     }
 }

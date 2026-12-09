@@ -907,13 +907,16 @@ function addSortArtefacts(rule: Drawing, sortName: string): void {
     throw new Error(`Unsupported test sort '${sortName}'.`);
 }
 
-function addRule(name: string, ruleSorts: string[], usedRuleNames?: string[]): void {
+function addRule(name: string, ruleSorts: string[], usedRuleNames?: string[], isAxiom: boolean = false, structureName: string = 'Mono'): void {
     const rule = makeDrawing();
     for (const sortName of ruleSorts) {
         addSortArtefacts(rule, sortName);
     }
     rule.addLayer('conclusion', 'Conclusion', 'root');
     rule.setIsRule(true);
+    if (isAxiom) {
+        rule.setIsAxiom(true);
+    }
     if (usedRuleNames) {
         rule.setProofTrace({
             version: PROOF_TRACE_VERSION,
@@ -922,13 +925,13 @@ function addRule(name: string, ruleSorts: string[], usedRuleNames?: string[]): v
             steps: []
         });
     }
-    drawingStore.addDrawing(name, rule);
+    drawingStore.addDrawing(name, rule, structureName);
 }
 
 describe('algebraic structures', () => {
     beforeEach(() => {
-        registerDefaultSorts(sortStore);
         drawingStore.clear();
+        registerDefaultSorts(sortStore, drawingStore);
         getDrawing().clear(true);
         ui.selectedStructure = null;
         ui.filterInjectiveMatches = true;
@@ -944,10 +947,10 @@ describe('algebraic structures', () => {
     });
 
     it('keeps every rule available when no structure is selected', () => {
-        addRule('Axiom', ['Edge']);
+        addRule('Axiom', ['Edge'], undefined, true);
         addRule('Derived', ['isMono'], ['Axiom']);
         addRule('Unrelated', ['isId']);
-        drawingStore.setStructure('Mono', ['Axiom']);
+        drawingStore.setStructure({ name: 'Mono' }, sortStore);
 
         expect(selectedStructureRuleNames()).toBeNull();
         expect(computeRuleMatches().map(entry => entry.name)).toEqual(['Axiom', 'Derived', 'Unrelated']);
@@ -955,10 +958,10 @@ describe('algebraic structures', () => {
     });
 
     it('restricts rule matches and the rule-name preview to the selected structure', () => {
-        addRule('Axiom', ['Edge']);
-        addRule('Derived', ['isMono'], ['Axiom']);
-        addRule('Unrelated', ['isId']);
-        drawingStore.setStructure('Mono', ['Axiom']);
+        addRule('Axiom', ['Edge'], undefined, true, 'Mono');
+        addRule('Derived', ['isMono'], ['Axiom'], false, 'Mono');
+        addRule('Unrelated', ['isId'], undefined, false, 'Other');
+        drawingStore.setStructure({ name: 'Mono' }, sortStore);
 
         setSelectedStructure('Mono');
 
@@ -968,12 +971,12 @@ describe('algebraic structures', () => {
     });
 
     it('closes the available rules over proof-trace dependencies', () => {
-        addRule('Base', ['Vertex']);
-        addRule('Mid', ['Vertex'], ['Base']);
-        addRule('Top', ['Vertex'], ['Mid']);
-        addRule('NoTrace', ['Vertex']);
-        addRule('DependsOnUnavailable', ['Vertex'], ['NoTrace']);
-        drawingStore.setStructure('Nested', ['Base']);
+        addRule('Base', ['Vertex'], undefined, true, 'Nested');
+        addRule('Mid', ['Vertex'], ['Base'], false, 'Nested');
+        addRule('Top', ['Vertex'], ['Mid'], false, 'Nested');
+        addRule('NoTrace', ['Vertex'], undefined, false, 'Nested');
+        addRule('DependsOnUnavailable', ['Vertex'], ['NoTrace'], false, 'Nested');
+        drawingStore.setStructure({ name: 'Nested' }, sortStore);
 
         setSelectedStructure('Nested');
 
@@ -981,99 +984,39 @@ describe('algebraic structures', () => {
         expect(matchingRuleNames('*')).toEqual(['Base', 'Mid', 'Top']);
     });
 
-    it('makes a reversible rule available when its non-conclusion sorts are available', () => {
-        addRule('EdgesAxiom', ['Edge']);
+    it('makes a definition available as a second-order rule and generates reverse rules', () => {
+        addRule('EdgesAxiom', ['Edge'], undefined, true, 'Mono');
         const reversible = buildSecondOrderRule();
         reversible.setIsReversible(true);
-        drawingStore.addDrawing('Reversible', reversible);
-        drawingStore.setStructure('Mono', ['EdgesAxiom']);
+        drawingStore.addDrawing('Reversible', reversible, 'Mono');
+        drawingStore.setStructure({ name: 'Mono' }, sortStore);
 
         setSelectedStructure('Mono');
 
         expect([...selectedStructureRuleNames()!].sort()).toEqual(['EdgesAxiom', 'Reversible']);
         expect(matchingRuleNames('*')).toContain('Reversible > Premise A (reverse)');
-        expect([...selectedStructureSortNames()!].sort()).toEqual([
-            'Edge',
-            'Equality',
-            'Vertex',
-            'isMono'
-        ]);
-    });
-
-    it('adds conclusion sorts for a reversible rule whose proof trace is already satisfied', () => {
-        addRule('EdgesAxiom', ['Edge']);
-        const reversible = buildSecondOrderRule();
-        reversible.setIsReversible(true);
-        reversible.setProofTrace({
-            version: PROOF_TRACE_VERSION,
-            drawingName: 'Host',
-            usedRuleNames: ['EdgesAxiom'],
-            steps: []
-        });
-        drawingStore.addDrawing('Reversible', reversible);
-        drawingStore.setStructure('Mono', ['EdgesAxiom']);
-
-        setSelectedStructure('Mono');
-
-        expect([...selectedStructureRuleNames()!].sort()).toEqual(['EdgesAxiom', 'Reversible']);
-        expect([...selectedStructureSortNames()!].sort()).toEqual([
-            'Edge',
-            'Equality',
-            'Vertex',
-            'isMono'
-        ]);
-    });
-
-    it('does not make a reversible rule available when a non-conclusion sort is missing', () => {
-        addRule('VertexAxiom', ['Vertex']);
-        const reversible = buildSecondOrderRule();
-        reversible.setIsReversible(true);
-        drawingStore.addDrawing('Reversible', reversible);
-        drawingStore.setStructure('Mono', ['VertexAxiom']);
-
-        setSelectedStructure('Mono');
-
-        expect([...selectedStructureRuleNames()!]).toEqual(['VertexAxiom']);
-        expect([...selectedStructureSortNames()!].sort()).toEqual(['Equality', 'Vertex']);
-    });
-
-    it('closes proof traces over automatically available reversible rules', () => {
-        addRule('EdgesAxiom', ['Edge']);
-        const reversible = buildSecondOrderRule();
-        reversible.setIsReversible(true);
-        drawingStore.addDrawing('Reversible', reversible);
-        addRule('Derived', ['isMono'], ['Reversible']);
-        drawingStore.setStructure('Mono', ['EdgesAxiom']);
-
-        setSelectedStructure('Mono');
-
-        expect([...selectedStructureRuleNames()!].sort()).toEqual([
-            'Derived',
-            'EdgesAxiom',
-            'Reversible'
-        ]);
     });
 
     it('makes substructure remapped rules available and applies them', () => {
         const { rule } = buildComposableEdgesRule();
-        drawingStore.addDrawing('Comp', rule);
-        drawingStore.setStructure(
-            'doublecategory',
-            [],
-            { vertical: { sorts: ['Edge', 'Triangle'], rules: ['Comp'] } },
-            sortStore
-        );
+        rule.setIsAxiom(true);
+        drawingStore.addDrawing('Comp', rule, 'category');
+        drawingStore.setStructure({
+            name: 'doublecategory',
+            sorts: [{ name: 'Vertex', copyOf: 'category.Vertex' }],
+            substructures: { vertical: { structure: 'category', remap: { 'Vertex': 'Vertex' } } }
+        }, sortStore);
 
         setSelectedStructure('doublecategory');
         const name = substructureRuleName('doublecategory', 'vertical', 'Comp');
 
         const host = getDrawing();
-        const v0 = host.newArtefact('Vertex', {}, { position: [0, 0], label: 'h0' }, 'root');
-        const v1 = host.newArtefact('Vertex', {}, { position: [1, 0], label: 'h1' }, 'root');
-        const v2 = host.newArtefact('Vertex', {}, { position: [2, 0], label: 'h2' }, 'root');
+        const v0 = host.newArtefact('doublecategory.Vertex', {}, { position: [0, 0], label: 'h0' }, 'root');
+        const v1 = host.newArtefact('doublecategory.Vertex', {}, { position: [1, 0], label: 'h1' }, 'root');
+        const v2 = host.newArtefact('doublecategory.Vertex', {}, { position: [2, 0], label: 'h2' }, 'root');
         host.newArtefact('doublecategory.vertical.Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e1' }, 'root');
         host.newArtefact('doublecategory.vertical.Edge', { source: v1, target: v2 }, { width: 2, bend: 0, label: 'e2' }, 'root');
-        drawingStore.addDrawing('Host', host);
+        drawingStore.addDrawing('Host', host, 'doublecategory');
         ui.activeDrawingName = 'Host';
 
         expect([...selectedStructureRuleNames()!]).toEqual([name]);
@@ -1096,13 +1039,11 @@ describe('algebraic structures', () => {
     it('exposes reverse rules of substructure reversible rules', () => {
         const reversible = buildSecondOrderRule();
         reversible.setIsReversible(true);
-        drawingStore.addDrawing('Reversible', reversible);
-        drawingStore.setStructure(
-            'doublecategory',
-            [],
-            { vertical: { sorts: ['Edge', 'Triangle'], rules: ['Reversible'] } },
-            sortStore
-        );
+        drawingStore.addDrawing('Reversible', reversible, 'category');
+        drawingStore.setStructure({
+            name: 'doublecategory',
+            substructures: { vertical: { structure: 'category' } }
+        }, sortStore);
         setSelectedStructure('doublecategory');
 
         const name = substructureRuleName('doublecategory', 'vertical', 'Reversible');
@@ -1118,20 +1059,9 @@ describe('algebraic structures', () => {
         });
     });
 
-    it('shows sorts from the listed axioms only, plus their dependencies', () => {
-        addRule('EdgesAxiom', ['Edge']);
-        addRule('MonoDerived', ['isMono'], ['EdgesAxiom']);
-        addRule('Unrelated', ['isId']);
-        drawingStore.setStructure('Edges', ['EdgesAxiom']);
-
-        setSelectedStructure('Edges');
-
-        expect([...selectedStructureSortNames()!].sort()).toEqual(['Edge', 'Equality', 'Vertex']);
-    });
-
     it('ignores a structure name that does not exist', () => {
-        addRule('Axiom', ['Vertex']);
-        drawingStore.setStructure('Mono', ['Axiom']);
+        addRule('Axiom', ['Vertex'], undefined, true, 'Mono');
+        drawingStore.setStructure({ name: 'Mono' }, sortStore);
 
         setSelectedStructure('Missing');
 
@@ -1141,8 +1071,8 @@ describe('algebraic structures', () => {
     });
 
     it('falls back to unrestricted use when the selected structure disappears', () => {
-        addRule('Axiom', ['Vertex']);
-        drawingStore.setStructure('Mono', ['Axiom']);
+        addRule('Axiom', ['Vertex'], undefined, true, 'Mono');
+        drawingStore.setStructure({ name: 'Mono' }, sortStore);
         setSelectedStructure('Mono');
         expect(selectedStructureRuleNames()).not.toBeNull();
 

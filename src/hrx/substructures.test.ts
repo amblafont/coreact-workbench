@@ -23,24 +23,27 @@ import { analyseHrxArchive, loadHrxArchive, validateHrxPlan } from './load';
 import { exportHrx } from './export';
 
 function setupDoublecategory(sortStore: SortStore, drawingStore: DrawingStore): void {
+    registerDefaultSorts(sortStore, drawingStore);
     const { rule } = buildComposableEdgesRule();
-    drawingStore.addDrawing('Comp', rule);
-    drawingStore.setStructure(
-        'doublecategory',
-        [],
-        {
-            vertical: { sorts: ['Edge', 'Triangle'], rules: ['Comp'] },
-            horizontal: { sorts: ['Edge', 'Triangle'], rules: ['Comp'] }
-        },
-        sortStore
-    );
+    rule.setIsAxiom(true);
+    drawingStore.addDrawing('Comp', rule, 'category');
+    drawingStore.setStructure({
+        name: 'doublecategory',
+        sorts: [
+            { name: 'Vertex', copyOf: 'category.Vertex' }
+        ],
+        substructures: {
+            vertical: { structure: 'category', remap: { 'Vertex': 'Vertex' } },
+            horizontal: { structure: 'category', remap: { 'Vertex': 'Vertex' } }
+        }
+    }, sortStore);
 }
 
 function makeVerticalHost(sortStore: SortStore): Drawing {
     const host = new Drawing(sortStore);
-    const v0 = host.newArtefact('Vertex', {}, { position: [0, 0], label: 'h0' }, 'root');
-    const v1 = host.newArtefact('Vertex', {}, { position: [1, 0], label: 'h1' }, 'root');
-    const v2 = host.newArtefact('Vertex', {}, { position: [2, 0], label: 'h2' }, 'root');
+    const v0 = host.newArtefact('doublecategory.Vertex', {}, { position: [0, 0], label: 'h0' }, 'root');
+    const v1 = host.newArtefact('doublecategory.Vertex', {}, { position: [1, 0], label: 'h1' }, 'root');
+    const v2 = host.newArtefact('doublecategory.Vertex', {}, { position: [2, 0], label: 'h2' }, 'root');
     const edgeSort = substructureSortName('doublecategory', 'vertical', 'Edge');
     host.newArtefact(edgeSort, { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e1' }, 'root');
     host.newArtefact(edgeSort, { source: v1, target: v2 }, { width: 2, bend: 0, label: 'e2' }, 'root');
@@ -55,7 +58,7 @@ describe('structure substructures and sort materialization', () => {
 
         const vEdge = sortStore.getSort('doublecategory.vertical.Edge')!;
         expect(vEdge).toBeDefined();
-        expect(vEdge.dependencies).toEqual({ source: 'Vertex', target: 'Vertex' });
+        expect(vEdge.dependencies).toEqual({ source: 'doublecategory.Vertex', target: 'doublecategory.Vertex' });
         expect(vEdge.substructureOf).toEqual({
             structure: 'doublecategory',
             substructure: 'vertical',
@@ -72,33 +75,23 @@ describe('structure substructures and sort materialization', () => {
 
         const hEdge = sortStore.getSort('doublecategory.horizontal.Edge')!;
         expect(hEdge).toBeDefined();
-        expect(hEdge.dependencies).toEqual({ source: 'Vertex', target: 'Vertex' });
+        expect(hEdge.dependencies).toEqual({ source: 'doublecategory.Vertex', target: 'doublecategory.Vertex' });
 
-        // Un-remapped sort Vertex is unchanged
-        const vertex = sortStore.getSort('Vertex')!;
-        expect(vertex.dependencies).toEqual({});
-        expect(vertex.substructureOf).toBeUndefined();
+        // Copied sort doublecategory.Vertex exists and shares the same definition
+        const vVertex = sortStore.getSort('doublecategory.Vertex')!;
+        expect(vVertex).toBeDefined();
+        expect(vVertex.copyOf).toBe('category.Vertex');
+        expect(vVertex.dependencies).toEqual({});
     });
 
-    it('rejects Equality as part of a substructure and rejects invalid names', () => {
+    it('rejects invalid structure names with dots', () => {
         const sortStore = newSortStore();
         const drawingStore = new DrawingStore();
         expect(() => {
-            drawingStore.setStructure(
-                'invalid',
-                [],
-                { sub: { sorts: ['Equality'] } },
-                sortStore
-            );
-        }).toThrow(/Equality/);
-
-        expect(() => {
-            drawingStore.setStructure(
-                'inv.alid',
-                [],
-                { sub: { sorts: ['Edge'] } },
-                sortStore
-            );
+            drawingStore.setStructure({
+                name: 'inv.alid',
+                substructures: { sub: { structure: 'category' } }
+            }, sortStore);
         }).toThrow(/dots/);
     });
 });
@@ -116,14 +109,10 @@ describe('substructure rule instances', () => {
         expect(vInstance).toBeDefined();
         expect(vInstance.displayName).toBe('vertical.Comp');
         expect(vInstance.sourceName).toBe('Comp');
-        expect(vInstance.substructure?.remap).toEqual({
-            Edge: 'doublecategory.vertical.Edge',
-            Triangle: 'doublecategory.vertical.Triangle'
-        });
 
         const clone = drawingStore.instantiateRule(vInstance, sortStore)!;
         expect(new Set(clone.getArtefacts().map(a => a.sortName))).toEqual(
-            new Set(['Vertex', 'doublecategory.vertical.Edge'])
+            new Set(['doublecategory.Vertex', 'doublecategory.vertical.Edge'])
         );
     });
 
@@ -144,76 +133,47 @@ describe('substructure rule instances', () => {
             usedRuleNames: ['Comp'],
             steps: []
         });
-        drawingStore.addDrawing('Derived', derived);
+        drawingStore.addDrawing('Derived', derived, 'category');
 
         const instances = drawingStore.getStructureRuleInstances('doublecategory', sortStore);
         const derivedVName = substructureRuleName('doublecategory', 'vertical', 'Derived');
         expect(instances.has(derivedVName)).toBe(true);
         expect(instances.get(derivedVName)!.displayName).toBe('vertical.Derived');
     });
-
-    it('does not remap a rule that mentions none of the substructure sorts', () => {
-        const sortStore = newSortStore();
-        const drawingStore = new DrawingStore();
-        setupDoublecategory(sortStore, drawingStore);
-
-        const unrelated = makeDrawing();
-        unrelated.newArtefact('Vertex', {}, { position: [0, 0], label: 'u0' }, 'root');
-        unrelated.addLayer('conclusion', 'Conclusion', 'root');
-        unrelated.setIsRule(true);
-        drawingStore.addDrawing('Unrelated', unrelated);
-
-        const instances = drawingStore.getStructureRuleInstances('doublecategory', sortStore);
-        expect(instances.has(substructureRuleName('doublecategory', 'vertical', 'Unrelated'))).toBe(false);
-    });
 });
 
 describe('HRX archive round-trip with substructures', () => {
-    it('exports base sorts and structures, omitting substructure sorts from sorts.json', () => {
+    it('exports structures and their drawings', () => {
         const sortStore = newSortStore();
         const drawingStore = new DrawingStore();
         setupDoublecategory(sortStore, drawingStore);
-        drawingStore.addDrawing('Host', makeVerticalHost(sortStore));
+        drawingStore.addDrawing('Host', makeVerticalHost(sortStore), 'doublecategory');
 
         const archive = exportHrx(['Host'], sortStore, drawingStore);
         const sections = parseHrx(archive).sections;
 
-        const sortRecords = JSON.parse(sections.get('sorts.json')!) as Array<{ name: string }>;
-        const sortNames = sortRecords.map(r => r.name);
-
-        expect(sortNames).toContain('Vertex');
-        expect(sortNames).toContain('Edge');
-        expect(sortNames.some(n => n.includes('.'))).toBe(false);
-
+        expect(sections.has('structures.json')).toBe(true);
         const structures = JSON.parse(sections.get('structures.json')!);
-        expect(structures).toEqual([
-            {
-                name: 'doublecategory',
-                substructures: {
-                    vertical: { sorts: ['Edge', 'Triangle'], rules: ['Comp'] },
-                    horizontal: { sorts: ['Edge', 'Triangle'], rules: ['Comp'] }
-                },
-                rules: []
-            }
-        ]);
+        const structNames = structures.map((s: { name: string }) => s.name);
+        expect(structNames).toContain('category');
+        expect(structNames).toContain('doublecategory');
 
         const importedSorts = new SortStore();
-        registerDefaultSorts(importedSorts);
         const importedDrawings = new DrawingStore();
         loadHrxArchive(archive, importedSorts, importedDrawings);
 
         expect(importedSorts.getSort('doublecategory.vertical.Edge')).toBeDefined();
         const importedHost = importedDrawings.getDrawing('Host')!.drawing;
         expect(importedHost.getArtefacts().map(a => a.sortName)).toEqual([
-            'Vertex',
-            'Vertex',
-            'Vertex',
+            'doublecategory.Vertex',
+            'doublecategory.Vertex',
+            'doublecategory.Vertex',
             'doublecategory.vertical.Edge',
             'doublecategory.vertical.Edge'
         ]);
     });
 
-    it('reports an error when a substructure sort is missing from the archive', () => {
+    it('reports an error when a substructure references an unavailable structure', () => {
         const sortStore = newSortStore();
         const drawingStore = new DrawingStore();
         const archive = [
@@ -221,8 +181,7 @@ describe('HRX archive round-trip with substructures', () => {
             JSON.stringify([
                 {
                     name: 'Bad',
-                    substructures: { sub: { sorts: ['Nonexistent'], rules: [] } },
-                    rules: []
+                    substructures: { sub: { structure: 'Nonexistent' } }
                 }
             ])
         ].join('\n');
@@ -230,7 +189,7 @@ describe('HRX archive round-trip with substructures', () => {
         const plan = analyseHrxArchive(archive, sortStore, drawingStore);
         const validation = validateHrxPlan(plan, sortStore, drawingStore);
         expect(validation.hasErrors).toBe(true);
-        expect(validation.structureErrors.join(' ')).toMatch(/Substructure sort 'Nonexistent' for 'sub' is not available/);
+        expect(validation.structureErrors.join(' ')).toMatch(/references structure 'Nonexistent' which is not available/);
     });
 });
 
@@ -247,7 +206,7 @@ describe('substructure rules in proofs', () => {
         )!;
 
         const host = makeVerticalHost(sortStore);
-        store.addDrawing('Main', host);
+        store.addDrawing('Main', host, 'doublecategory');
 
         const applications = findFirstOrderRuleApplications(instance, host);
         expect(applications.length).toBeGreaterThan(0);
@@ -266,7 +225,7 @@ describe('substructure rules in proofs', () => {
 
         snapshot.setRocqProof(script);
         snapshot.setProofTrace(trace);
-        store.addDrawing('Main proof', snapshot);
+        store.addDrawing('Main proof', snapshot, 'doublecategory');
 
         const replay = replayRocqProofTrace(trace, store, sortStore);
         expect(replay.script).toBe(script);

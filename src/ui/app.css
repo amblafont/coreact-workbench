@@ -608,11 +608,11 @@ body {
     align-items: center;
     gap: 4px;
 }
-.structure-group, .substructure-group {
+.structure-group, .substructure-group, .drawing-category-group {
     margin-top: 6px;
     margin-bottom: 6px;
 }
-.structure-group-title, .substructure-group-title {
+.structure-group-title, .substructure-group-title, .drawing-category-title {
     font-size: 0.8rem;
     font-weight: 600;
     text-transform: uppercase;
@@ -623,6 +623,17 @@ body {
     background: #eef2f5;
     border-radius: 4px;
     user-select: none;
+}
+.drawing-category-title {
+    background: #e4eaf0;
+    color: #2c3e50;
+    margin-bottom: 4px;
+}
+.category-empty-msg {
+    font-size: 0.75rem;
+    color: #888;
+    font-style: italic;
+    padding: 4px 8px;
 }
 .substructure-group {
     margin-left: 8px;
@@ -1196,6 +1207,28 @@ body {
     font-size: 0.7em;
     font-weight: bold;
     background-color: #16a085;
+    color: white;
+    padding: 2px 5px;
+    border-radius: 3px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-left: 4px;
+}
+.axiom-badge {
+    font-size: 0.7em;
+    font-weight: bold;
+    background-color: #d35400;
+    color: white;
+    padding: 2px 5px;
+    border-radius: 3px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-left: 4px;
+}
+.assumption-badge {
+    font-size: 0.7em;
+    font-weight: bold;
+    background-color: #8e44ad;
     color: white;
     padding: 2px 5px;
     border-radius: 3px;

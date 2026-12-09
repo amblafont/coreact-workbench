@@ -668,7 +668,7 @@ export function isDuplicateEligible(art: Artefact): boolean {
     if (!draft?.duplicateOf || !picking) return false;
     const sortDef = sortStore.getSort(draft.sortName);
     const expectedSort = sortDef?.dependencies[picking];
-    if (!expectedSort || art.sortName !== expectedSort) return false;
+    if (!expectedSort || (art.sortName !== expectedSort && sortStore.getSort(art.sortName) !== sortStore.getSort(expectedSort))) return false;
     const origDep = draft.duplicateOf.dependencies[picking];
     if (!origDep) return false;
     return getDrawing().areEqual(origDep, art, draft.layerId);

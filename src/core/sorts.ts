@@ -110,8 +110,21 @@ export interface SortDefinition {
     equations: SortEquation[];
     /** Source text for HRX export; absent for sorts without a known source. */
     source?: SortSource;
+    /** Owning structure name, if declared within an algebraic structure. */
+    structure?: string;
+    /** Local sort name within its structure (e.g. 'Vertex' or 'horizontal.Edge'). */
+    localName?: string;
+    /** Substructure path if instantiated through a substructure, e.g. ['horizontal']. */
+    substructurePath?: string[];
+    /** Canonical name of the source sort if declared as copyOf. */
+    copyOf?: string;
+    /** Provenance when this sort was instantiated as part of a structure substructure. */
+    substructureSource?: {
+        structure: string;
+        sort: string;
+    };
     /**
-     * Provenance when this sort was instantiated as part of a structure substructure.
+     * Provenance when this sort was instantiated as part of a structure substructure (legacy).
      */
     substructureOf?: {
         structure: string;
@@ -199,14 +212,14 @@ export class SortStore {
         // `getSortNames()` a dependency-respecting order, which the exporters and
         // the rule matcher both rely on.
         for (const [depKey, depSortName] of Object.entries(dependencies)) {
-            if (!this.sorts.has(depSortName)) {
+            if (!this.getSort(depSortName)) {
                 throw new Error(`Consistency Check Failed: Dependency sort '${depSortName}' for dependency '${depKey}' in sort '${name}' is not defined.`);
             }
         }
 
         // Equations are paths through those dependencies; validate them now so
         // later artefact checks and the Rocq exporter can trust the shape.
-        const parsedEquations = parseSortEquations(name, dependencies, equations, key => this.sorts.get(key));
+        const parsedEquations = parseSortEquations(name, dependencies, equations, key => this.getSort(key));
 
         // Validate attribute types
         const validTypeNames = ["number", "string", "boolean", "position", "slider", "relativePosition"];
@@ -265,11 +278,28 @@ export class SortStore {
     }
 
     getSort(name: string): SortDefinition | undefined {
-        return this.sorts.get(name);
+        const direct = this.sorts.get(name);
+        if (direct) return direct;
+        if (name.startsWith('category.')) {
+            const stripped = name.slice('category.'.length);
+            const found = this.sorts.get(stripped);
+            if (found) return found;
+        }
+        if (!name.includes('.')) {
+            const withPrefix = `category.${name}`;
+            const found = this.sorts.get(withPrefix);
+            if (found) return found;
+            for (const def of this.sorts.values()) {
+                if (def.localName === name || def.name.endsWith(`.${name}`)) {
+                    return def;
+                }
+            }
+        }
+        return undefined;
     }
 
     setSortSource(name: string, source: SortSource): void {
-        const def = this.sorts.get(name);
+        const def = this.getSort(name);
         if (!def) {
             throw new Error(`Consistency Check Failed: Cannot set source for unknown sort '${name}'.`);
         }
@@ -278,15 +308,15 @@ export class SortStore {
 
     /** Replace the equations of an existing sort, validating them as on declaration. */
     setSortEquations(name: string, equations: string[]): void {
-        const def = this.sorts.get(name);
+        const def = this.getSort(name);
         if (!def) {
             throw new Error(`Consistency Check Failed: Cannot set equations for unknown sort '${name}'.`);
         }
-        def.equations = parseSortEquations(name, def.dependencies, equations, key => this.sorts.get(key));
+        def.equations = parseSortEquations(name, def.dependencies, equations, key => this.getSort(key));
     }
 
     getSortSource(name: string): SortSource | undefined {
-        return this.sorts.get(name)?.source;
+        return this.getSort(name)?.source;
     }
 
     registerModuleSource(name: string, source: HrxModuleSource): void {
