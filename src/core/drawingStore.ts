@@ -12,8 +12,7 @@ import {
     normalizeStructureDefinition,
     computeStructureAvailability,
     instantiateRuleInstance,
-    syncStructuresToSortStore,
-    parseStructureRule
+    syncStructuresToSortStore
 } from './structures';
 
 export interface LayerData {
