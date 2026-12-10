@@ -4,6 +4,7 @@ import DrawingsStorePanel from './DrawingsStorePanel.svelte';
 import { drawingStore, getDrawing, sortStore, ui } from './store.svelte.ts';
 import { registerDefaultSorts } from '../demo/buildDemo';
 import { buildSecondOrderRule, buildComposableEdgesRule } from '../demo/helpers';
+import { PROOF_TRACE_VERSION } from '../proof_trace';
 
 describe('DrawingsStorePanel reversible checkbox', () => {
     let component: ReturnType<typeof mount> | undefined;
@@ -67,7 +68,7 @@ describe('DrawingsStorePanel reversible checkbox', () => {
         expect(document.querySelector('.reversible-badge')).toBeNull();
     });
 
-    it('renders 4 collapsible categories when a structure is selected', () => {
+    it('renders 5 collapsible categories when a structure is selected', () => {
         drawingStore.setStructure({
             name: 'category',
             sorts: [
@@ -87,6 +88,7 @@ describe('DrawingsStorePanel reversible checkbox', () => {
             'Axioms (0)',
             'Additional assumptions (0)',
             'Definitions (0)',
+            'Derived (0)',
             'Other drawings (1)'
         ]);
     });
@@ -113,6 +115,7 @@ describe('DrawingsStorePanel reversible checkbox', () => {
             'Axioms (1)',
             'Additional assumptions (0)',
             'Definitions (0)',
+            'Derived (0)',
             'Other drawings (0)'
         ]);
         expect(document.querySelector('.axiom-badge')).not.toBeNull();
@@ -137,8 +140,43 @@ describe('DrawingsStorePanel reversible checkbox', () => {
             'Axioms (0)',
             'Additional assumptions (0)',
             'Definitions (1)',
+            'Derived (0)',
             'Other drawings (0)'
         ]);
+    });
+
+    it('lists rules deducible from base rules under Derived', () => {
+        drawingStore.setStructure({ name: 'category' }, sortStore);
+        ui.selectedStructure = 'category';
+
+        const { rule: axiom } = buildComposableEdgesRule();
+        axiom.setIsAxiom(true);
+        drawingStore.addDrawing('Ax', axiom, 'category');
+
+        const { rule: derived } = buildComposableEdgesRule();
+        derived.setProofTrace({
+            version: PROOF_TRACE_VERSION,
+            drawingName: 'DerivedRule',
+            usedRuleNames: ['Ax'],
+            steps: []
+        });
+        drawingStore.addDrawing('DerivedRule', derived, 'category');
+
+        render();
+
+        const categoryTitles = [...document.querySelectorAll('.drawing-category-title')]
+            .map(el => el.textContent?.trim());
+        expect(categoryTitles).toEqual([
+            'Axioms (1)',
+            'Additional assumptions (0)',
+            'Definitions (0)',
+            'Derived (1)',
+            'Other drawings (0)'
+        ]);
+
+        const derivedSection = [...document.querySelectorAll('.drawing-category-group')]
+            .find(group => group.querySelector('.drawing-category-title')?.textContent?.includes('Derived'));
+        expect(derivedSection?.textContent).toContain('DerivedRule');
     });
 
     it('clicking Open on a substructure drawing switches to the base structure', () => {

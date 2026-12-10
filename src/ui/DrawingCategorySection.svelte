@@ -14,7 +14,7 @@
         title: string;
         items: CatalogDrawingItem[];
         substructures?: SubstructureCatalogNode[];
-        categoryKey: 'axioms' | 'additionalAssumptions' | 'definitions' | 'other';
+        categoryKey: 'axioms' | 'additionalAssumptions' | 'definitions' | 'derived' | 'other';
         isNested?: boolean;
     } = $props();
 

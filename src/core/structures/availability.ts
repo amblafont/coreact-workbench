@@ -30,6 +30,7 @@ export interface SubstructureCatalogNode {
     axioms: CatalogDrawingItem[];
     additionalAssumptions: CatalogDrawingItem[];
     definitions: CatalogDrawingItem[];
+    derived: CatalogDrawingItem[];
     other: CatalogDrawingItem[];
     substructures: SubstructureCatalogNode[];
 }
@@ -39,6 +40,20 @@ export interface StructureCatalog {
     axioms: CatalogDrawingItem[];
     additionalAssumptions: CatalogDrawingItem[];
     definitions: CatalogDrawingItem[];
+    derived: CatalogDrawingItem[];
+    other: CatalogDrawingItem[];
+    substructures: SubstructureCatalogNode[];
+}
+
+/**
+ * Every catalog node exposes the same category buckets, which lets the
+ * deductive closure walk the main structure and all substructures uniformly.
+ */
+interface CatalogCategoryNode {
+    axioms: CatalogDrawingItem[];
+    additionalAssumptions: CatalogDrawingItem[];
+    definitions: CatalogDrawingItem[];
+    derived: CatalogDrawingItem[];
     other: CatalogDrawingItem[];
     substructures: SubstructureCatalogNode[];
 }
@@ -49,7 +64,11 @@ export function isDefinition(drawing: Drawing, isFirstOrder: boolean): boolean {
 }
 
 /**
- * Build the full 4-category drawing catalog for a structure and its substructures.
+ * Build the full 5-category drawing catalog for a structure and its substructures.
+ *
+ * Besides the base categories (axioms, additional assumptions, definitions),
+ * the catalog separates rules whose proof traces are justified by those base
+ * rules (transitively) into the "derived" category.
  */
 export function buildStructureCatalog(
     structure: StructureDefinition,
@@ -128,6 +147,7 @@ export function buildStructureCatalog(
         const axioms: CatalogDrawingItem[] = [];
         const additionalAssumptionsList: CatalogDrawingItem[] = [];
         const definitions: CatalogDrawingItem[] = [];
+        const derived: CatalogDrawingItem[] = [];
         const other: CatalogDrawingItem[] = [];
 
         for (const entry of targetEntries) {
@@ -157,6 +177,7 @@ export function buildStructureCatalog(
             axioms,
             additionalAssumptions: additionalAssumptionsList,
             definitions,
+            derived,
             other,
             substructures: childSubNodes
         };
@@ -169,14 +190,108 @@ export function buildStructureCatalog(
         }
     }
 
-    return {
+    const catalog: StructureCatalog = {
         structureName: structure.name,
         axioms: ownAxioms,
         additionalAssumptions: ownAssumptions,
         definitions: ownDefinitions,
+        derived: [],
         other: ownOther,
         substructures: subNodes
     };
+    redistributeDerivedRules(catalog);
+    return catalog;
+}
+
+/** Walk a catalog node and all of its substructure nodes, depth first. */
+function walkCatalogNodes(node: CatalogCategoryNode, visit: (node: CatalogCategoryNode) => void): void {
+    visit(node);
+    for (const sub of node.substructures) {
+        walkCatalogNodes(sub, visit);
+    }
+}
+
+/**
+ * Compute the canonical names of rules that are deducible from the catalog's
+ * axioms, additional assumptions and definitions.
+ *
+ * Deducibility is witnessed by the proof trace stored on a rule: a rule is
+ * derived once every rule used in its trace is already available. This is
+ * iterated so that rules derived from derived rules are found as well.
+ */
+function computeDerivedRuleNames(
+    catalog: CatalogCategoryNode,
+    structureName: string
+): Set<string> {
+    const available = new Set<string>();
+    const candidates: CatalogDrawingItem[] = [];
+
+    walkCatalogNodes(catalog, node => {
+        for (const item of node.axioms) {
+            if (item.isRule) available.add(item.name);
+        }
+        for (const item of node.additionalAssumptions) {
+            if (item.isRule) available.add(item.name);
+        }
+        for (const item of node.definitions) {
+            if (item.isRule) available.add(item.name);
+        }
+        for (const item of node.other) {
+            if (item.isRule) candidates.push(item);
+        }
+    });
+
+    const derived = new Set<string>();
+    let changed = true;
+    while (changed) {
+        changed = false;
+        for (const item of candidates) {
+            if (available.has(item.name)) continue;
+            const trace = item.drawing.proofTrace;
+            if (!trace) continue;
+
+            const path = item.substructurePath;
+            const transportUsed = (used: string): string => {
+                if (!path || path.length === 0) return used;
+                const subUsed = substructureRuleName(structureName, path, used);
+                return available.has(subUsed) ? subUsed : used;
+            };
+
+            const traceSatisfied = trace.usedRuleNames.length > 0 &&
+                trace.usedRuleNames.every(used => {
+                    const transported = transportUsed(used);
+                    if (available.has(transported)) return true;
+                    if (available.has(used)) return true;
+                    const local = used.includes('.') ? used.split('.').pop()! : used;
+                    return available.has(local);
+                });
+
+            if (traceSatisfied) {
+                available.add(item.name);
+                derived.add(item.name);
+                changed = true;
+            }
+        }
+    }
+
+    return derived;
+}
+
+/** Move derived rules out of "other" into the "derived" bucket of their node. */
+function redistributeDerivedRules(catalog: StructureCatalog): void {
+    const derived = computeDerivedRuleNames(catalog, catalog.structureName);
+    if (derived.size === 0) return;
+    walkCatalogNodes(catalog, node => {
+        const remaining: CatalogDrawingItem[] = [];
+        for (const item of node.other) {
+            if (item.isRule && derived.has(item.name)) {
+                node.derived.push(item);
+            } else {
+                remaining.push(item);
+            }
+        }
+        node.other = remaining;
+    });
 }
 
 /**
@@ -266,7 +381,7 @@ export function computeStructureAvailability(
     };
 
     // Collect base rules: axioms, additional assumptions, definitions
-    const collectBaseFromNode = (items: CatalogDrawingItem[]) => {
+    const collectRulesFromNode = (items: CatalogDrawingItem[]) => {
         for (const item of items) {
             if (item.isRule) {
                 addRuleInstance(item);
@@ -278,58 +393,29 @@ export function computeStructureAvailability(
         axioms: CatalogDrawingItem[];
         additionalAssumptions: CatalogDrawingItem[];
         definitions: CatalogDrawingItem[];
-        other: CatalogDrawingItem[];
         substructures: SubstructureCatalogNode[];
     }) => {
-        collectBaseFromNode(node.axioms);
-        collectBaseFromNode(node.additionalAssumptions);
-        collectBaseFromNode(node.definitions);
+        collectRulesFromNode(node.axioms);
+        collectRulesFromNode(node.additionalAssumptions);
+        collectRulesFromNode(node.definitions);
         for (const sub of node.substructures) {
             walkCatalogNode(sub);
         }
     };
     walkCatalogNode(catalog);
 
-    // Deductive closure: find other rule drawings whose proof traces are satisfied
-    const allCandidates: CatalogDrawingItem[] = [];
-    const collectOther = (node: { other: CatalogDrawingItem[]; substructures: SubstructureCatalogNode[] }) => {
-        for (const item of node.other) {
-            if (item.isRule) allCandidates.push(item);
+    // Derived rules were already computed (with the same closure) while
+    // building the catalog, so they can be added directly.
+    const walkDerivedNode = (node: {
+        derived: CatalogDrawingItem[];
+        substructures: SubstructureCatalogNode[];
+    }) => {
+        collectRulesFromNode(node.derived);
+        for (const sub of node.substructures) {
+            walkDerivedNode(sub);
         }
-        for (const sub of node.substructures) collectOther(sub);
     };
-    collectOther(catalog);
-
-    let changed = true;
-    while (changed) {
-        changed = false;
-        for (const item of allCandidates) {
-            if (ruleNames.has(item.name)) continue;
-            const trace = item.drawing.proofTrace;
-            if (!trace) continue;
-
-            const path = item.substructurePath;
-            const transportUsed = (used: string): string => {
-                if (!path || path.length === 0) return used;
-                const subUsed = substructureRuleName(structure.name, path, used);
-                return ruleNames.has(subUsed) ? subUsed : used;
-            };
-
-            const traceSatisfied = trace.usedRuleNames.length > 0 &&
-                trace.usedRuleNames.every(used => {
-                    const transported = transportUsed(used);
-                    if (ruleNames.has(transported)) return true;
-                    if (ruleNames.has(used)) return true;
-                    const local = used.includes('.') ? used.split('.').pop()! : used;
-                    return ruleNames.has(local);
-                });
-
-            if (traceSatisfied) {
-                addRuleInstance(item);
-                changed = true;
-            }
-        }
-    }
+    walkDerivedNode(catalog);
 
     return { ruleNames, sortNames, instances };
 }

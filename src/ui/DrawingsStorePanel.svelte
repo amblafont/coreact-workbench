@@ -120,6 +120,12 @@
                 categoryKey="definitions"
             />
             <DrawingCategorySection
+                title="Derived"
+                items={catalog.derived}
+                substructures={catalog.substructures}
+                categoryKey="derived"
+            />
+            <DrawingCategorySection
                 title="Other drawings"
                 items={catalog.other}
                 substructures={catalog.substructures}
