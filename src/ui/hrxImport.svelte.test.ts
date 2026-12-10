@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import HrxImportModal from './HrxImportModal.svelte';
 import { drawingStore, sortStore, ui } from './store.svelte.ts';
-import { registerDefaultSorts } from '../default_sorts/index.ts';
+import { registerDefaultSorts } from '../demo/defaultHrx';
 import { analyseHrxArchive, loadHrxArchive } from '../hrx/load.ts';
 import { parseHrx, serializeHrx } from '../hrx/codec.ts';
 import { PROOF_TRACE_VERSION } from '../proof_trace';
@@ -65,11 +65,19 @@ function archiveWithDifferences(): string {
     return serializeHrx(sections);
 }
 
+function drawingsSectionName(sections: Map<string,string>): string {
+    for (const key of sections.keys()) {
+        if (key === 'drawings.json' || key.endsWith('/drawings.json')) return key;
+    }
+    throw new Error('No drawings section');
+}
+
 function modifiedDrawingArchive(mutate: (drawing: Record<string, any>) => void): string {
     const sections = parseHrx(EXAMPLE).sections;
-    const payload = JSON.parse(sections.get('drawings.json')!);
+    const key = drawingsSectionName(sections);
+    const payload = JSON.parse(sections.get(key)!);
     mutate(payload.drawings[0]);
-    sections.set('drawings.json', JSON.stringify(payload));
+    sections.set(key, JSON.stringify(payload));
     return serializeHrx(sections);
 }
 
@@ -100,7 +108,8 @@ function archiveWithProofChange(rocqProof = 'Lemma Example_rule : True.\nProof. 
 function emptyArchive(): string {
     const sections = parseHrx(EXAMPLE).sections;
     sections.set('sorts.json', '[]\n');
-    sections.set('drawings.json', '{"drawings":[]}\n');
+    const key = drawingsSectionName(sections);
+    sections.set(key, '{"drawings":[]}\n');
     return serializeHrx(sections);
 }
 

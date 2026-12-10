@@ -4,7 +4,7 @@ import { setActiveDrawing } from './ui/store.svelte.ts';
 import App from './ui/App.svelte';
 import './ui/app.css';
 
-// Open the first drawing from examples/mono-short.hrx (loaded during startup
+// Open the first drawing from examples/default.hrx (loaded during startup
 // in demo.ts) so the canvas starts with its content.
 if (initialDrawingName) {
     setActiveDrawing(initialDrawingName);

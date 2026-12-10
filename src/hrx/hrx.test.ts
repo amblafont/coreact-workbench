@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Drawing, DrawingStore, SortStore } from '../index.svelte.ts';
-import { registerDefaultSorts } from '../default_sorts/index.ts';
+import { registerDefaultSorts } from '../demo/defaultHrx';
 import { makeEdge, makeVertex, newSortStore } from '../demo/helpers.ts';
 import { parseHrx, serializeHrx } from './codec';
 import { buildModuleApi, parseRequires } from './moduleRuntime';

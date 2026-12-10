@@ -1,5 +1,5 @@
 import { Drawing, DrawingStore, SortStore } from '../index.svelte.ts';
-import { defaultCategoryStructure, registerDefaultSorts } from '../default_sorts/index.ts';
+import { defaultCategoryStructure, registerDefaultSorts } from './defaultHrx';
 
 export function newSortStore(): SortStore {
     const sortStore = new SortStore();

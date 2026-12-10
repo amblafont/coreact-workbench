@@ -423,7 +423,7 @@ const VERTEX_RADIUS = 20;
         };
     };
     return ret;
-<===> drawings.json
+<===> category/drawings.json
 {
   "drawings": [
     {

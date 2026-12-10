@@ -8,7 +8,7 @@ import {
     substructureSortName,
     substructureRuleName
 } from '../index.svelte.ts';
-import { registerDefaultSorts } from '../default_sorts/index.ts';
+import { registerDefaultSorts } from '../demo/defaultHrx';
 import {
     buildComposableEdgesRule,
     makeDrawing,

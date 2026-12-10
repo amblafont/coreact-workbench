@@ -4,7 +4,8 @@ import {
     SortStore,
     type Artefact
 } from '../index.svelte.ts';
-import { registerDefaultSorts as registerSorts } from '../default_sorts/index.ts';
+import { registerDefaultSorts as registerSorts, defaultHrxText, defaultStructureNames } from './defaultHrx';
+import { loadHrxArchive } from '../hrx/load';
 
 export interface DemoContext {
     sortStore: SortStore;
@@ -15,6 +16,20 @@ export interface DemoContext {
 export function registerDefaultSorts(sortStore: SortStore, drawingStore?: DrawingStore): void {
     registerSorts(sortStore, drawingStore);
 }
+
+/**
+ * Load the default HRX archive (structures/sorts/modules/drawings) into fresh stores.
+ * Used by tests that need the default workspace content.
+ */
+export function loadDefaultArchive(
+    sortStore: SortStore = new SortStore(),
+    drawingStore: DrawingStore = new DrawingStore()
+): { sortStore: SortStore; drawingStore: DrawingStore; initialDrawingName: string } {
+    const result = loadHrxArchive(defaultHrxText(), sortStore, drawingStore);
+    return { sortStore, drawingStore, initialDrawingName: result.drawings[0]?.name ?? '' };
+}
+
+export { defaultHrxText, defaultStructureNames };
 
 export function newDemoContext(): DemoContext {
     const sortStore = new SortStore();

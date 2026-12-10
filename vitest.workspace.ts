@@ -1,10 +1,9 @@
 import { defineWorkspace } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
-import { drawBodies } from './vite-plugin-draw-bodies.js';
 
 export default defineWorkspace([
     {
-        plugins: [svelte(), drawBodies()],
+        plugins: [svelte()],
         test: {
             name: 'node',
             environment: 'node',
@@ -13,7 +12,7 @@ export default defineWorkspace([
         }
     },
     {
-        plugins: [svelte(), drawBodies()],
+        plugins: [svelte()],
         test: {
             name: 'client',
             environment: 'happy-dom',
