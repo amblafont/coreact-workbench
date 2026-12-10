@@ -156,14 +156,19 @@ describe('HRX archive support', () => {
         expect(reloaded.isReversible).toBe(true);
     });
 
-    it('rejects a top-level drawing that declares no structure', () => {
+    it('ignores a top-level drawings.json section', () => {
         const sections = parseHrx(EXAMPLE).sections;
-        const payload = JSON.parse(sections.get('drawings.json')!);
-        delete payload.drawings[0].structureName;
-        sections.set('drawings.json', JSON.stringify(payload));
+        const payload = JSON.parse(sections.get('category/drawings.json')!);
+        sections.set('category/drawings.json', JSON.stringify(payload));
+        sections.delete('category/drawings.json');
 
-        expect(() => loadHrxArchive(serializeHrx(sections), new SortStore(), new DrawingStore()))
-            .toThrow(/not attached to an algebraic structure/);
+        const sortStore = new SortStore();
+        registerDefaultSorts(sortStore);
+        const drawingStore = new DrawingStore();
+        const result = loadHrxArchive(serializeHrx(sections), sortStore, drawingStore);
+
+        expect(result.drawings).toEqual([]);
+        expect(drawingStore.getAllNames()).toEqual([]);
     });
 
     it('exports drawings under their structure and never at the archive root', () => {
@@ -183,7 +188,7 @@ describe('HRX archive support', () => {
         const records = JSON.parse(sections.get('sorts.json')!) as Array<Record<string, unknown>>;
         delete records.find(record => record.name === 'Vertex')!.data;
         sections.set('sorts.json', JSON.stringify(records));
-        sections.set('drawings.json', '{"drawings":[]}\n');
+        sections.set('category/drawings.json', '{"drawings":[]}\n');
 
         const archive = serializeHrx(sections);
         const sortStore = new SortStore();
@@ -209,7 +214,7 @@ describe('HRX archive support', () => {
         const records = JSON.parse(sections.get('sorts.json')!) as Array<Record<string, unknown>>;
         delete records.find(record => record.name === 'Vertex')!.data;
         sections.set('sorts.json', JSON.stringify(records));
-        sections.set('drawings.json', '{"drawings":[]}\n');
+        sections.set('category/drawings.json', '{"drawings":[]}\n');
 
         const sortStore = new SortStore();
         sortStore.newSort('Vertex', {}, {}, () => null);
@@ -278,9 +283,9 @@ describe('HRX archive support', () => {
         expect(sortStore.getSort('Vertex')!.drawFunction).toBe(originalDraw);
     });
 
-    it('allows an archive with no drawings.json section', () => {
+    it('allows an archive with no drawing sections', () => {
         const sections = parseHrx(EXAMPLE).sections;
-        sections.delete('drawings.json');
+        sections.delete('category/drawings.json');
         const archive = serializeHrx(sections);
 
         const sortStore = new SortStore();
@@ -334,10 +339,10 @@ describe('HRX archive support', () => {
             .toThrow(/Sort 'Vertex' is not available/);
     });
 
-    it('allows an archive with neither sorts.json nor drawings.json', () => {
+    it('allows an archive with neither sorts.json nor drawing sections', () => {
         const sections = parseHrx(EXAMPLE).sections;
         sections.delete('sorts.json');
-        sections.delete('drawings.json');
+        sections.delete('category/drawings.json');
         sections.set('structures.json', JSON.stringify([{ name: 'Mono', rules: [] }]));
         const archive = serializeHrx(sections);
 
@@ -407,12 +412,12 @@ describe('HRX merge policy', () => {
         expect(second.drawings[0].action).toBe('kept');
 
         const modified = parseHrx(EXAMPLE);
-        const drawings = JSON.parse(modified.sections.get('drawings.json')!);
+        const drawings = JSON.parse(modified.sections.get('category/drawings.json')!);
         drawings.drawings[0].artefacts.push({
             id: 'a4', sortName: 'Vertex', layerId: 'root', dependencies: {},
             data: { position: [1, 2], label: 'extra' }
         });
-        modified.sections.set('drawings.json', JSON.stringify(drawings));
+        modified.sections.set('category/drawings.json', JSON.stringify(drawings));
 
         const third = loadHrxArchive(serializeHrx(modified.sections), sortStore, drawingStore);
         expect(third.drawings[0].action).toBe('renamed');
@@ -425,9 +430,9 @@ describe('HRX merge policy', () => {
         loadHrxArchive(EXAMPLE, sortStore, drawingStore);
 
         const modified = parseHrx(EXAMPLE);
-        const drawings = JSON.parse(modified.sections.get('drawings.json')!);
+        const drawings = JSON.parse(modified.sections.get('category/drawings.json')!);
         drawings.drawings[0].artefacts[0].data.position = [999, 999];
-        modified.sections.set('drawings.json', JSON.stringify(drawings));
+        modified.sections.set('category/drawings.json', JSON.stringify(drawings));
 
         const kept = loadHrxArchive(serializeHrx(modified.sections), sortStore, drawingStore, {
             resolveDrawingConflict: () => 'keepExisting'
@@ -521,9 +526,9 @@ describe('HRX import preview', () => {
     it('renames or replaces an existing drawing on request', () => {
         function modifiedExample(): string {
             const sections = parseHrx(EXAMPLE).sections;
-            const drawings = JSON.parse(sections.get('drawings.json')!);
+            const drawings = JSON.parse(sections.get('category/drawings.json')!);
             drawings.drawings[0].artefacts[0].data.position = [999, 999];
-            sections.set('drawings.json', JSON.stringify(drawings));
+            sections.set('category/drawings.json', JSON.stringify(drawings));
             return serializeHrx(sections);
         }
 
@@ -554,9 +559,9 @@ describe('HRX import preview', () => {
 
     it('suggests unique names for duplicate drawing names inside one archive', () => {
         const sections = parseHrx(EXAMPLE).sections;
-        const drawings = JSON.parse(sections.get('drawings.json')!);
+        const drawings = JSON.parse(sections.get('category/drawings.json')!);
         drawings.drawings.push(structuredClone(drawings.drawings[0]));
-        sections.set('drawings.json', JSON.stringify(drawings));
+        sections.set('category/drawings.json', JSON.stringify(drawings));
         const archive = serializeHrx(sections);
 
         const sortStore = new SortStore();
@@ -673,7 +678,7 @@ function flatEdge(drawing: Drawing, label: string, source: ReturnType<Drawing['n
 
     it('routes proof-only archive differences through the drawing conflict resolver', () => {
         const sections = parseHrx(EXAMPLE).sections;
-        const payload = JSON.parse(sections.get('drawings.json')!);
+        const payload = JSON.parse(sections.get('category/drawings.json')!);
         const importedProof = 'Lemma Example_rule : True.\nProof. exact I. Qed.\n';
         payload.drawings[0].rocqProof = importedProof;
         payload.drawings[0].proofTrace = {
@@ -682,7 +687,7 @@ function flatEdge(drawing: Drawing, label: string, source: ReturnType<Drawing['n
             usedRuleNames: [],
             steps: []
         };
-        sections.set('drawings.json', JSON.stringify(payload));
+        sections.set('category/drawings.json', JSON.stringify(payload));
         const archive = serializeHrx(sections);
 
         const sortStore = newSortStore();

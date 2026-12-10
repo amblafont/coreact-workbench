@@ -158,7 +158,7 @@ return function (width) {
     const r = Math.max(3, width * 2.5);
     return Math.sqrt(Math.pow(VERTEX_RADIUS + HOOK_MARGIN + r, 2) - r * r);
 }
-<===> drawings.json
+<===> category/drawings.json
 {
   "drawings": [
     {

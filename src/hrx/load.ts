@@ -309,7 +309,7 @@ export function analyseHrxArchive(
         }
     }
 
-    // 5. Drawings previews: from <structure>/drawings.json and top-level drawings.json
+    // 5. Drawings previews from <structure>/drawings.json sections.
     const drawings: HrxDrawingPreview[] = [];
     const reservedNames = new Set<string>();
 
@@ -401,15 +401,6 @@ export function analyseHrxArchive(
             for (const d of importedDrawingList(payload)) {
                 inspectAndAddDrawing(d, sName);
             }
-        }
-    }
-
-    // Top-level drawings.json
-    const topDrawingsText = sections.get('drawings.json');
-    if (topDrawingsText !== undefined) {
-        const payload = parseJsonSection(topDrawingsText, 'drawings.json');
-        for (const d of importedDrawingList(payload)) {
-            inspectAndAddDrawing(d, undefined);
         }
     }
 
