@@ -4,10 +4,10 @@ import { DrawingStore, SortStore, generateFirstOrderReverseRules } from '../inde
 import { loadHrxArchive } from '../hrx/load';
 import { exportHrx } from '../hrx/export';
 
-const DEFAULT_HRX = readFileSync(new URL('../../examples/default.hrx', import.meta.url), 'utf8');
-const CAT = readFileSync(new URL('../../examples/cat.hrx', import.meta.url), 'utf8');
+const DEFAULT_HRX = readFileSync(new URL('../../test-fixtures/hrx/default.hrx', import.meta.url), 'utf8');
+const CAT = readFileSync(new URL('../../test-fixtures/hrx/cat.hrx', import.meta.url), 'utf8');
 
-describe('examples/default.hrx (default archive)', () => {
+describe('test-fixtures/hrx/default.hrx (default archive)', () => {
     it('loads AddMono as a reversible second-order rule', () => {
         const sortStore = new SortStore();
         const drawingStore = new DrawingStore();
@@ -31,7 +31,7 @@ describe('examples/default.hrx (default archive)', () => {
         expect(results[0].drawing.checkRuleConditions().isRule).toBe(true);
     });
 
-    it('makes AddMono available in the category structure from examples/cat.hrx', () => {
+    it('makes AddMono available in the category structure from test-fixtures/hrx/cat.hrx', () => {
         const sortStore = new SortStore();
         const drawingStore = new DrawingStore();
         loadHrxArchive(DEFAULT_HRX, sortStore, drawingStore);
@@ -52,7 +52,7 @@ describe('examples/default.hrx (default archive)', () => {
         ]);
     });
 
-    it('makes vertical.AddMono and horizontal.AddMono available in doublecategory from examples/cat.hrx', () => {
+    it('makes vertical.AddMono and horizontal.AddMono available in doublecategory from test-fixtures/hrx/cat.hrx', () => {
         const sortStore = new SortStore();
         const drawingStore = new DrawingStore();
         loadHrxArchive(DEFAULT_HRX, sortStore, drawingStore);

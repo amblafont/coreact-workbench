@@ -9,7 +9,7 @@ import { analyseHrxArchive, loadHrxArchive } from '../hrx/load.ts';
 import { parseHrx, serializeHrx } from '../hrx/codec.ts';
 import { PROOF_TRACE_VERSION } from '../proof_trace';
 
-const EXAMPLE = readFileSync(resolve(process.cwd(), 'examples/newformat.hrx'), 'utf8');
+const EXAMPLE = readFileSync(resolve(process.cwd(), 'test-fixtures/hrx/newformat.hrx'), 'utf8');
 
 function group(title: string): HTMLElement {
     const headings = Array.from(document.querySelectorAll('.hrx-group-title')) as HTMLElement[];

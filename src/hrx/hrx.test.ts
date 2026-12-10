@@ -9,7 +9,7 @@ import { analyseHrxArchive, applyHrxImportPlan, loadHrxArchive, validateHrxPlan 
 import { exportHrx } from './export';
 import { PROOF_TRACE_VERSION } from '../proof_trace';
 
-const EXAMPLE = readFileSync(new URL('../../examples/newformat.hrx', import.meta.url), 'utf8');
+const EXAMPLE = readFileSync(new URL('../../test-fixtures/hrx/newformat.hrx', import.meta.url), 'utf8');
 
 function chainableContext(): any {
     const element: any = {};
