@@ -1285,7 +1285,12 @@ export class Drawing {
             const depSortName = depEntries[0][1];
             if (!this.sortStore.getSort(depSortName)) continue;
 
-            const fieldName = sortDef.localName ?? (sortDef.name.includes('.') ? sortDef.name.split('.').pop()! : sortDef.name);
+            // Use the leaf name so structure-instantiated sorts (e.g.
+            // doublecategory.vertical.isMono, localName "vertical.isMono")
+            // inject the same field as their base sort ("isMono"), which the
+            // shared draw functions read.
+            const rawName = sortDef.localName ?? sortDef.name;
+            const fieldName = rawName.includes('.') ? rawName.split('.').pop()! : rawName;
             sortDefMap.set(sortDef.name, fieldName);
             singleDepSort.set(sortDef.name, depSortName);
             let list = fieldsFor.get(depSortName);

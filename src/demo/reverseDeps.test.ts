@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { Artefact, Drawing } from '../index.svelte.ts';
-import { makeDrawing, makeVertex, makeEdge } from './helpers';
+import { Drawing as CoreDrawing, materializeStructures } from '../index.svelte.ts';
+import { makeDrawing, makeVertex, makeEdge, newSortStore } from './helpers';
 
 function resolvedWithReverseInfo(drawing: Drawing, artefact: Artefact): Record<string, any> {
     return artefact.getResolvedData(undefined, drawing.buildReverseDependencyInfo());
@@ -73,6 +74,44 @@ describe('reverse dependency fields', () => {
 
         expect(resolvedWithReverseInfo(drawing, e0).isMono).toBe(false);
         expect(resolvedWithReverseInfo(drawing, e1).isMono).toBe(true);
+    });
+
+    it('injects isMono on doublecategory substructure edges (vertical/horizontal)', () => {
+        const sortStore = newSortStore();
+        materializeStructures([
+            {
+                name: 'category',
+                sorts: [
+                    { name: 'Vertex', data: { position: 'position' }, deps: {} },
+                    { name: 'Edge', data: { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, deps: { source: 'Vertex', target: 'Vertex' } },
+                    { name: 'isMono', data: {}, deps: { arrow: 'Edge' } }
+                ]
+            },
+            {
+                name: 'doublecategory',
+                sorts: [{ name: 'Vertex', copyOf: 'category.Vertex' }],
+                substructures: {
+                    vertical: { structure: 'category', remap: { Vertex: 'Vertex' } },
+                    horizontal: { structure: 'category', remap: { Vertex: 'Vertex' } }
+                }
+            }
+        ], sortStore);
+
+        const drawing = new CoreDrawing(sortStore);
+        const v0 = drawing.newArtefact('doublecategory.Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
+        const v1 = drawing.newArtefact('doublecategory.Vertex', {}, { position: [1, 0], label: 'v1' }, 'root');
+        const vEdge = drawing.newArtefact('doublecategory.vertical.Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 've' }, 'root');
+        const hEdge = drawing.newArtefact('doublecategory.horizontal.Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'he' }, 'root');
+
+        // Before adding isMono markers, both read false.
+        expect(resolvedWithReverseInfo(drawing, vEdge).isMono).toBe(false);
+        expect(resolvedWithReverseInfo(drawing, hEdge).isMono).toBe(false);
+
+        drawing.newArtefact('doublecategory.vertical.isMono', { arrow: vEdge }, {}, 'root');
+        drawing.newArtefact('doublecategory.horizontal.isMono', { arrow: hEdge }, {}, 'root');
+
+        expect(resolvedWithReverseInfo(drawing, vEdge).isMono).toBe(true);
+        expect(resolvedWithReverseInfo(drawing, hEdge).isMono).toBe(true);
     });
 
     it('does not overwrite existing data or dependency keys', () => {
