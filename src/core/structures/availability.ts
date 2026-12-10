@@ -253,7 +253,8 @@ function computeDerivedRuleNames(
             const path = item.substructurePath;
             const transportUsed = (used: string): string => {
                 if (!path || path.length === 0) return used;
-                const subUsed = substructureRuleName(structureName, path, used);
+                const local = used.includes('.') ? used.slice(used.indexOf('.') + 1) : used;
+                const subUsed = substructureRuleName(structureName, path, local);
                 return available.has(subUsed) ? subUsed : used;
             };
 
@@ -262,7 +263,7 @@ function computeDerivedRuleNames(
                     const transported = transportUsed(used);
                     if (available.has(transported)) return true;
                     if (available.has(used)) return true;
-                    const local = used.includes('.') ? used.split('.').pop()! : used;
+                    const local = used.includes('.') ? used.slice(used.indexOf('.') + 1) : used;
                     return available.has(local);
                 });
 

@@ -44,7 +44,8 @@ describe('examples/mono-short.hrx (default archive)', () => {
         expect([...drawingStore.getStructureRuleNames('category', sortStore)].sort()).toEqual([
             'category.AddMono',
             'category.Assoc',
-            'category.Comp'
+            'category.Comp',
+            'category.MonoComp'
         ]);
         expect([...drawingStore.getStructureSortNames('category', sortStore)].sort()).toEqual([
             'Equality',
@@ -66,9 +67,11 @@ describe('examples/mono-short.hrx (default archive)', () => {
             'doublecategory.horizontal.AddMono',
             'doublecategory.horizontal.Assoc',
             'doublecategory.horizontal.Comp',
+            'doublecategory.horizontal.MonoComp',
             'doublecategory.vertical.AddMono',
             'doublecategory.vertical.Assoc',
-            'doublecategory.vertical.Comp'
+            'doublecategory.vertical.Comp',
+            'doublecategory.vertical.MonoComp'
         ]);
         expect([...drawingStore.getStructureSortNames('doublecategory', sortStore)].sort()).toEqual([
             'Equality',
