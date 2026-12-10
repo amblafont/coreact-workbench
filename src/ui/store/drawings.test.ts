@@ -23,7 +23,8 @@ import {
     setActiveDrawing,
     pendingProofCount,
     unmarkInvalidRules,
-    setDrawingReversible
+    setDrawingReversible,
+    clearWorkspace
 } from './drawings';
 import { applyRuleAt } from './rules';
 
@@ -846,5 +847,77 @@ describe('unmarkInvalidRules clears a broken reversible flag', () => {
         expect(rule.isRule).toBe(true);
         expect(rule.isReversible).toBe(false);
         expect(ui.toasts.some(t => t.kind === 'info' && t.message.includes("'SO'"))).toBe(true);
+    });
+});
+
+describe('clearWorkspace', () => {
+    beforeEach(() => {
+        registerDefaultSorts(sortStore, drawingStore);
+        getDrawing().clear(true);
+        drawingStore.clear();
+        registerDefaultSorts(sortStore, drawingStore);
+        drawingStore.addDrawing('Statement', getDrawing(), 'category');
+        ui.activeDrawingName = 'Statement';
+        ui.exportSelection = new SvelteSet(['Statement']);
+        ui.selectedStructure = 'category';
+        ui.toasts = [];
+        vi.stubGlobal('confirm', () => true);
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        ui.activeDrawingName = null;
+        ui.exportSelection = new SvelteSet();
+        ui.selectedStructure = null;
+        ui.toasts = [];
+    });
+
+    it('does nothing when the confirmation is cancelled', () => {
+        vi.stubGlobal('confirm', () => false);
+        const before = getDrawing();
+
+        clearWorkspace();
+
+        expect(getDrawing()).toBe(before);
+        expect(drawingStore.getAllNames()).toEqual(['Statement']);
+        expect(sortStore.getSort('category.Vertex')).toBeDefined();
+        expect(ui.activeDrawingName).toBe('Statement');
+    });
+
+    it('removes every drawing, structure, and non-built-in sort', () => {
+        clearWorkspace();
+
+        expect(drawingStore.getAllNames()).toEqual([]);
+        expect(drawingStore.getStructures()).toEqual([]);
+        expect(sortStore.getAllSorts().map(sort => sort.name)).toEqual(['Equality']);
+        expect(ui.activeDrawingName).toBeNull();
+        expect(ui.exportSelection.size).toBe(0);
+        expect(ui.selectedStructure).toBeNull();
+        const toast = ui.toasts[ui.toasts.length - 1];
+        expect(toast?.kind).toBe('info');
+        expect(String(toast?.message)).toContain('Workspace cleared');
+    });
+
+    it('leaves a fresh empty drawing on the canvas', () => {
+        const before = getDrawing();
+
+        clearWorkspace();
+
+        expect(getDrawing()).not.toBe(before);
+        expect(getDrawing().getAllLayers().map(layer => layer.id)).toEqual(['root']);
+        expect(getDrawing().getArtefacts()).toEqual([]);
+    });
+
+    it('abandons an active recording instead of saving its proof', () => {
+        rocqRecorder.start(getDrawing(), 'Statement', sortStore);
+        ui.recordingActive = true;
+        expect(rocqRecorder.isActive()).toBe(true);
+
+        clearWorkspace();
+
+        expect(rocqRecorder.isActive()).toBe(false);
+        expect(ui.recordingActive).toBe(false);
+        expect(drawingStore.getDrawing('Statement (proof)')).toBeUndefined();
+        expect(drawingStore.getAllNames()).toEqual([]);
     });
 });

@@ -29,6 +29,7 @@ import {
     getDrawing,
     setDrawing,
     activeRecorder,
+    discardActiveRecordings,
     runRecorderStep,
     pushToast,
     exportTargetLabel,
@@ -378,6 +379,37 @@ export function newDrawing(): void {
         resetInteractionState();
     } catch (err) {
         pushToast('error', (err as Error).message);
+    }
+}
+
+/**
+ * Remove every drawing, sort, and algebraic structure, leaving a blank
+ * workspace. An in-progress recording is abandoned rather than attached.
+ */
+export function clearWorkspace(): void {
+    if (!confirm('Clear the whole workspace? This removes every drawing, sort, and algebraic structure. This cannot be undone.')) {
+        return;
+    }
+    try {
+        clearProofUndoHistory();
+        discardActiveRecordings();
+        ui.recordingActive = false;
+        getDrawing().forgetSvgRefs();
+        drawingStore.clear();
+        sortStore.clear();
+        setDrawing(new Drawing(sortStore));
+        ui.activeDrawingName = null;
+        ui.exportSelection = new SvelteSet();
+        ui.selectedStructure = null;
+        ui.hrxImport = null;
+        ui.codeExport = null;
+        ui.proofEditorName = null;
+        ui.proofEditorRocqDraft = null;
+        ui.expandedRuleGroups.clear();
+        resetInteractionState();
+        pushToast('info', 'Workspace cleared. Load an HRX archive to start again.');
+    } catch (err) {
+        pushToast('error', `Error clearing workspace:\n${(err as Error).message}`);
     }
 }
 

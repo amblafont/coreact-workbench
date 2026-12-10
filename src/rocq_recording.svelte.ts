@@ -242,6 +242,23 @@ export class RocqRecorder {
         return snapshot;
     }
 
+    /**
+     * Abandon the current recording without emitting or attaching a proof.
+     * Used when the whole workspace is cleared.
+     */
+    public discard(): void {
+        this.active = false;
+        this.mainName = null;
+        this.sortStore = null;
+        this.statements.clear();
+        this.snapshot = null;
+        this.usedRuleNames.clear();
+        this.traceDrawingName = null;
+        this.traceSteps = [];
+        this.pendingData.clear();
+        this.pendingLabels.clear();
+    }
+
     public captureUndoState(): RocqRecorderUndoState {
         return {
             active: this.active,

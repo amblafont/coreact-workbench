@@ -1568,6 +1568,12 @@ body {
     border: none;
     font-weight: bold;
 }
+.layer-btn.clear-btn {
+    background-color: #641e16;
+    color: white;
+    border: none;
+    font-weight: bold;
+}
 .row-delete-btn {
     color: #e74c3c;
     font-weight: bold;
@@ -1592,6 +1598,9 @@ body {
 }
 .layer-btn.delete-btn:hover {
     background-color: #c0392b;
+}
+.layer-btn.clear-btn:hover {
+    background-color: #922b21;
 }
 .layer-btn.rocq-rec-btn:hover {
     background-color: #a04000;

@@ -15,6 +15,7 @@
         downloadHrxFile,
         openCodeExport,
         deleteSelectedDrawings,
+        clearWorkspace,
         setExportSelectionAll,
         getSelectedDrawingNames,
         pushToast
@@ -88,6 +89,7 @@
                 title="Delete the checked drawings"
                 onclick={() => deleteSelectedDrawings(getSelectedDrawingNames())}
             >Delete</button>
+            <button class="layer-btn clear-btn" title="Remove all drawings, sorts and algebraic structures" onclick={clearWorkspace}>Clear</button>
             <input
                 bind:this={importInput}
                 type="file"

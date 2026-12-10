@@ -64,6 +64,13 @@ export function activeRecorders(): RocqRecorder[] {
     return recorders.filter(r => r.recorder.isActive()).map(r => r.recorder);
 }
 
+/** Abandon every in-progress recording without attaching its proof. */
+export function discardActiveRecordings(): void {
+    for (const { recorder } of recorders) {
+        recorder.discard();
+    }
+}
+
 function recorderName(recorder: RocqRecorder): string {
     return recorders.find(r => r.recorder === recorder)?.name ?? 'Rocq';
 }

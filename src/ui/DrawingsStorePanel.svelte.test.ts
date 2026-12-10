@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import DrawingsStorePanel from './DrawingsStorePanel.svelte';
 import { drawingStore, getDrawing, sortStore, ui } from './store.svelte.ts';
@@ -204,5 +204,46 @@ describe('DrawingsStorePanel reversible checkbox', () => {
 
         expect(ui.selectedStructure).toBe('category');
         expect(ui.activeDrawingName).toBe('Comp');
+    });
+});
+
+describe('DrawingsStorePanel Clear button', () => {
+    let component: ReturnType<typeof mount> | undefined;
+
+    beforeEach(() => {
+        getDrawing().clear(true);
+        drawingStore.clear();
+        registerDefaultSorts(sortStore, drawingStore);
+        drawingStore.addDrawing('Kept', buildSecondOrderRule(), 'category');
+        ui.drawingsStoreCollapsed = false;
+        ui.selectedStructure = 'category';
+        ui.toasts = [];
+        vi.stubGlobal('confirm', () => true);
+    });
+
+    afterEach(() => {
+        if (component) {
+            unmount(component);
+            component = undefined;
+        }
+        vi.unstubAllGlobals();
+        document.body.innerHTML = '';
+        ui.selectedStructure = null;
+        ui.toasts = [];
+    });
+
+    it('clears every drawing, structure, and sort in the workspace', () => {
+        component = mount(DrawingsStorePanel, { target: document.body });
+        flushSync();
+
+        const clearBtn = document.querySelector<HTMLButtonElement>('.clear-btn');
+        expect(clearBtn?.textContent).toContain('Clear');
+        clearBtn!.click();
+        flushSync();
+
+        expect(drawingStore.getAllNames()).toEqual([]);
+        expect(drawingStore.getStructures()).toEqual([]);
+        expect(sortStore.getSort('category.Vertex')).toBeUndefined();
+        expect(ui.selectedStructure).toBeNull();
     });
 });
