@@ -8,14 +8,10 @@ import type {
 } from '../index.svelte.ts';
 import { parseHrx } from './codec';
 import {
-    parseRequires,
-    buildModuleApi,
-    compileDrawFunction,
-    topologicalOrder
+    parseRequires
 } from './moduleRuntime';
 import {
     parseStructureRecords,
-    parseSortRecords,
     relativeSectionPaths,
     parseJsonSection,
     importedDrawingList,
@@ -181,16 +177,12 @@ export function analyseHrxArchive(
         }
     }
 
-    // 3. Sort draw bodies: <structure>/<sort>.js and sorts/<sort>.js
+    // 3. Sort draw bodies: <structure>/<sort>.js
     const sortSources = new Map<string, string>();
     for (const path of sections.keys()) {
         if (path.endsWith('.js') && !path.startsWith('js/') && !path.includes('/modules/')) {
             const trimmed = path.slice(0, -'.js'.length);
-            const body = sections.get(path)!;
-            sortSources.set(trimmed, body);
-            if (path.startsWith('sorts/')) {
-                sortSources.set(path.slice('sorts/'.length, -'.js'.length), body);
-            }
+            sortSources.set(trimmed, sections.get(path)!);
         }
     }
 
@@ -222,75 +214,45 @@ export function analyseHrxArchive(
             if (existing) {
                 row.existingEquations = existing.equations.map(eq => eq.raw);
                 row.drawFunctionsEqual = body === undefined || sortStore.getSortSource(canonicalName)?.drawBody === body;
-                try {
-                    const existingClasses = equationClasses(
-                        canonicalizePaths(existing.equations.map(eq => eq.paths))
-                    );
-                    const importedClasses = equationClasses(parseEquationPaths(equations, canonicalName));
-                    row.equationsEqual = classesEqual(existingClasses, importedClasses);
-                    if (!row.equationsEqual) {
-                        if (!classesAreWeaker(importedClasses, existingClasses)) {
-                            row.error = `Consistency Check Failed: Sort '${canonicalName}' has incompatible equations.`;
-                        } else {
-                            row.weakerEquations = true;
+
+                let expectedAttributes: Record<string, any> = sDecl.data ? { ...sDecl.data } : {};
+                let expectedDeps: Record<string, string> = {};
+                if (sDecl.copyOf) {
+                    const sourceDef = sortStore.getSort(sDecl.copyOf);
+                    if (sourceDef) {
+                        expectedAttributes = { ...sourceDef.attributes, ...expectedAttributes };
+                        if (!sDecl.deps) {
+                            expectedDeps = { ...sourceDef.dependencies };
                         }
                     }
-                } catch (err) {
-                    row.error = (err as Error).message;
                 }
-            }
-            sorts.push(row);
-        }
-    }
+                if (sDecl.deps) {
+                    for (const [k, v] of Object.entries(sDecl.deps)) {
+                        expectedDeps[k] = (v.includes('.') || v === 'Equality') ? v : `${st.name}.${v}`;
+                    }
+                }
 
-    // 4b. Sort previews from standalone sorts.json (if present)
-    const sortsJson = sections.get('sorts.json');
-    if (sortsJson !== undefined) {
-        const standaloneSortRecords = parseSortRecords(sortsJson);
-        for (const record of standaloneSortRecords) {
-            const body = sortSources.get(`sorts/${record.name}`) ?? sortSources.get(record.name);
-            const existing = sortStore.getSort(record.name);
-            const deps = record.deps ? Object.values(record.deps) : [];
-            const equations = record.equations ?? [];
-            const row: HrxSortPreview = {
-                name: record.name,
-                structureName: '',
-                localName: record.name,
-                kind: existing ? 'existing' : 'new',
-                decision: existing ? 'skip' : 'add',
-                keepEquations: true,
-                replaceDrawFunctions: false,
-                equationsEqual: false,
-                drawFunctionsEqual: false,
-                deps,
-                equations,
-                weakerEquations: false
-            };
-
-            if (existing) {
-                row.existingEquations = existing.equations.map(eq => eq.raw);
-                row.drawFunctionsEqual = body === undefined || sortStore.getSortSource(record.name)?.drawBody === body;
-                if (stable(existing.dependencies) !== stable(record.deps ?? {}) ||
-                    stable(existing.attributes) !== stable(record.data ?? {})) {
-                    row.error = `Consistency Check Failed: Sort '${record.name}' already exists with different dependencies, data fields, or equations.`;
+                if (stable(existing.dependencies) !== stable(expectedDeps) ||
+                    stable(existing.attributes) !== stable(expectedAttributes)) {
+                    row.error = `Consistency Check Failed: Sort '${canonicalName}' already exists with different dependencies, data fields, or equations.`;
                 } else {
                     try {
                         const existingClasses = equationClasses(
                             canonicalizePaths(existing.equations.map(eq => eq.paths))
                         );
-                        const importedClasses = equationClasses(parseEquationPaths(equations, record.name));
+                        const importedClasses = equationClasses(parseEquationPaths(equations, canonicalName));
                         row.equationsEqual = classesEqual(existingClasses, importedClasses);
                         if (!row.equationsEqual) {
                             if (!classesAreWeaker(importedClasses, existingClasses)) {
-                                row.error = `Consistency Check Failed: Sort '${record.name}' already exists with different dependencies, data fields, or equations.`;
+                                row.error = `Consistency Check Failed: Sort '${canonicalName}' already exists with different dependencies, data fields, or equations.`;
                             } else {
                                 row.weakerEquations = true;
                                 if (options.resolveSortEquationConflict) {
-                                    if (!options.resolveSortEquationConflict(record.name, row.existingEquations!, record.equations ?? [])) {
-                                        row.error = `Import cancelled: sort '${record.name}' declares fewer equations than the existing sort.`;
+                                    if (!options.resolveSortEquationConflict(canonicalName, row.existingEquations!, row.equations ?? [])) {
+                                        row.error = `Import cancelled: sort '${canonicalName}' declares fewer equations than the existing sort.`;
                                     }
                                 } else if (!uiMode) {
-                                    row.error = `Import cancelled: sort '${record.name}' declares fewer equations than the existing sort.`;
+                                    row.error = `Import cancelled: sort '${canonicalName}' declares fewer equations than the existing sort.`;
                                 }
                             }
                         }
@@ -300,7 +262,7 @@ export function analyseHrxArchive(
                 }
             } else {
                 try {
-                    parseEquationPaths(equations, record.name);
+                    parseEquationPaths(equations, canonicalName);
                 } catch (err) {
                     row.error = (err as Error).message;
                 }
@@ -445,12 +407,14 @@ export function validateHrxPlan(
     availableSorts.add('Equality');
     const skippedNewSorts = new Set<string>();
     for (const row of plan.sorts) {
-        if (row.decision === 'add') {
+        if (row.decision === 'add' || (row.kind === 'existing' && !row.error)) {
             availableSorts.add(row.name);
             if (row.localName) availableSorts.add(row.localName);
         } else if (row.kind === 'new') {
             skippedNewSorts.add(row.name);
             if (row.localName) skippedNewSorts.add(row.localName);
+        } else if (row.kind === 'existing' && row.error) {
+            availableSorts.delete(row.name);
         }
     }
 
@@ -598,7 +562,37 @@ export function applyHrxImportPlan(
     }
 
     // 2. Structures
-    const structuresToApply = plan.structures.filter(s => s.action !== 'keep').map(s => s.structure);
+    const skippedSortNames = new Set(
+        plan.sorts
+            .filter(s => s.kind === 'new' && s.decision === 'skip')
+            .map(s => s.name)
+    );
+    const keptEquationsBySort = new Map<string, string[]>();
+    for (const row of plan.sorts) {
+        if (row.kind === 'existing' && row.keepEquations && row.existingEquations) {
+            keptEquationsBySort.set(row.name, row.existingEquations);
+        }
+    }
+
+    const structuresToApply = plan.structures.filter(s => s.action !== 'keep').map(s => {
+        const raw = s.structure;
+        if (!raw.sorts) return raw;
+        const keptSorts = raw.sorts.filter(sortDecl => {
+            const canonical = `${raw.name}.${sortDecl.name}`;
+            return !skippedSortNames.has(canonical);
+        }).map(sortDecl => {
+            const canonical = `${raw.name}.${sortDecl.name}`;
+            const keptEqs = keptEquationsBySort.get(canonical);
+            if (keptEqs && keptEqs.length > 0) {
+                return { ...sortDecl, equations: keptEqs };
+            }
+            return sortDecl;
+        });
+        return {
+            ...raw,
+            sorts: keptSorts
+        };
+    });
     for (const st of structuresToApply) {
         const action = drawingStore.setStructure(st);
         if (action === 'added') structuresAdded.push(st.name);
@@ -618,49 +612,23 @@ export function applyHrxImportPlan(
         }
     }
 
+    // Do not replace draw functions for existing sorts unless explicitly chosen
+    for (const row of plan.sorts) {
+        if (row.kind === 'existing' && !row.replaceDrawFunctions) {
+            if (row.structureName && row.localName) {
+                sortSources.delete(`${row.structureName}/${row.localName}`);
+            }
+            sortSources.delete(row.name);
+        }
+    }
+
     // Materialize all structures and their sorts
     drawingStore.syncStructureSorts(sortStore);
     materializeStructures(drawingStore.getStructures(), sortStore, { sortSources });
 
-    // Standalone sorts from sorts.json
-    const sortsJson = sections.get('sorts.json');
-    if (sortsJson !== undefined) {
-        const moduleSources = sortStore.getAllModuleSources();
-        const api = buildModuleApi(moduleSources, Array.from(moduleSources.keys()));
-        const standaloneSortRecords = parseSortRecords(sortsJson);
-        const standaloneMap = new Map(standaloneSortRecords.map(r => [r.name, r]));
-        const standaloneNames = new Set(standaloneSortRecords.map(r => r.name));
-        const orderedStandalone = topologicalOrder(standaloneNames, name => {
-            const r = standaloneMap.get(name);
-            return r?.deps ? Object.values(r.deps) : [];
-        });
-
-        for (const name of orderedStandalone) {
-            const row = plan.sorts.find(s => s.name === name);
-            if (!row) continue;
-            const record = standaloneMap.get(name)!;
-            const body = sortSources.get(`sorts/${name}`) ?? sortSources.get(name);
-            if (row.kind === 'new') {
-                if (row.decision !== 'add') continue;
-                sortStore.newSort(
-                    name,
-                    record.deps ?? {},
-                    record.data ?? {},
-                    body === undefined ? () => null : compileDrawFunction(body, api),
-                    undefined,
-                    row.equations
-                );
-                if (body !== undefined) {
-                    sortStore.setSortSource(name, { drawBody: body, requires: parseRequires(body) });
-                }
-            } else {
-                if (!row.keepEquations && row.weakerEquations) {
-                    sortStore.setSortEquations(name, row.equations);
-                }
-                if (row.replaceDrawFunctions && body !== undefined) {
-                    sortStore.setSortSource(name, { drawBody: body, requires: parseRequires(body) });
-                }
-            }
+    for (const row of plan.sorts) {
+        if (row.kind === 'existing' && !row.keepEquations && !row.equationsEqual) {
+            sortStore.setSortEquations(row.name, row.equations);
         }
     }
 

@@ -1,53 +1,38 @@
-<===> sorts.json
+<===> structures.json
 [
   {
-    "name": "Vertex",
-    "data": {
-      "position": "position"
-    },
-    "deps": {},
-    "equations": []
-  },
-  {
-    "name": "Edge",
-    "data": {
-      "width": "number",
-      "bend": {
-        "type": "slider",
-        "min": -500,
-        "max": 500,
-        "default": 0
+    "name": "category",
+    "sorts": [
+      {
+        "name": "Vertex",
+        "data": { "position": "position" },
+        "deps": {},
+        "equations": []
+      },
+      {
+        "name": "Edge",
+        "data": {
+          "width": "number",
+          "bend": { "type": "slider", "min": -500, "max": 500, "default": 0 }
+        },
+        "deps": { "source": "Vertex", "target": "Vertex" },
+        "equations": []
+      },
+      {
+        "name": "isMono",
+        "data": {},
+        "deps": { "arrow": "Edge" },
+        "equations": []
+      },
+      {
+        "name": "EqEdges",
+        "data": {
+          "bend": { "type": "slider", "min": -500, "max": 500, "default": 0 }
+        },
+        "deps": { "source": "Edge", "target": "Edge" },
+        "equations": []
       }
-    },
-    "deps": {
-      "source": "Vertex",
-      "target": "Vertex"
-    },
-    "equations": []
-  },
-  {
-    "name": "isMono",
-    "data": {},
-    "deps": {
-      "arrow": "Edge"
-    },
-    "equations": []
-  },
-  {
-    "name": "EqEdges",
-    "data": {
-      "bend": {
-        "type": "slider",
-        "min": -500,
-        "max": 500,
-        "default": 0
-      }
-    },
-    "deps": {
-      "source": "Edge",
-      "target": "Edge"
-    },
-    "equations": []
+    ]
   }
 ]
 

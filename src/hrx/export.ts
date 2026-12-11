@@ -117,41 +117,6 @@ export function exportHrx(names: string[], sortStore: SortStore, drawingStore: D
         sections.set(`${sName}/drawings.json`, `${JSON.stringify({ drawings: localizedDrawings }, null, 2)}\n`);
     }
 
-    if (exportedStructures.length === 0) {
-        const neededSorts = new Set<string>();
-        for (const entry of selectedDrawings) {
-            for (const art of entry.drawing.getArtefacts()) {
-                if (art.sortName !== 'Equality') neededSorts.add(art.sortName);
-            }
-        }
-        if (neededSorts.size === 0) {
-            for (const s of sortStore.getSortNames()) neededSorts.add(s);
-        }
-        const sortRecords: Array<Record<string, unknown>> = [];
-        for (const sName of sortStore.getSortNames()) {
-            if (!neededSorts.has(sName)) continue;
-            const def = sortStore.getSort(sName);
-            if (def && !def.name.includes('.')) {
-                sortRecords.push({
-                    name: def.name,
-                    data: def.attributes,
-                    deps: def.dependencies,
-                    equations: def.equations.map(eq => eq.raw)
-                });
-                const src = sortStore.getSortSource(sName);
-                if (src) {
-                    sections.set(`sorts/${sName}.js`, `${src.drawBody.replace(/\s+$/, '')}\n`);
-                    for (const req of src.requires) {
-                        moduleRoots.add(req);
-                    }
-                }
-            }
-        }
-        if (sortRecords.length > 0) {
-            sections.set('sorts.json', `${JSON.stringify(sortRecords, null, 2)}\n`);
-        }
-    }
-
     // Collect global modules
     const globalModules = new Map<string, { source: string; requires: string[] }>();
     for (const [k, v] of allModules) {

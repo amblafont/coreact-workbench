@@ -211,14 +211,14 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
         expect(apps.length).toBeGreaterThan(0);
 
         const recorder = new RocqRecorder();
-        recorder.start(main, 'Main', sortStore);
-        const result = applySecondOrderRule(rule, main, apps[0], { hostName: 'Main', ruleName: 'SO' });
+        recorder.start(main, 'category.Main', sortStore);
+        const result = applySecondOrderRule(rule, main, apps[0], { hostName: 'category.Main', ruleName: 'category.SO' });
         for (const derived of result.derivedRules) {
             store.addDrawing(derived.name, derived.drawing, 'category');
         }
         recorder.recordRuleApply(
             rule,
-            'SO',
+            'category.SO',
             apps[0],
             main,
             {
@@ -227,15 +227,15 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
                 derivedNames: result.derivedRules.map(d => d.name),
                 derived: result.derivedRules
             },
-            'Main',
+            'category.Main',
             sortStore
         );
-        recorder.recordProveSuccess(main, null, null, 'Main');
+        recorder.recordProveSuccess(main, null, null, 'category.Main');
         const script = recorder.stop();
 
         const code = exportDrawingsToRocq(store.getAllDrawings(), sortStore) + '\n' + script;
         expect(code).not.toContain('SO_rule_premise1_type');
-        expect(script).toContain('destruct_sigma (@SO_rule');
+        expect(script).toContain('destruct_sigma (@category_SO_rule');
         expect(script).toContain('{');
         compile('equality_premise_holes', code);
     });

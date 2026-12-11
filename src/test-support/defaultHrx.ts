@@ -1,7 +1,7 @@
 import defaultHrx from '../../test-fixtures/hrx/default.hrx?raw';
 import type { DrawingStore, SortStore, StructureDefinition } from '../index.svelte.ts';
 import { parseHrx } from '../hrx/codec';
-import { parseStructureRecords, parseSortRecords, relativeSectionPaths } from '../hrx/parse';
+import { parseStructureRecords, relativeSectionPaths } from '../hrx/parse';
 import { materializeStructures } from '../core/structures';
 import { parseRequires } from '../hrx/moduleRuntime';
 
@@ -11,15 +11,7 @@ function parsedDefault() {
     if (_parsed) return _parsed;
     const sections = parseHrx(defaultHrx).sections;
     const structures = parseStructureRecords(sections.get('structures.json') ?? '[]');
-    // Fallback for plain-sorts archives (not used for default.hrx, but safe).
-    if (structures.length === 0) {
-        const records = parseSortRecords(sections.get('sorts.json') ?? '[]');
-        structures.push({ name: 'category', sorts: records } as StructureDefinition);
-    }
     const sortSources = new Map<string, string>();
-    for (const path of relativeSectionPaths(sections, 'sorts/')) {
-        sortSources.set(`category/${path.slice('sorts/'.length).replace(/\.js$/, '')}`, sections.get(path)!);
-    }
     for (const structure of structures) {
         for (const path of relativeSectionPaths(sections, `${structure.name}/`)) {
             if (path.startsWith(`${structure.name}/modules/`) || path.startsWith(`${structure.name}/drawings.json`)) continue;

@@ -1,17 +1,6 @@
-import type { AttributeType } from '../core/sorts';
 import type { StructureDefinition } from '../core/structures';
 import { normalizeStructureDefinition } from '../core/structures';
 import type { SavedDrawing } from '../core/drawingStore';
-
-export interface HrxSortRecord {
-    name: string;
-    copyOf?: string;
-    structureName: string;
-    localName: string;
-    data?: Record<string, AttributeType>;
-    deps?: Record<string, string>;
-    equations?: string[];
-}
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
     return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -128,42 +117,6 @@ export function parseStructureRecords(text: string): StructureDefinition[] {
     });
 }
 
-export function parseSortRecords(text: string): HrxSortRecord[] {
-    const parsed = parseJsonSection(text, 'sorts.json');
-    if (!Array.isArray(parsed)) {
-        throw new Error('Consistency Check Failed: HRX section sorts.json must contain an array.');
-    }
-    return parsed.map((item, index) => {
-        if (!isRecord(item) || typeof item.name !== 'string' || !item.name.trim()) {
-            throw new Error(`Consistency Check Failed: Invalid sort record at index ${index} in sorts.json.`);
-        }
-        const name = item.name.trim();
-        if ('copyOf' in item) {
-            throw new Error(`Consistency Check Failed: Sort '${name}' uses obsolete 'copyOf'; use structure substructures instead.`);
-        }
-        const data = item.data === undefined ? {} : item.data;
-        if (!isRecord(data) || !isRecord(item.deps)) {
-            throw new Error(`Consistency Check Failed: Sort '${name}' must have an object 'deps' field and, if present, an object 'data' field.`);
-        }
-        for (const [depKey, depSort] of Object.entries(item.deps)) {
-            if (typeof depSort !== 'string') {
-                throw new Error(`Consistency Check Failed: Dependency '${depKey}' of sort '${name}' must name a sort.`);
-            }
-        }
-        const equations = item.equations ?? [];
-        if (!Array.isArray(equations) || equations.some(equation => typeof equation !== 'string')) {
-            throw new Error(`Consistency Check Failed: Field 'equations' of sort '${name}' must be an array of strings.`);
-        }
-        return {
-            name,
-            structureName: '',
-            localName: name,
-            data: data as Record<string, AttributeType>,
-            deps: item.deps as Record<string, string>,
-            equations: equations as string[]
-        };
-    });
-}
 
 export function importedDrawingList(payload: unknown): unknown[] {
     return isRecord(payload) && Array.isArray(payload.drawings) ? payload.drawings : [payload];

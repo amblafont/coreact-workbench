@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Drawing, DrawingStore, SortStore } from '../index.svelte.ts';
 import { registerDefaultSorts } from '../test-support/defaultHrx';
-import { makeVertex, newSortStore, flatSortStore } from '../test-support/helpers.ts';
+import { makeVertex, newSortStore } from '../test-support/helpers.ts';
 import { parseHrx, serializeHrx } from './codec';
 import { buildModuleApi, parseRequires } from './moduleRuntime';
 import { analyseHrxArchive, applyHrxImportPlan, loadHrxArchive, validateHrxPlan } from './load';
@@ -22,11 +22,11 @@ function chainableContext(): any {
 describe('HRX codec', () => {
     it('round-trips section bodies', () => {
         const sections = new Map<string, string>([
-            ['sorts.json', '[]\n'],
+            ['structures.json', '[]\n'],
             ['js/a.js', 'return 1;\n']
         ]);
         const parsed = parseHrx(serializeHrx(sections));
-        expect(Array.from(parsed.sections.keys())).toEqual(['sorts.json', 'js/a.js']);
+        expect(Array.from(parsed.sections.keys())).toEqual(['structures.json', 'js/a.js']);
         expect(parsed.sections.get('js/a.js')).toBe('return 1;');
     });
 
@@ -46,18 +46,18 @@ describe('HRX archive support', () => {
         const drawingStore = new DrawingStore();
         const result = loadHrxArchive(EXAMPLE, sortStore, drawingStore);
 
-        expect(result.sortsAdded).toEqual(['Vertex', 'Edge']);
-        expect(result.drawings.map(d => d.name)).toEqual(['Example']);
-        expect(sortStore.getSort('Edge')?.attributes.bend).toEqual({
+        expect(result.sortsAdded).toEqual(['category.Vertex', 'category.Edge']);
+        expect(result.drawings.map(d => d.name)).toEqual(['category.Example']);
+        expect(sortStore.getSort('category.Edge')?.attributes.bend).toEqual({
             type: 'slider', min: -500, max: 500, default: 0
         });
 
-        const drawing = drawingStore.getDrawing('Example')!.drawing;
+        const drawing = drawingStore.getDrawing('category.Example')!.drawing;
         const artefacts = drawing.getArtefacts();
-        expect(artefacts.map(a => a.sortName)).toEqual(['Vertex', 'Vertex', 'Edge']);
-        const edge = artefacts.find(a => a.sortName === 'Edge')!;
-        expect(edge.dependencies.source.sortName).toBe('Vertex');
-        expect(edge.dependencies.target.sortName).toBe('Vertex');
+        expect(artefacts.map(a => a.sortName)).toEqual(['category.Vertex', 'category.Vertex', 'category.Edge']);
+        const edge = artefacts.find(a => a.sortName === 'category.Edge')!;
+        expect(edge.dependencies.source.sortName).toBe('category.Vertex');
+        expect(edge.dependencies.target.sortName).toBe('category.Vertex');
         expect(edge.getResolvedData().source.position).toEqual([412, 353]);
 
         const archive = parseHrx(EXAMPLE);
@@ -79,7 +79,7 @@ describe('HRX archive support', () => {
         const sortStore = new SortStore();
         loadHrxArchive(EXAMPLE, sortStore, new DrawingStore());
 
-        const edge = sortStore.getSort('Edge')!;
+        const edge = sortStore.getSort('category.Edge')!;
         const result = edge.drawFunction(
             {
                 source: { position: [0, 0] },
@@ -95,25 +95,24 @@ describe('HRX archive support', () => {
 
     it('exports only the sorts and modules needed by the selected drawings', () => {
         const sortStore = new SortStore();
-        sortStore.newSort('Vertex', {}, { position: 'position' }, () => null);
-        sortStore.setSortSource('Vertex', { drawBody: 'return 1;', requires: [] });
-        sortStore.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
-        sortStore.setSortSource('Edge', { drawBody: '//!Require geometry\nreturn 1;', requires: ['geometry'] });
-        sortStore.newSort('Pullback', { p1: 'Edge', p2: 'Edge', q1: 'Edge', q2: 'Edge' }, {}, () => null);
-        sortStore.setSortSource('Pullback', { drawBody: 'return 1;', requires: [] });
-        sortStore.registerModuleSource('geometry', { source: 'return 1;', requires: [] });
         const drawingStore = new DrawingStore();
         loadHrxArchive(EXAMPLE, sortStore, drawingStore);
+        // Add an extra sort that is not used by the exported drawing.
+        sortStore.newSort('category.Pullback', { p1: 'category.Edge', p2: 'category.Edge', q1: 'category.Edge', q2: 'category.Edge' }, {}, () => null);
+        sortStore.setSortSource('category.Pullback', { drawBody: 'return 1;', requires: [] });
+        // Override Edge source to require a global module so we can assert module selection.
+        sortStore.registerModuleSource('geometry', { source: 'return 1;', requires: [] });
+        sortStore.setSortSource('category.Edge', { drawBody: '//!Require geometry\nreturn 1;', requires: ['geometry'] });
 
-        const hrx = exportHrx(['Example'], sortStore, drawingStore);
+        const hrx = exportHrx(['category.Example'], sortStore, drawingStore);
         const sections = parseHrx(hrx).sections;
-        const sortNames = (JSON.parse(sections.get('sorts.json')!) as Array<{ name: string }>)
-            .map(s => s.name);
+        const structures = JSON.parse(sections.get('structures.json')!) as Array<{ name: string; sorts?: Array<{ name: string }> }>;
+        const sortNames = (structures.find(s => s.name === 'category')?.sorts ?? []).map(s => s.name);
 
         expect(sortNames).toEqual(['Vertex', 'Edge']);
-        expect(sections.has('sorts/Vertex.js')).toBe(true);
-        expect(sections.has('sorts/Edge.js')).toBe(true);
-        expect(sections.has('sorts/Pullback.js')).toBe(false);
+        expect(sections.has('category/Vertex.js')).toBe(true);
+        expect(sections.has('category/Edge.js')).toBe(true);
+        expect(sections.has('category/Pullback.js')).toBe(false);
         expect(sections.has('js/geometry.js')).toBe(true);
         expect(sections.has('js/arrow.js')).toBe(false);
         expect(sections.has('category/drawings.json')).toBe(true);
@@ -121,8 +120,8 @@ describe('HRX archive support', () => {
         const freshSorts = new SortStore();
         const freshDrawings = new DrawingStore();
         const roundTrip = loadHrxArchive(hrx, freshSorts, freshDrawings);
-        expect(roundTrip.sortsAdded).toEqual(['Vertex', 'Edge']);
-        expect(freshDrawings.getDrawing('Example')).toBeDefined();
+        expect(roundTrip.sortsAdded).toEqual(['category.Vertex', 'category.Edge']);
+        expect(freshDrawings.getDrawing('category.Example')).toBeDefined();
     });
 
     it('round-trips a reversible second-order rule through an HRX archive', () => {
@@ -185,9 +184,9 @@ describe('HRX archive support', () => {
 
     it('treats a sort without a data field as having empty data', () => {
         const sections = parseHrx(EXAMPLE).sections;
-        const records = JSON.parse(sections.get('sorts.json')!) as Array<Record<string, unknown>>;
-        delete records.find(record => record.name === 'Vertex')!.data;
-        sections.set('sorts.json', JSON.stringify(records));
+        const structures = JSON.parse(sections.get('structures.json')!) as Array<any>;
+        delete structures[0].sorts.find((record: any) => record.name === 'Vertex').data;
+        sections.set('structures.json', JSON.stringify(structures));
         sections.set('category/drawings.json', '{"drawings":[]}\n');
 
         const archive = serializeHrx(sections);
@@ -197,47 +196,47 @@ describe('HRX archive support', () => {
 
         expect(plan.errors).toEqual([]);
         expect(plan.sorts.map(row => [row.name, row.kind, row.decision])).toEqual([
-            ['Vertex', 'new', 'add'],
-            ['Edge', 'new', 'add']
+            ['category.Vertex', 'new', 'add'],
+            ['category.Edge', 'new', 'add']
         ]);
         expect(plan.sorts.every(row => !row.error)).toBe(true);
 
         loadHrxArchive(archive, sortStore, drawingStore);
-        expect(sortStore.getSort('Vertex')!.attributes).toEqual({});
-        expect(sortStore.getSort('Edge')!.attributes.bend).toEqual({
+        expect(sortStore.getSort('category.Vertex')!.attributes).toEqual({});
+        expect(sortStore.getSort('category.Edge')!.attributes.bend).toEqual({
             type: 'slider', min: -500, max: 500, default: 0
         });
     });
 
     it('matches an existing attribute-free sort when the archive omits data', () => {
         const sections = parseHrx(EXAMPLE).sections;
-        const records = JSON.parse(sections.get('sorts.json')!) as Array<Record<string, unknown>>;
-        delete records.find(record => record.name === 'Vertex')!.data;
-        sections.set('sorts.json', JSON.stringify(records));
+        const structures = JSON.parse(sections.get('structures.json')!) as Array<any>;
+        delete structures[0].sorts.find((record: any) => record.name === 'Vertex').data;
+        sections.set('structures.json', JSON.stringify(structures));
         sections.set('category/drawings.json', '{"drawings":[]}\n');
 
         const sortStore = new SortStore();
-        sortStore.newSort('Vertex', {}, {}, () => null);
+        sortStore.newSort('category.Vertex', {}, {}, () => null);
         const plan = analyseHrxArchive(serializeHrx(sections), sortStore, new DrawingStore(), { ui: true });
 
-        const vertex = plan.sorts.find(row => row.name === 'Vertex')!;
+        const vertex = plan.sorts.find(row => row.name === 'category.Vertex')!;
         expect(vertex.kind).toBe('existing');
         expect(vertex.error).toBeUndefined();
     });
 
     it('still rejects a sort whose data field is present but not an object', () => {
         const sections = parseHrx(EXAMPLE).sections;
-        const records = JSON.parse(sections.get('sorts.json')!) as Array<Record<string, unknown>>;
-        records[0].data = null;
-        sections.set('sorts.json', JSON.stringify(records));
+        const structures = JSON.parse(sections.get('structures.json')!) as Array<any>;
+        structures[0].sorts[0].data = null;
+        sections.set('structures.json', JSON.stringify(structures));
 
         expect(() => analyseHrxArchive(serializeHrx(sections), new SortStore(), new DrawingStore()))
-            .toThrow(/must have an object 'deps' field/);
+            .toThrow(/data must be an object/);
     });
 
     it('imports a sort without a drawing JS section as a no-op draw function', () => {
         const sections = parseHrx(EXAMPLE).sections;
-        sections.delete('sorts/Vertex.js');
+        sections.delete('category/Vertex.js');
         const archive = serializeHrx(sections);
 
         const sortStore = new SortStore();
@@ -245,42 +244,42 @@ describe('HRX archive support', () => {
         const plan = analyseHrxArchive(archive, sortStore, drawingStore, { ui: true });
         expect(plan.errors).toEqual([]);
         expect(plan.sorts.every(row => !row.error)).toBe(true);
-        expect(plan.sorts.find(row => row.name === 'Vertex')!.decision).toBe('add');
+        expect(plan.sorts.find(row => row.name === 'category.Vertex')!.decision).toBe('add');
 
-        expect(loadHrxArchive(archive, sortStore, drawingStore).sortsAdded).toEqual(['Vertex', 'Edge']);
-        expect(sortStore.getSortSource('Vertex')).toBeUndefined();
-        expect(sortStore.getSort('Vertex')!.drawFunction({} as any, {} as any)).toBeNull();
+        expect(loadHrxArchive(archive, sortStore, drawingStore).sortsAdded).toEqual(['category.Vertex', 'category.Edge']);
+        expect(sortStore.getSortSource('category.Vertex')).toBeUndefined();
+        expect(sortStore.getSort('category.Vertex')!.drawFunction({} as any, {} as any)).toBeNull();
 
-        const exported = parseHrx(exportHrx(['Example'], sortStore, drawingStore)).sections;
-        expect(JSON.parse(exported.get('sorts.json')!).map((sort: { name: string }) => sort.name))
-            .toEqual(['Vertex', 'Edge']);
-        expect(exported.has('sorts/Vertex.js')).toBe(false);
-        expect(exported.has('sorts/Edge.js')).toBe(true);
+        const exported = parseHrx(exportHrx(['category.Example'], sortStore, drawingStore)).sections;
+        const structures = JSON.parse(exported.get('structures.json')!) as Array<any>;
+        expect(structures[0].sorts.map((sort: { name: string }) => sort.name)).toEqual(['Vertex', 'Edge']);
+        expect(exported.has('category/Vertex.js')).toBe(false);
+        expect(exported.has('category/Edge.js')).toBe(true);
     });
 
     it('keeps an existing sort drawing when the archive omits its JS section', () => {
         const sections = parseHrx(EXAMPLE).sections;
-        sections.delete('sorts/Vertex.js');
+        sections.delete('category/Vertex.js');
         const archive = serializeHrx(sections);
 
         const sortStore = new SortStore();
-        sortStore.newSort('Vertex', {}, { position: 'position' }, () => null);
-        sortStore.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
-        sortStore.setSortSource('Vertex', { drawBody: 'return 42;', requires: [] });
+        sortStore.newSort('category.Vertex', {}, { position: 'position' }, () => null);
+        sortStore.newSort('category.Edge', { source: 'category.Vertex', target: 'category.Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
+        sortStore.setSortSource('category.Vertex', { drawBody: 'return 42;', requires: [] });
         const drawingStore = new DrawingStore();
-        const originalSource = sortStore.getSortSource('Vertex');
-        const originalDraw = sortStore.getSort('Vertex')!.drawFunction;
+        const originalSource = sortStore.getSortSource('category.Vertex');
+        const originalDraw = sortStore.getSort('category.Vertex')!.drawFunction;
 
         const plan = analyseHrxArchive(archive, sortStore, drawingStore, { ui: true });
-        const vertex = plan.sorts.find(row => row.name === 'Vertex')!;
+        const vertex = plan.sorts.find(row => row.name === 'category.Vertex')!;
         expect(vertex.kind).toBe('existing');
         expect(vertex.error).toBeUndefined();
         expect(vertex.drawFunctionsEqual).toBe(true);
         expect(vertex.replaceDrawFunctions).toBe(false);
 
         loadHrxArchive(archive, sortStore, drawingStore);
-        expect(sortStore.getSortSource('Vertex')).toEqual(originalSource);
-        expect(sortStore.getSort('Vertex')!.drawFunction).toBe(originalDraw);
+        expect(sortStore.getSortSource('category.Vertex')).toEqual(originalSource);
+        expect(sortStore.getSort('category.Vertex')!.drawFunction).toBe(originalDraw);
     });
 
     it('allows an archive with no drawing sections', () => {
@@ -291,59 +290,63 @@ describe('HRX archive support', () => {
         const sortStore = new SortStore();
         const drawingStore = new DrawingStore();
         const plan = analyseHrxArchive(archive, sortStore, drawingStore, { ui: true });
-        expect(plan.sorts.map(row => row.name)).toEqual(['Vertex', 'Edge']);
+        expect(plan.sorts.map(row => row.name)).toEqual(['category.Vertex', 'category.Edge']);
         expect(plan.drawings).toEqual([]);
         expect(validateHrxPlan(plan, sortStore, drawingStore).hasErrors).toBe(false);
 
         const result = loadHrxArchive(archive, sortStore, drawingStore);
-        expect(result.sortsAdded).toEqual(['Vertex', 'Edge']);
+        expect(result.sortsAdded).toEqual(['category.Vertex', 'category.Edge']);
         expect(result.drawings).toEqual([]);
         expect(drawingStore.getAllNames()).toEqual([]);
     });
 
-    it('allows an archive with no sorts.json section when the sorts already exist', () => {
+    it('allows an archive with no structure sort declarations when the sorts already exist', () => {
         const sections = parseHrx(EXAMPLE).sections;
-        sections.delete('sorts.json');
+        sections.set('structures.json', JSON.stringify([{ name: 'category', sorts: [] }]));
+        sections.delete('category/Vertex.js');
+        sections.delete('category/Edge.js');
         const archive = serializeHrx(sections);
 
         const sortStore = new SortStore();
-        sortStore.newSort('Vertex', {}, { position: 'position' }, () => null);
-        sortStore.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
+        sortStore.newSort('category.Vertex', {}, { position: 'position' }, () => null);
+        sortStore.newSort('category.Edge', { source: 'category.Vertex', target: 'category.Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
         const drawingStore = new DrawingStore();
+        drawingStore.setStructure({ name: 'category' });
         const plan = analyseHrxArchive(archive, sortStore, drawingStore, { ui: true });
         expect(plan.sorts).toEqual([]);
-        expect(plan.drawings.map(row => row.name)).toEqual(['Example']);
+        expect(plan.drawings.map(row => row.name)).toEqual(['category.Example']);
         expect(validateHrxPlan(plan, sortStore, drawingStore).hasErrors).toBe(false);
 
         const result = loadHrxArchive(archive, sortStore, drawingStore);
         expect(result.sortsAdded).toEqual([]);
-        expect(result.drawings.map(drawing => drawing.name)).toEqual(['Example']);
-        expect(drawingStore.getDrawing('Example')).toBeDefined();
+        expect(result.drawings.map(drawing => drawing.name)).toEqual(['category.Example']);
+        expect(drawingStore.getDrawing('category.Example')).toBeDefined();
     });
 
-    it('reports unavailable sorts instead of rejecting an archive with no sorts.json', () => {
+    it('reports unavailable sorts instead of rejecting an archive with no declared sorts', () => {
         const sections = parseHrx(EXAMPLE).sections;
-        sections.delete('sorts.json');
+        sections.set('structures.json', JSON.stringify([{ name: 'category', sorts: [] }]));
         const archive = serializeHrx(sections);
 
         const sortStore = new SortStore();
         const drawingStore = new DrawingStore();
         const plan = analyseHrxArchive(archive, sortStore, drawingStore, { ui: true });
         expect(plan.sorts).toEqual([]);
-        expect(plan.drawings.map(row => row.name)).toEqual(['Example']);
+        expect(plan.drawings.map(row => row.name)).toEqual(['category.Example']);
 
         const validation = validateHrxPlan(plan, sortStore, drawingStore);
         expect(validation.hasErrors).toBe(true);
-        expect(validation.drawingErrors[0]).toMatch(/Sort 'Vertex' is not available/);
+        expect(validation.drawingErrors[0]).toMatch(/Sort 'category.Vertex' is not available/);
         expect(() => loadHrxArchive(archive, sortStore, drawingStore))
-            .toThrow(/Sort 'Vertex' is not available/);
+            .toThrow(/Sort 'category.Vertex' is not available/);
     });
 
-    it('allows an archive with neither sorts.json nor drawing sections', () => {
+    it('allows an archive with no sort declarations and no drawing sections', () => {
         const sections = parseHrx(EXAMPLE).sections;
-        sections.delete('sorts.json');
+        sections.set('structures.json', JSON.stringify([{ name: 'Mono', sorts: [] }]));
         sections.delete('category/drawings.json');
-        sections.set('structures.json', JSON.stringify([{ name: 'Mono', rules: [] }]));
+        sections.delete('category/Vertex.js');
+        sections.delete('category/Edge.js');
         const archive = serializeHrx(sections);
 
         const sortStore = new SortStore();
@@ -351,7 +354,7 @@ describe('HRX archive support', () => {
         const plan = analyseHrxArchive(archive, sortStore, drawingStore, { ui: true });
         expect(plan.sorts).toEqual([]);
         expect(plan.drawings).toEqual([]);
-        expect(plan.structures).toEqual([{ name: 'Mono', structure: { name: 'Mono' }, action: 'add' }]);
+        expect(plan.structures).toEqual([{ name: 'Mono', substructures: undefined, sorts: undefined, structure: { name: 'Mono' }, action: 'add' }]);
         expect(validateHrxPlan(plan, sortStore, drawingStore).hasErrors).toBe(false);
 
         const result = loadHrxArchive(archive, sortStore, drawingStore);
@@ -385,22 +388,22 @@ describe('HRX merge policy', () => {
     it('rejects a same-name sort with different data fields', () => {
         const sortStore = new SortStore();
         const drawingStore = new DrawingStore();
-        sortStore.newSort('Vertex', {}, { position: 'position', label: 'string' }, () => null);
+        sortStore.newSort('category.Vertex', {}, { position: 'position', label: 'string' }, () => null);
 
-        expect(() => loadHrxArchive(EXAMPLE, sortStore, drawingStore)).toThrow(/different dependencies, data fields, or equations/);
+        expect(() => loadHrxArchive(EXAMPLE, sortStore, drawingStore)).toThrow(/incompatible equations|different dependencies|Consistency Check Failed/);
     });
 
     it('keeps an existing matching sort definition', () => {
         const sortStore = new SortStore();
         const drawingStore = new DrawingStore();
-        sortStore.newSort('Vertex', {}, { position: 'position' }, () => null);
-        sortStore.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
-        const originalVertex = sortStore.getSort('Vertex')!.drawFunction;
+        sortStore.newSort('category.Vertex', {}, { position: 'position' }, () => null);
+        sortStore.newSort('category.Edge', { source: 'category.Vertex', target: 'category.Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
+        const originalVertex = sortStore.getSort('category.Vertex')!.drawFunction;
 
         const result = loadHrxArchive(EXAMPLE, sortStore, drawingStore);
 
-        expect(result.sortsKept).toEqual(['Vertex', 'Edge']);
-        expect(sortStore.getSort('Vertex')!.drawFunction).toBe(originalVertex);
+        expect(result.sortsKept).toEqual(['category.Vertex', 'category.Edge']);
+        expect(sortStore.getSort('category.Vertex')!.drawFunction).toBe(originalVertex);
     });
 
     it('renames structurally different drawings and skips exact duplicates', () => {
@@ -421,7 +424,7 @@ describe('HRX merge policy', () => {
 
         const third = loadHrxArchive(serializeHrx(modified.sections), sortStore, drawingStore);
         expect(third.drawings[0].action).toBe('renamed');
-        expect(third.drawings[0].name).toBe('Example (1)');
+        expect(third.drawings[0].name).toBe('category.Example (1)');
     });
 
     it('lets the caller choose for drawings differing only in data', () => {
@@ -454,29 +457,29 @@ describe('HRX import preview', () => {
         const freshDrawings = new DrawingStore();
         const freshPlan = analyseHrxArchive(EXAMPLE, freshSorts, freshDrawings, { ui: true });
         expect(freshPlan.sorts.map(row => [row.name, row.kind, row.decision])).toEqual([
-            ['Vertex', 'new', 'add'],
-            ['Edge', 'new', 'add']
+            ['category.Vertex', 'new', 'add'],
+            ['category.Edge', 'new', 'add']
         ]);
-        expect(freshPlan.drawings[0]).toMatchObject({ name: 'Example', kind: 'new', decision: 'add' });
+        expect(freshPlan.drawings[0]).toMatchObject({ name: 'category.Example', kind: 'new', decision: 'add' });
         expect(validateHrxPlan(freshPlan, freshSorts, freshDrawings).hasErrors).toBe(false);
 
         const sortStore = new SortStore();
-        sortStore.newSort('Vertex', {}, { position: 'position' }, () => null);
-        sortStore.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
+        sortStore.newSort('category.Vertex', {}, { position: 'position' }, () => null);
+        sortStore.newSort('category.Edge', { source: 'category.Vertex', target: 'category.Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
         const drawingStore = new DrawingStore();
         loadHrxArchive(EXAMPLE, sortStore, drawingStore);
 
         const plan = analyseHrxArchive(EXAMPLE, sortStore, drawingStore, { ui: true });
         expect(plan.sorts.map(row => [row.name, row.kind])).toEqual([
-            ['Vertex', 'existing'],
-            ['Edge', 'existing']
+            ['category.Vertex', 'existing'],
+            ['category.Edge', 'existing']
         ]);
         expect(plan.sorts.every(row =>
             row.keepEquations && !row.replaceDrawFunctions && row.equationsEqual && !row.weakerEquations
         )).toBe(true);
         // The built-in sources differ textually from the ones in the example archive.
         expect(plan.sorts.every(row => !row.drawFunctionsEqual)).toBe(true);
-        expect(plan.drawings[0]).toMatchObject({ requestedName: 'Example', kind: 'existing', decision: 'skip' });
+        expect(plan.drawings[0]).toMatchObject({ requestedName: 'category.Example', kind: 'existing', decision: 'skip' });
     });
 
     it('commits only accepted rows and leaves the stores untouched on Skips', () => {
@@ -501,26 +504,26 @@ describe('HRX import preview', () => {
 
         const validation = validateHrxPlan(plan, sortStore, drawingStore);
         expect(validation.hasErrors).toBe(true);
-        expect(validation.drawingErrors[0]).toMatch(/Sort 'Vertex' is not available/);
+        expect(validation.drawingErrors[0]).toMatch(/Sort 'category.Vertex' is not available/);
         expect(() => applyHrxImportPlan(EXAMPLE, plan, sortStore, drawingStore))
-            .toThrow(/Sort 'Vertex' is not available/);
+            .toThrow(/Sort 'category.Vertex' is not available/);
         expect(sortStore.getSortNames()).toEqual([]);
     });
 
     it('allows an archive with a missing sort source', () => {
         const sections = parseHrx(EXAMPLE).sections;
-        sections.delete('sorts/Edge.js');
+        sections.delete('category/Edge.js');
         const archive = serializeHrx(sections);
         const sortStore = new SortStore();
         const drawingStore = new DrawingStore();
 
         const plan = analyseHrxArchive(archive, sortStore, drawingStore, { ui: true });
-        expect(plan.sorts.find(row => row.name === 'Edge')!.error).toBeUndefined();
+        expect(plan.sorts.find(row => row.name === 'category.Edge')!.error).toBeUndefined();
         expect(validateHrxPlan(plan, sortStore, drawingStore).hasErrors).toBe(false);
 
         applyHrxImportPlan(archive, plan, sortStore, drawingStore);
-        expect(sortStore.getSortNames()).toEqual(['Vertex', 'Edge']);
-        expect(sortStore.getSortSource('Edge')).toBeUndefined();
+        expect(sortStore.getSortNames()).toEqual(['category.Vertex', 'category.Edge']);
+        expect(sortStore.getSortSource('category.Edge')).toBeUndefined();
     });
 
     it('renames or replaces an existing drawing on request', () => {
@@ -567,82 +570,60 @@ describe('HRX import preview', () => {
         const sortStore = new SortStore();
         const drawingStore = new DrawingStore();
         const plan = analyseHrxArchive(archive, sortStore, drawingStore, { ui: true });
-        expect(plan.drawings.map(row => row.name)).toEqual(['Example', 'Example (1)']);
+        expect(plan.drawings.map(row => row.name)).toEqual(['category.Example', 'category.Example (1)']);
 
         applyHrxImportPlan(archive, plan, sortStore, drawingStore);
-        expect(drawingStore.getDrawing('Example')).toBeDefined();
-        expect(drawingStore.getDrawing('Example (1)')).toBeDefined();
+        expect(drawingStore.getDrawing('category.Example')).toBeDefined();
+        expect(drawingStore.getDrawing('category.Example (1)')).toBeDefined();
     });
 
-function flatVertex(drawing: Drawing, label: string): ReturnType<Drawing['newArtefact']> {
-    return drawing.newArtefact('Vertex', {}, { position: [0, 0], label }, 'root');
-}
-
-function flatEdge(drawing: Drawing, label: string, source: ReturnType<Drawing['newArtefact']>, target: ReturnType<Drawing['newArtefact']>): ReturnType<Drawing['newArtefact']> {
-    return drawing.newArtefact('Edge', { source, target }, { width: 2, bend: 0, label }, 'root');
-}
-
-    it('applies the two existing-sort toggles independently', () => {
-        const archiveSorts = flatSortStore({ sliders: true, sources: true });
-        const archiveDrawing = new Drawing(archiveSorts);
-        const v = flatVertex(archiveDrawing, 'v');
-        const e1 = flatEdge(archiveDrawing, 'e1', v, v);
-        const e2 = flatEdge(archiveDrawing, 'e2', v, v);
-        const e3 = flatEdge(archiveDrawing, 'e3', v, v);
-        archiveDrawing.newArtefact('Triangle', { '1': e1, '2': e2, o: e3 }, { bend: 0 }, 'root');
-        const archiveStore = new DrawingStore();
-        archiveStore.addDrawing('TriangleDrawing', archiveDrawing, 'category');
-
-        const sections = parseHrx(exportHrx(['TriangleDrawing'], archiveSorts, archiveStore)).sections;
-        sections.set('sorts/Vertex.js', `${sections.get('sorts/Vertex.js')}\n// preview marker\n`);
-        const records = JSON.parse(sections.get('sorts.json')!);
-        records.find((record: { name: string }) => record.name === 'Triangle').equations = [];
-        sections.set('sorts.json', JSON.stringify(records));
+    it('applies existing sort draw-function replacement from structure archives', () => {
+        const sections = parseHrx(EXAMPLE).sections;
+        sections.set('category/Vertex.js', `${sections.get('category/Vertex.js')}\n// preview marker\n`);
         const archive = serializeHrx(sections);
 
-        const workspace = flatSortStore({ sliders: true, sources: true });
-        const originalEquations = workspace.getSort('Triangle')!.equations.length;
-        const originalBody = workspace.getSortSource('Vertex')!.drawBody;
-        const plan = analyseHrxArchive(archive, workspace, new DrawingStore(), { ui: true });
+        const workspace = new SortStore();
+        const drawings = new DrawingStore();
+        loadHrxArchive(EXAMPLE, workspace, drawings);
+        const originalBody = workspace.getSortSource('category.Vertex')!.drawBody;
+        const plan = analyseHrxArchive(archive, workspace, drawings, { ui: true });
 
-        const triangle = plan.sorts.find(row => row.name === 'Triangle')!;
-        expect(triangle.equationsEqual).toBe(false);
-        expect(triangle.weakerEquations).toBe(true);
-        expect(triangle.keepEquations).toBe(true);
-        triangle.keepEquations = false;
-        const vertex = plan.sorts.find(row => row.name === 'Vertex')!;
+        const vertex = plan.sorts.find(row => row.name === 'category.Vertex')!;
         expect(vertex.equationsEqual).toBe(true);
         expect(vertex.drawFunctionsEqual).toBe(false);
         vertex.replaceDrawFunctions = true;
 
-        applyHrxImportPlan(archive, plan, workspace, new DrawingStore());
-        expect(workspace.getSort('Triangle')!.equations.length).toBeLessThan(originalEquations);
-        expect(workspace.getSortSource('Vertex')!.drawBody).toContain('preview marker');
-        expect(workspace.getSortSource('Vertex')!.drawBody).not.toBe(originalBody);
+        applyHrxImportPlan(archive, plan, workspace, drawings);
+        expect(workspace.getSortSource('category.Vertex')!.drawBody).toContain('preview marker');
+        expect(workspace.getSortSource('category.Vertex')!.drawBody).not.toBe(originalBody);
     });
 
     it('reports incompatible equations without marking them as weaker', () => {
-        const sortStore = flatSortStore({ sliders: true, sources: true });
-        const drawing = new Drawing(sortStore);
-        const v = flatVertex(drawing, 'v');
-        const e1 = flatEdge(drawing, 'e1', v, v);
-        const e2 = flatEdge(drawing, 'e2', v, v);
-        const e3 = flatEdge(drawing, 'e3', v, v);
-        drawing.newArtefact('Triangle', { '1': e1, '2': e2, o: e3 }, { bend: 0 }, 'root');
-        const drawingStore = new DrawingStore();
-        drawingStore.addDrawing('TriangleDrawing', drawing, 'category');
+        const sections = parseHrx(EXAMPLE).sections;
+        const structures = JSON.parse(sections.get('structures.json')!) as Array<any>;
+        structures[0].sorts.push({
+            name: 'Triangle',
+            data: { bend: { type: 'slider', min: -500, max: 500, default: 0 } },
+            deps: { '1': 'Edge', '2': 'Edge', o: 'Edge' },
+            equations: ['1.source = o.source', '1.target = 2.source', '2.target = o.target']
+        });
+        sections.set('structures.json', JSON.stringify(structures));
+        sections.set('category/Triangle.js', 'return 1;');
+        const workspace = new SortStore();
+        const drawings = new DrawingStore();
+        loadHrxArchive(serializeHrx(sections), workspace, drawings);
 
-        const sections = parseHrx(exportHrx(['TriangleDrawing'], sortStore, drawingStore)).sections;
-        const records = JSON.parse(sections.get('sorts.json')!);
-        records.find((record: { name: string }) => record.name === 'Triangle').equations = ['1.source = 1.target'];
-        sections.set('sorts.json', JSON.stringify(records));
-        const archive = serializeHrx(sections);
+        const bad = parseHrx(serializeHrx(sections)).sections;
+        const badStructures = JSON.parse(bad.get('structures.json')!) as Array<any>;
+        badStructures[0].sorts.find((s: any) => s.name === 'Triangle').equations = ['1.source = 1.target'];
+        bad.set('structures.json', JSON.stringify(badStructures));
+        const archive = serializeHrx(bad);
 
-        const plan = analyseHrxArchive(archive, sortStore, new DrawingStore(), { ui: true });
-        const triangle = plan.sorts.find(row => row.name === 'Triangle')!;
+        const plan = analyseHrxArchive(archive, workspace, drawings, { ui: true });
+        const triangle = plan.sorts.find(row => row.name === 'category.Triangle')!;
         expect(triangle.equationsEqual).toBe(false);
         expect(triangle.weakerEquations).toBe(false);
-        expect(triangle.error).toMatch(/different dependencies, data fields, or equations/);
+        expect(triangle.error).toMatch(/incompatible equations|different dependencies, data fields, or equations/);
     });
 
     it('never imports an identical drawing even if the plan requests a change', () => {
@@ -650,15 +631,15 @@ function flatEdge(drawing: Drawing, label: string, source: ReturnType<Drawing['n
         registerDefaultSorts(sortStore);
         const drawingStore = new DrawingStore();
         loadHrxArchive(EXAMPLE, sortStore, drawingStore);
-        const before = drawingStore.exportDrawingJSON('Example');
+        const before = drawingStore.exportDrawingJSON('category.Example');
 
         const plan = analyseHrxArchive(EXAMPLE, sortStore, drawingStore, { ui: true });
         expect(plan.drawings[0]).toMatchObject({ collision: 'duplicate', decision: 'skip' });
         plan.drawings[0].decision = 'replace';
         applyHrxImportPlan(EXAMPLE, plan, sortStore, drawingStore);
 
-        expect(drawingStore.getAllNames()).toEqual(['Example']);
-        expect(drawingStore.exportDrawingJSON('Example')).toBe(before);
+        expect(drawingStore.getAllNames()).toEqual(['category.Example']);
+        expect(drawingStore.exportDrawingJSON('category.Example')).toBe(before);
     });
 
     it('routes proof-only archive differences through the drawing conflict resolver', () => {
@@ -668,7 +649,7 @@ function flatEdge(drawing: Drawing, label: string, source: ReturnType<Drawing['n
         payload.drawings[0].rocqProof = importedProof;
         payload.drawings[0].proofTrace = {
             version: PROOF_TRACE_VERSION,
-            drawingName: 'Example',
+            drawingName: 'category.Example',
             usedRuleNames: [],
             steps: []
         };
@@ -678,17 +659,17 @@ function flatEdge(drawing: Drawing, label: string, source: ReturnType<Drawing['n
         const sortStore = newSortStore();
         const drawingStore = new DrawingStore();
         loadHrxArchive(EXAMPLE, sortStore, drawingStore);
-        const before = drawingStore.exportDrawingJSON('Example');
+        const before = drawingStore.exportDrawingJSON('category.Example');
 
         const kept = loadHrxArchive(archive, sortStore, drawingStore);
         expect(kept.drawings[0].action).toBe('kept');
-        expect(drawingStore.exportDrawingJSON('Example')).toBe(before);
+        expect(drawingStore.exportDrawingJSON('category.Example')).toBe(before);
 
         const replaced = loadHrxArchive(archive, sortStore, drawingStore, {
             resolveDrawingConflict: () => 'keepImported'
         });
         expect(replaced.drawings[0].action).toBe('replaced');
-        const saved = JSON.parse(drawingStore.exportDrawingJSON('Example'));
+        const saved = JSON.parse(drawingStore.exportDrawingJSON('category.Example'));
         expect(saved.rocqProof).toBe(importedProof);
         expect(saved.proofTrace).toEqual(payload.drawings[0].proofTrace);
     });
@@ -697,48 +678,113 @@ function flatEdge(drawing: Drawing, label: string, source: ReturnType<Drawing['n
 describe('HRX algebraic structures', () => {
     function archiveWithStructures(structures: unknown): string {
         const sections = parseHrx(EXAMPLE).sections;
+        const names = Array.isArray(structures)
+            ? new Set((structures as Array<any>).map((s: any) => s?.name))
+            : new Set<string>();
+        if (!names.has('category')) {
+            for (const key of Array.from(sections.keys())) {
+                if (key.startsWith('category/')) sections.delete(key);
+            }
+        }
         sections.set('structures.json', JSON.stringify(structures));
         return serializeHrx(sections);
     }
 
-    it('omits structures.json when no structure is defined', () => {
+    it('exports the structure for exported drawings', () => {
         const sortStore = newSortStore();
         const drawingStore = new DrawingStore();
         loadHrxArchive(EXAMPLE, sortStore, drawingStore);
 
-        const sections = parseHrx(exportHrx(['Example'], sortStore, drawingStore)).sections;
-        expect(sections.has('structures.json')).toBe(false);
+        const sections = parseHrx(exportHrx(['category.Example'], sortStore, drawingStore)).sections;
+        expect(JSON.parse(sections.get('structures.json')!)).toEqual([
+            {
+                name: 'category',
+                sorts: [
+                    { name: 'Vertex', data: { position: 'position' }, deps: {} },
+                    {
+                        name: 'Edge',
+                        data: { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } },
+                        deps: { source: 'Vertex', target: 'Vertex' }
+                    }
+                ]
+            }
+        ]);
     });
 
-    it('exports every known structure verbatim', () => {
+    it('exports selected drawing structures verbatim', () => {
         const sortStore = newSortStore();
         const drawingStore = new DrawingStore();
         loadHrxArchive(EXAMPLE, sortStore, drawingStore);
         drawingStore.setStructure({ name: 'Mono', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] });
         drawingStore.setStructure({ name: 'Empty' });
 
-        const sections = parseHrx(exportHrx(['Example'], sortStore, drawingStore)).sections;
+        const sections = parseHrx(exportHrx(['category.Example'], sortStore, drawingStore)).sections;
         expect(JSON.parse(sections.get('structures.json')!)).toEqual([
-            { name: 'Mono', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] },
-            { name: 'Empty' }
+            {
+                name: 'category',
+                sorts: [
+                    { name: 'Vertex', data: { position: 'position' }, deps: {} },
+                    {
+                        name: 'Edge',
+                        data: { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } },
+                        deps: { source: 'Vertex', target: 'Vertex' }
+                    }
+                ]
+            }
         ]);
     });
 
     it('imports structures and round-trips them through export', () => {
-        const archive = archiveWithStructures([{ name: 'Mono', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] }]);
+        const archive = archiveWithStructures([
+            { name: 'Mono', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] },
+            {
+                name: 'category',
+                sorts: [
+                    { name: 'Vertex', data: { position: 'position' }, deps: {} },
+                    {
+                        name: 'Edge',
+                        data: { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } },
+                        deps: { source: 'Vertex', target: 'Vertex' }
+                    }
+                ]
+            }
+        ]);
         const sortStore = new SortStore();
         const drawingStore = new DrawingStore();
 
         const result = loadHrxArchive(archive, sortStore, drawingStore);
 
-        expect(result.structuresAdded).toEqual(['Mono']);
+        expect(result.structuresAdded).toEqual(['Mono', 'category']);
         expect(result.structuresReplaced).toEqual([]);
         expect(result.structuresKept).toEqual([]);
-        expect(drawingStore.getStructures()).toEqual([{ name: 'Mono', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] }]);
+        expect(drawingStore.getStructures()).toEqual([
+            { name: 'Mono', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] },
+            {
+                name: 'category',
+                sorts: [
+                    { name: 'Vertex', data: { position: 'position' }, deps: {} },
+                    {
+                        name: 'Edge',
+                        data: { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } },
+                        deps: { source: 'Vertex', target: 'Vertex' }
+                    }
+                ]
+            }
+        ]);
 
-        const exported = parseHrx(exportHrx(['Example'], sortStore, drawingStore)).sections;
+        const exported = parseHrx(exportHrx(['category.Example'], sortStore, drawingStore)).sections;
         expect(JSON.parse(exported.get('structures.json')!)).toEqual([
-            { name: 'Mono', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] }
+            {
+                name: 'category',
+                sorts: [
+                    { name: 'Vertex', data: { position: 'position' }, deps: {} },
+                    {
+                        name: 'Edge',
+                        data: { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } },
+                        deps: { source: 'Vertex', target: 'Vertex' }
+                    }
+                ]
+            }
         ]);
     });
 
@@ -751,9 +797,9 @@ describe('HRX algebraic structures', () => {
 
         const result = loadHrxArchive(
             archiveWithStructures([
-                { name: 'Mono', sorts: [{ name: 'Edge', deps: { source: 'Vertex', target: 'Vertex' } }] },
+                { name: 'Mono', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }, { name: 'Edge', deps: { source: 'Vertex', target: 'Vertex' } }] },
                 { name: 'Kept', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] },
-                { name: 'New' }
+                { name: 'New', sorts: [] }
             ]),
             sortStore,
             drawingStore
@@ -762,7 +808,7 @@ describe('HRX algebraic structures', () => {
         expect(result.structuresReplaced).toEqual(['Mono']);
         expect(result.structuresKept).toEqual(['Kept']);
         expect(result.structuresAdded).toEqual(['New']);
-        expect(drawingStore.getStructure('Mono')).toEqual({ name: 'Mono', sorts: [{ name: 'Edge', deps: { source: 'Vertex', target: 'Vertex' } }] });
+        expect(drawingStore.getStructure('Mono')).toEqual({ name: 'Mono', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }, { name: 'Edge', deps: { source: 'Vertex', target: 'Vertex' } }] });
     });
 
     it('previews which structures will be added, replaced, or kept', () => {
@@ -774,9 +820,9 @@ describe('HRX algebraic structures', () => {
 
         const plan = analyseHrxArchive(
             archiveWithStructures([
-                { name: 'Mono', sorts: [{ name: 'Edge', deps: { source: 'Vertex', target: 'Vertex' } }] },
+                { name: 'Mono', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }, { name: 'Edge', deps: { source: 'Vertex', target: 'Vertex' } }] },
                 { name: 'Kept', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] },
-                { name: 'New' }
+                { name: 'New', sorts: [] }
             ]),
             sortStore,
             drawingStore

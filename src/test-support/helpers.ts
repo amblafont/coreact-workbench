@@ -25,9 +25,8 @@ export interface FlatSortStoreOptions {
 }
 
 /**
- * Sorts declared outside any structure, i.e. the flat `sorts.json` layout.
- * The HRX codec tests need drawing sources and bend sliders; the sort-equation
- * tests need only the equations.
+ * Sorts declared outside any structure.
+ * Tests can configure bend sliders and drawing sources as needed.
  */
 export function flatSortStore(options: FlatSortStoreOptions = {}): SortStore {
     const { sliders = false, sources = false } = options;

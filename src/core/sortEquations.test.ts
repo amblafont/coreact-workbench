@@ -23,39 +23,55 @@ function triangleEdges(drawing: Drawing): Record<string, Artefact> {
     };
 }
 
-// The HRX equation-conflict checks below apply to sorts declared outside any
-// structure, which are exported through the flat `sorts.json` layout.
-function flatVertex(drawing: Drawing, label: string): Artefact {
-    return drawing.newArtefact('Vertex', {}, { position: [0, 0], label }, 'root');
-}
+import type { StructureDefinition } from '../index.svelte.ts';
 
-function flatEdge(drawing: Drawing, label: string, source: Artefact, target: Artefact): Artefact {
-    return drawing.newArtefact('Edge', { source, target }, { width: 2, label }, 'root');
-}
-
-function flatTriangleEdges(drawing: Drawing): Record<string, Artefact> {
-    const v = flatVertex(drawing, 'v');
+function triangleStructure(equations: string[] = [
+    '1.source = o.source',
+    '1.target = 2.source',
+    '2.target = o.target'
+]): StructureDefinition {
     return {
-        '1': flatEdge(drawing, 'e1', v, v),
-        '2': flatEdge(drawing, 'e2', v, v),
-        o: flatEdge(drawing, 'o', v, v)
+        name: 'category',
+        sorts: [
+            { name: 'Vertex', data: { position: 'position', label: 'string' }, deps: {} },
+            { name: 'Edge', data: { width: 'number', label: 'string' }, deps: { source: 'Vertex', target: 'Vertex' } },
+            {
+                name: 'Triangle',
+                deps: { '1': 'Edge', '2': 'Edge', o: 'Edge' },
+                equations
+            }
+        ]
     };
 }
 
-function triangleHrx(): string {
-    const sortStore = flatSortStore();
-    const drawing = new Drawing(sortStore);
-    drawing.newArtefact('Triangle', flatTriangleEdges(drawing), {}, 'root');
+function makeTriangleStore(equations?: string[]): { sortStore: SortStore; drawingStore: DrawingStore } {
+    const sortStore = new SortStore();
     const drawingStore = new DrawingStore();
+    drawingStore.setStructure(triangleStructure(equations));
+    drawingStore.syncStructureSorts(sortStore);
+    return { sortStore, drawingStore };
+}
+
+function triangleHrx(): string {
+    const { sortStore, drawingStore } = makeTriangleStore();
+    const drawing = new Drawing(sortStore);
+    const v = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v' }, 'root');
+    const e1 = drawing.newArtefact('category.Edge', { source: v, target: v }, { width: 2, label: 'e1' }, 'root');
+    const e2 = drawing.newArtefact('category.Edge', { source: v, target: v }, { width: 2, label: 'e2' }, 'root');
+    const e3 = drawing.newArtefact('category.Edge', { source: v, target: v }, { width: 2, label: 'o' }, 'root');
+    drawing.newArtefact('category.Triangle', { '1': e1, '2': e2, o: e3 }, {}, 'root');
     drawingStore.addDrawing('TriangleDrawing', drawing, 'category');
-    return exportHrx(['TriangleDrawing'], sortStore, drawingStore);
+    return exportHrx(['category.TriangleDrawing'], sortStore, drawingStore);
 }
 
 function removeTriangleEquations(hrx: string): string {
     const sections = parseHrx(hrx).sections;
-    const records = JSON.parse(sections.get('sorts.json')!) as Array<{ name: string; equations?: string[] }>;
-    delete records.find(record => record.name === 'Triangle')!.equations;
-    sections.set('sorts.json', `${JSON.stringify(records, null, 2)}\n`);
+    const structures = JSON.parse(sections.get('structures.json')!) as Array<{
+        name: string;
+        sorts?: Array<{ name: string; equations?: string[] }>;
+    }>;
+    delete structures[0].sorts!.find(record => record.name === 'Triangle')!.equations;
+    sections.set('structures.json', `${JSON.stringify(structures, null, 2)}\n`);
     return serializeHrx(sections);
 }
 
@@ -159,11 +175,11 @@ describe('sort equations', () => {
 
     it('round-trips equations through HRX and detects schema conflicts', () => {
         const hrx = triangleHrx();
-        const records = JSON.parse(parseHrx(hrx).sections.get('sorts.json')!) as Array<{
+        const structures = JSON.parse(parseHrx(hrx).sections.get('structures.json')!) as Array<{
             name: string;
-            equations?: string[];
+            sorts: Array<{ name: string; equations?: string[] }>;
         }>;
-        expect(records.find(record => record.name === 'Triangle')!.equations).toEqual([
+        expect(structures[0].sorts.find(record => record.name === 'Triangle')!.equations).toEqual([
             '1.source = o.source',
             '1.target = 2.source',
             '2.target = o.target'
@@ -172,13 +188,13 @@ describe('sort equations', () => {
         const freshSorts = new SortStore();
         const freshDrawings = new DrawingStore();
         const loaded = loadHrxArchive(hrx, freshSorts, freshDrawings);
-        expect(loaded.sortsAdded).toContain('Triangle');
-        expect(freshSorts.getSort('Triangle')!.equations).toHaveLength(3);
+        expect(loaded.sortsAdded).toContain('category.Triangle');
+        expect(freshSorts.getSort('category.Triangle')!.equations).toHaveLength(3);
 
         const legacySorts = new SortStore();
-        legacySorts.newSort('Vertex', {}, { position: 'position' }, () => null);
-        legacySorts.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, {}, () => null);
-        legacySorts.newSort('Triangle', { '1': 'Edge', '2': 'Edge', o: 'Edge' }, {}, () => null);
+        legacySorts.newSort('category.Vertex', {}, { position: 'position', label: 'string' }, () => null);
+        legacySorts.newSort('category.Edge', { source: 'category.Vertex', target: 'category.Vertex' }, { width: 'number', label: 'string' }, () => null);
+        legacySorts.newSort('category.Triangle', { '1': 'category.Edge', '2': 'category.Edge', o: 'category.Edge' }, {}, () => null);
         expect(() => loadHrxArchive(hrx, legacySorts, new DrawingStore()))
             .toThrow(/different dependencies, data fields, or equations/);
     });
@@ -189,15 +205,15 @@ describe('sort equations', () => {
         const archive = serializeHrx(sections);
 
         const asked: Array<{ name: string; existing: string[]; imported: string[] }> = [];
-        const acceptedSorts = flatSortStore();
-        const accepted = loadHrxArchive(archive, acceptedSorts, new DrawingStore(), {
+        const { sortStore: acceptedSorts, drawingStore: acceptedDrawingStore } = makeTriangleStore();
+        const accepted = loadHrxArchive(archive, acceptedSorts, acceptedDrawingStore, {
             resolveSortEquationConflict: (name, existing, imported) => {
                 asked.push({ name, existing, imported });
                 return true;
             }
         });
         expect(asked).toEqual([{
-            name: 'Triangle',
+            name: 'category.Triangle',
             existing: [
                 '1.source = o.source',
                 '1.target = 2.source',
@@ -205,74 +221,80 @@ describe('sort equations', () => {
             ],
             imported: []
         }]);
-        expect(accepted.sortsKeptWithExistingEquations).toEqual(['Triangle']);
+        expect(accepted.sortsKeptWithExistingEquations).toEqual(['category.Triangle']);
         expect(accepted.modulesAdded).toContain('cancelProbe');
         expect(acceptedSorts.getModuleSource('cancelProbe')).toBeDefined();
-        expect(acceptedSorts.getSort('Triangle')!.equations.map(equation => equation.raw)).toEqual([
+        expect(acceptedSorts.getSort('category.Triangle')!.equations.map(equation => equation.raw)).toEqual([
             '1.source = o.source',
             '1.target = 2.source',
             '2.target = o.target'
         ]);
 
-        const cancelledSorts = flatSortStore();
+        const { sortStore: cancelledSorts, drawingStore: cancelledDrawingStore } = makeTriangleStore();
         let prompts = 0;
-        expect(() => loadHrxArchive(archive, cancelledSorts, new DrawingStore(), {
+        expect(() => loadHrxArchive(archive, cancelledSorts, cancelledDrawingStore, {
             resolveSortEquationConflict: () => {
                 prompts++;
                 return false;
             }
-        })).toThrow(/Import cancelled: sort 'Triangle' declares fewer equations/);
+        })).toThrow(/Import cancelled: sort 'category.Triangle' declares fewer equations/);
         expect(prompts).toBe(1);
         expect(cancelledSorts.getModuleSource('cancelProbe')).toBeUndefined();
 
-        expect(() => loadHrxArchive(archive, flatSortStore(), new DrawingStore()))
+        const { sortStore: unhandledSorts, drawingStore: unhandledDrawingStore } = makeTriangleStore();
+        expect(() => loadHrxArchive(archive, unhandledSorts, unhandledDrawingStore))
             .toThrow(/declares fewer equations/);
     });
 
     it('treats chained and pairwise equations as equivalent without prompting', () => {
-        const deps = { a: 'Edge', b: 'Edge', c: 'Edge' };
-        const archiveSorts = flatSortStore();
-        archiveSorts.newSort('Chain', deps, {}, () => null, undefined, [
-            'a.source = b.source = c.source'
-        ]);
-        archiveSorts.setSortSource('Chain', { drawBody: 'return null;', requires: [] });
-        const archiveDrawing = new Drawing(archiveSorts);
-        const v = flatVertex(archiveDrawing, 'v');
-        archiveDrawing.newArtefact('Chain', {
-            a: flatEdge(archiveDrawing, 'a', v, v),
-            b: flatEdge(archiveDrawing, 'b', v, v),
-            c: flatEdge(archiveDrawing, 'c', v, v)
-        }, {}, 'root');
-        const archiveStore = new DrawingStore();
-        archiveStore.addDrawing('ChainDrawing', archiveDrawing, 'category');
-        const archive = exportHrx(['ChainDrawing'], archiveSorts, archiveStore);
+        const makeChainStore = (equations: string[]) => {
+            const ss = new SortStore();
+            const ds = new DrawingStore();
+            ds.setStructure({
+                name: 'category',
+                sorts: [
+                    { name: 'Vertex', data: { position: 'position', label: 'string' }, deps: {} },
+                    { name: 'Edge', data: { width: 'number', label: 'string' }, deps: { source: 'Vertex', target: 'Vertex' } },
+                    { name: 'Chain', deps: { a: 'Edge', b: 'Edge', c: 'Edge' }, equations }
+                ]
+            });
+            ds.syncStructureSorts(ss);
+            return { ss, ds };
+        };
 
-        const workspace = flatSortStore();
-        workspace.newSort('Chain', deps, {}, () => null, undefined, [
-            'a.source = b.source',
-            'b.source = c.source'
-        ]);
+        const { ss: archiveSorts, ds: archiveStore } = makeChainStore(['a.source = b.source = c.source']);
+        archiveSorts.setSortSource('category.Chain', { drawBody: 'return null;', requires: [] });
+        const archiveDrawing = new Drawing(archiveSorts);
+        const v = archiveDrawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v' }, 'root');
+        archiveDrawing.newArtefact('category.Chain', {
+            a: archiveDrawing.newArtefact('category.Edge', { source: v, target: v }, { width: 2, label: 'a' }, 'root'),
+            b: archiveDrawing.newArtefact('category.Edge', { source: v, target: v }, { width: 2, label: 'b' }, 'root'),
+            c: archiveDrawing.newArtefact('category.Edge', { source: v, target: v }, { width: 2, label: 'c' }, 'root')
+        }, {}, 'root');
+        archiveStore.addDrawing('ChainDrawing', archiveDrawing, 'category');
+        const archive = exportHrx(['category.ChainDrawing'], archiveSorts, archiveStore);
+
+        const { ss: workspace, ds: workspaceStore } = makeChainStore(['a.source = b.source', 'b.source = c.source']);
         let prompts = 0;
-        const result = loadHrxArchive(archive, workspace, new DrawingStore(), {
+        const result = loadHrxArchive(archive, workspace, workspaceStore, {
             resolveSortEquationConflict: () => {
                 prompts++;
                 return true;
             }
         });
         expect(prompts).toBe(0);
-        expect(result.sortsKept).toContain('Chain');
+        expect(result.sortsKept).toContain('category.Chain');
         expect(result.sortsKeptWithExistingEquations).toEqual([]);
-        expect(workspace.getSort('Chain')!.equations.map(equation => equation.raw)).toEqual([
+        expect(workspace.getSort('category.Chain')!.equations.map(equation => equation.raw)).toEqual([
             'a.source = b.source',
             'b.source = c.source'
         ]);
     });
 
     it('still rejects imported sorts with stronger or incompatible equations', () => {
-        const sortStore = flatSortStore();
-        sortStore.getSort('Triangle')!.equations = [];
+        const { sortStore, drawingStore } = makeTriangleStore([]);
         let prompts = 0;
-        expect(() => loadHrxArchive(triangleHrx(), sortStore, new DrawingStore(), {
+        expect(() => loadHrxArchive(triangleHrx(), sortStore, drawingStore, {
             resolveSortEquationConflict: () => {
                 prompts++;
                 return true;
@@ -282,22 +304,21 @@ describe('sort equations', () => {
     });
 
     it('rejects an imported drawing that breaks equations kept from the existing sort', () => {
-        const sourceSorts = flatSortStore();
-        sourceSorts.getSort('Triangle')!.equations = [];
+        const { sortStore: sourceSorts, drawingStore: sourceStore } = makeTriangleStore([]);
         const drawing = new Drawing(sourceSorts);
-        const a = flatVertex(drawing, 'a');
-        const b = flatVertex(drawing, 'b');
-        const c = flatVertex(drawing, 'c');
-        drawing.newArtefact('Triangle', {
-            '1': flatEdge(drawing, 'ac', a, c),
-            '2': flatEdge(drawing, 'cb', c, b),
-            o: flatEdge(drawing, 'ba', b, a)
+        const a = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'a' }, 'root');
+        const b = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'b' }, 'root');
+        const c = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'c' }, 'root');
+        drawing.newArtefact('category.Triangle', {
+            '1': drawing.newArtefact('category.Edge', { source: a, target: c }, { width: 2, label: 'ac' }, 'root'),
+            '2': drawing.newArtefact('category.Edge', { source: c, target: b }, { width: 2, label: 'cb' }, 'root'),
+            o: drawing.newArtefact('category.Edge', { source: b, target: a }, { width: 2, label: 'ba' }, 'root')
         }, {}, 'root');
-        const sourceStore = new DrawingStore();
         sourceStore.addDrawing('InvalidTriangle', drawing, 'category');
-        const archive = exportHrx(['InvalidTriangle'], sourceSorts, sourceStore);
+        const archive = exportHrx(['category.InvalidTriangle'], sourceSorts, sourceStore);
 
-        expect(() => loadHrxArchive(archive, flatSortStore(), new DrawingStore(), {
+        const { sortStore: targetSorts, drawingStore: targetStore } = makeTriangleStore();
+        expect(() => loadHrxArchive(archive, targetSorts, targetStore, {
             resolveSortEquationConflict: () => true
         })).toThrow(/violates equation/);
     });

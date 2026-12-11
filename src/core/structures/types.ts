@@ -84,6 +84,13 @@ export function normalizeStructureDefinition(def: StructureDefinition): Structur
             }
             seenSorts.add(sortName);
 
+            if (rawSort.data !== undefined && (typeof rawSort.data !== 'object' || rawSort.data === null || Array.isArray(rawSort.data))) {
+                throw new Error(`Consistency Check Failed: Sort '${sortName}' in structure '${name}' data must be an object.`);
+            }
+            if (rawSort.deps !== undefined && (typeof rawSort.deps !== 'object' || rawSort.deps === null || Array.isArray(rawSort.deps))) {
+                throw new Error(`Consistency Check Failed: Sort '${sortName}' in structure '${name}' deps must be an object.`);
+            }
+
             const copyOf = typeof rawSort.copyOf === 'string' && rawSort.copyOf.trim() ? rawSort.copyOf.trim() : undefined;
             const data = rawSort.data && typeof rawSort.data === 'object' && !Array.isArray(rawSort.data)
                 ? rawSort.data as Record<string, AttributeType>

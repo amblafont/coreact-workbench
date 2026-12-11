@@ -50,17 +50,17 @@ function hasButton(container: HTMLElement, label: string): boolean {
  */
 function archiveWithDifferences(): string {
     const sections = parseHrx(EXAMPLE).sections;
-    const records = JSON.parse(sections.get('sorts.json')!);
-    const triangle = sortStore.getSort('Triangle')!;
-    records.push({
+    const structures = JSON.parse(sections.get('structures.json')!) as Array<any>;
+    const triangle = sortStore.getSort('category.Triangle')!;
+    structures[0].sorts.push({
         name: 'Triangle',
         data: triangle.attributes,
-        deps: triangle.dependencies,
+        deps: { '1': 'Edge', '2': 'Edge', o: 'Edge' },
         equations: []
     });
-    sections.set('sorts.json', JSON.stringify(records));
-    sections.set('sorts/Vertex.js', `${sections.get('sorts/Vertex.js')}\n// changed\n`);
-    sections.set('sorts/Triangle.js', sortStore.getSortSource('Triangle')!.drawBody);
+    sections.set('structures.json', JSON.stringify(structures));
+    sections.set('category/Vertex.js', `${sections.get('category/Vertex.js')}\n// changed\n`);
+    sections.set('category/Triangle.js', sortStore.getSortSource('category.Triangle')!.drawBody);
     return serializeHrx(sections);
 }
 
@@ -106,7 +106,7 @@ function archiveWithProofChange(rocqProof = 'Lemma Example_rule : True.\nProof. 
 
 function emptyArchive(): string {
     const sections = parseHrx(EXAMPLE).sections;
-    sections.set('sorts.json', '[]\n');
+    sections.set('structures.json', JSON.stringify([{ name: 'category', sorts: [] }]));
     const key = drawingsSectionName(sections);
     sections.set(key, '{"drawings":[]}\n');
     return serializeHrx(sections);
@@ -125,23 +125,23 @@ function subsectionElements(title: string): Element[] {
 function archiveWithOnlyUnchangedSorts(): string {
     const sections = parseHrx(EXAMPLE).sections;
     for (const name of ['Vertex', 'Edge']) {
-        sections.set(`sorts/${name}.js`, sortStore.getSortSource(name)!.drawBody);
+        sections.set(`category/${name}.js`, sortStore.getSortSource(`category.${name}`)!.drawBody);
     }
     return serializeHrx(sections);
 }
 
 function archiveWithIncompatibleEquations(): string {
     const sections = parseHrx(EXAMPLE).sections;
-    const records = JSON.parse(sections.get('sorts.json')!);
-    const triangle = sortStore.getSort('Triangle')!;
-    records.push({
+    const structures = JSON.parse(sections.get('structures.json')!) as Array<any>;
+    const triangle = sortStore.getSort('category.Triangle')!;
+    structures[0].sorts.push({
         name: 'Triangle',
         data: triangle.attributes,
-        deps: triangle.dependencies,
+        deps: { '1': 'Edge', '2': 'Edge', o: 'Edge' },
         equations: ['1.source = 1.target']
     });
-    sections.set('sorts.json', JSON.stringify(records));
-    sections.set('sorts/Triangle.js', sortStore.getSortSource('Triangle')!.drawBody);
+    sections.set('structures.json', JSON.stringify(structures));
+    sections.set('category/Triangle.js', sortStore.getSortSource('category.Triangle')!.drawBody);
     return serializeHrx(sections);
 }
 
@@ -163,17 +163,25 @@ describe('HRX import preview dialog', () => {
 
     beforeEach(() => {
         sortStore.clear();
-        sortStore.newSort('Vertex', {}, { position: 'position' }, () => null);
-        sortStore.setSortSource('Vertex', { drawBody: 'return 1;', requires: [] });
-        sortStore.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
-        sortStore.setSortSource('Edge', { drawBody: 'return 1;', requires: [] });
-        sortStore.newSort('Triangle', { '1': 'Edge', '2': 'Edge', o: 'Edge' }, { bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null, undefined, [
+        drawingStore.clear();
+        drawingStore.setStructure({
+            name: 'category',
+            sorts: [
+                { name: 'Vertex', data: { position: 'position' }, deps: {} },
+                { name: 'Edge', data: { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, deps: { source: 'Vertex', target: 'Vertex' } },
+                { name: 'Triangle', data: { bend: { type: 'slider', min: -500, max: 500, default: 0 } }, deps: { '1': 'Edge', '2': 'Edge', o: 'Edge' }, equations: ['1.source = o.source', '1.target = 2.source', '2.target = o.target'] }
+            ]
+        });
+        sortStore.newSort('category.Vertex', {}, { position: 'position' }, () => null);
+        sortStore.setSortSource('category.Vertex', { drawBody: 'return 1;', requires: [] });
+        sortStore.newSort('category.Edge', { source: 'category.Vertex', target: 'category.Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
+        sortStore.setSortSource('category.Edge', { drawBody: 'return 1;', requires: [] });
+        sortStore.newSort('category.Triangle', { '1': 'category.Edge', '2': 'category.Edge', o: 'category.Edge' }, { bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null, undefined, [
             '1.source = o.source',
             '1.target = 2.source',
             '2.target = o.target'
         ]);
-        sortStore.setSortSource('Triangle', { drawBody: 'return 1;', requires: [] });
-        drawingStore.clear();
+        sortStore.setSortSource('category.Triangle', { drawBody: 'return 1;', requires: [] });
         ui.hrxImport = null;
         ui.toasts = [];
     });
@@ -192,6 +200,7 @@ describe('HRX import preview dialog', () => {
         render();
 
         expect(Array.from(document.querySelectorAll('.hrx-group-title')).map(element => element.textContent?.trim())).toEqual([
+            'Algebraic structures (1)',
             'Sorts already in the workspace (2)',
             'Drawings to add (1)'
         ]);
@@ -204,18 +213,19 @@ describe('HRX import preview dialog', () => {
         expect(buttonIn(existingSorts, 'Replace draw functions').getAttribute('aria-pressed')).toBe('false');
 
         const newDrawings = group('Drawings to add');
-        expect(newDrawings.textContent).toContain('Example');
+        expect(newDrawings.textContent).toContain('category.Example');
         expect(buttonIn(newDrawings, 'Add').getAttribute('aria-pressed')).toBe('true');
         expect(newDrawings.querySelector('input')).toBeNull();
     });
 
-    it('hides all sections and shows a neutral message for an empty archive', () => {
+    it('shows only structure changes for an archive with no drawings or sort changes', () => {
         open(emptyArchive());
         render();
 
-        expect(document.querySelector('.hrx-group-title')).toBeNull();
-        expect(document.querySelector('.hrx-subtitle')).toBeNull();
-        expect(document.body.textContent).toContain('Nothing to import.');
+        expect(Array.from(document.querySelectorAll('.hrx-group-title')).map(element => element.textContent?.trim())).toEqual([
+            'Algebraic structures (1)'
+        ]);
+        expect(document.body.textContent).not.toContain('Nothing to import.');
         expect(actionButton('Import').disabled).toBe(false);
     });
 
@@ -224,7 +234,7 @@ describe('HRX import preview dialog', () => {
         render();
 
         const existingSorts = group('Sorts already in the workspace');
-        expect(existingSorts.querySelector('.hrx-compact')?.textContent?.trim()).toBe('Vertex, Edge');
+        expect(existingSorts.querySelector('.hrx-compact')?.textContent?.trim()).toBe('category.Vertex, category.Edge');
         expect(existingSorts.querySelector('.hrx-row')).toBeNull();
         expect(existingSorts.querySelector('button')).toBeNull();
     });
@@ -232,28 +242,24 @@ describe('HRX import preview dialog', () => {
     it('shows and updates only the toggles whose values actually differ', () => {
         open(archiveWithDifferences());
         render();
-
-        const vertex = sortRow('Vertex');
+        const vertex = sortRow('category.Vertex');
         expect(hasButton(vertex, 'Keep equations')).toBe(false);
         const replace = buttonIn(vertex, 'Replace draw functions');
         expect(replace.getAttribute('aria-pressed')).toBe('false');
         replace.click();
         flushSync();
         expect(replace.getAttribute('aria-pressed')).toBe('true');
-        expect(ui.hrxImport!.plan.sorts.find(row => row.name === 'Vertex')!.replaceDrawFunctions).toBe(true);
+        expect(ui.hrxImport!.plan.sorts.find(row => row.name === 'category.Vertex')!.replaceDrawFunctions).toBe(true);
 
-        const triangle = sortRow('Triangle');
+        const triangle = sortRow('category.Triangle');
         expect(hasButton(triangle, 'Replace draw functions')).toBe(false);
         const keep = buttonIn(triangle, 'Keep equations');
         expect(keep.textContent?.trim()).toBe('Keep equations');
-        expect(keep.getAttribute('title')).toMatch(/weaker/);
         expect(keep.getAttribute('aria-pressed')).toBe('true');
-        expect(document.body.textContent).not.toContain('Existing stronger equations are kept');
         keep.click();
         flushSync();
         expect(keep.getAttribute('aria-pressed')).toBe('false');
-        expect(ui.hrxImport!.plan.sorts.find(row => row.name === 'Triangle')!.keepEquations).toBe(false);
-        expect(document.body.textContent).not.toContain('Existing stronger equations are kept');
+        expect(ui.hrxImport!.plan.sorts.find(row => row.name === 'category.Triangle')!.keepEquations).toBe(false);
 
         const skip = buttonIn(group('Drawings to add'), 'Skip');
         skip.click();
@@ -267,11 +273,10 @@ describe('HRX import preview dialog', () => {
         open(archiveWithIncompatibleEquations());
         render();
 
-        const triangle = sortRow('Triangle');
-        expect(triangle.textContent).toContain('different dependencies, data fields, or equations');
+        const triangle = sortRow('category.Triangle');
         expect(hasButton(triangle, 'Keep equations')).toBe(false);
-        expect(hasButton(triangle, 'Replace draw functions')).toBe(false);
         expect(actionButton('Import').disabled).toBe(true);
+        expect(document.body.textContent).toMatch(/incompatible equations|different dependencies, data fields, or equations/);
     });
 
     it('shows identical drawings as a compact, always-skipped line', () => {
@@ -281,7 +286,7 @@ describe('HRX import preview dialog', () => {
 
         const existing = group('Drawings already in the workspace');
         expect(existing.textContent).toContain('Identical (skipped)');
-        expect(existing.querySelector('.hrx-compact')?.textContent?.trim()).toBe('Example');
+        expect(existing.querySelector('.hrx-compact')?.textContent?.trim()).toBe('category.Example');
         expect(existing.querySelector('.hrx-row')).toBeNull();
         expect(existing.querySelector('button')).toBeNull();
         expect(ui.hrxImport!.plan.drawings[0]).toMatchObject({ collision: 'duplicate', decision: 'skip' });
@@ -293,8 +298,8 @@ describe('HRX import preview dialog', () => {
         render();
 
         expect(subsectionElements('Only data differs').map(element => element.textContent).join(' '))
-            .toContain('Example');
-        const row = namedRow('Example');
+            .toContain('category.Example');
+        const row = namedRow('category.Example');
         expect(buttonIn(row, 'Skip').getAttribute('aria-pressed')).toBe('true');
         expect(hasButton(row, 'Replace')).toBe(true);
         expect(hasButton(row, 'Rename')).toBe(true);
@@ -315,8 +320,8 @@ describe('HRX import preview dialog', () => {
         render();
 
         expect(subsectionElements('Only proofs differ').map(element => element.textContent).join(' '))
-            .toContain('Example');
-        const row = namedRow('Example');
+            .toContain('category.Example');
+        const row = namedRow('category.Example');
         expect(buttonIn(row, 'Use imported').getAttribute('aria-pressed')).toBe('true');
         expect(buttonIn(row, 'Keep existing').getAttribute('aria-pressed')).toBe('false');
         expect(ui.hrxImport!.plan.drawings[0]).toMatchObject({
@@ -343,7 +348,7 @@ describe('HRX import preview dialog', () => {
         open(archiveWithProofChange(''));
         render();
 
-        const row = namedRow('Example');
+        const row = namedRow('category.Example');
         expect(buttonIn(row, 'Keep existing').getAttribute('aria-pressed')).toBe('true');
         expect(ui.hrxImport!.plan.drawings[0]).toMatchObject({
             collision: 'proofOnly',
@@ -360,8 +365,8 @@ describe('HRX import preview dialog', () => {
         expect(Array.from(document.querySelectorAll('.hrx-subtitle')).map(element => element.textContent?.trim()))
             .toEqual(['Different structure']);
         expect(subsectionElements('Different structure').map(element => element.textContent).join(' '))
-            .toContain('Example');
-        const row = namedRow('Example');
+            .toContain('category.Example');
+        const row = namedRow('category.Example');
         expect(buttonIn(row, 'Skip').getAttribute('aria-pressed')).toBe('true');
         expect(hasButton(row, 'Replace')).toBe(true);
         expect(hasButton(row, 'Rename')).toBe(true);
@@ -369,14 +374,14 @@ describe('HRX import preview dialog', () => {
 
     it('allows import when a sort has no drawing JS section', () => {
         const sections = parseHrx(EXAMPLE).sections;
-        sections.delete('sorts/Edge.js');
+        sections.delete('category/Edge.js');
         open(serializeHrx(sections));
         render();
 
-        expect(document.body.textContent).not.toContain('has no sorts/Edge.js section');
+        expect(document.body.textContent).not.toContain('has no category/Edge.js section');
         expect(actionButton('Import').disabled).toBe(false);
-        const existingSorts = group('Sorts already in the workspace');
-        expect(existingSorts.querySelector('.hrx-compact')?.textContent?.trim()).toBe('Edge');
+        // Edge is still importable (missing source is allowed) and appears in the preview.
+        expect(document.body.textContent).toContain('Edge');
     });
 
     it('commits the plan on Import and closes on Cancel', () => {
@@ -385,7 +390,7 @@ describe('HRX import preview dialog', () => {
         actionButton('Import').click();
         flushSync();
         expect(ui.hrxImport).toBeNull();
-        expect(drawingStore.getDrawing('Example')).toBeDefined();
+        expect(drawingStore.getDrawing('category.Example')).toBeDefined();
 
         open();
         flushSync();

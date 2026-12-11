@@ -73,8 +73,7 @@ export function collectModuleClosure(
  * Compile module bodies into an `api` object.
  *
  * Simple top-level constants are hoisted into a shared scope so that a module
- * such as `hookStartOffset.js` can use constants declared in `arrow.js`, as in
- * examples/newformat.hrx. `ret` is deliberately not hoisted: each object-style
+ * such as `hookStartOffset.js` can use constants declared in `arrow.js`, as in the HRX module fixtures. `ret` is deliberately not hoisted: each object-style
  * module needs its own value.
  */
 export function buildModuleApi(
