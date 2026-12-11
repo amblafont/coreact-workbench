@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { DrawingStore, SortStore, generateFirstOrderReverseRules } from '../index.svelte.ts';
-import { loadHrxArchive } from '../hrx/load';
-import { exportHrx } from '../hrx/export';
+import { loadHrxArchive } from './load';
+import { exportHrx } from './export';
 
 const DEFAULT_HRX = readFileSync(new URL('../../test-fixtures/hrx/default.hrx', import.meta.url), 'utf8');
 const CAT = readFileSync(new URL('../../test-fixtures/hrx/cat.hrx', import.meta.url), 'utf8');

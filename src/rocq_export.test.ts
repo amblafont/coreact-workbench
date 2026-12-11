@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { exportDrawingsToRocq, ruleParamBaseName, ruleTypeInfo, newExportRegistry, orderLayerElements } from '../rocq_export';
-import type { LayerElement } from '../rocq_export';
-import { RocqRecorder } from '../rocq_recording.svelte.ts';
-import { Drawing, DrawingStore, findFirstOrderRuleApplications, applyFirstOrderRule, findSecondOrderRuleApplications, applySecondOrderRule, filterNoProgressRuleApplications, getFirstOrderStatementChildLayer } from '../index.svelte.ts';
-import { newSortStore, makeVertex, makeEdge, makeDrawing, buildComposableHost, buildIsMonoInChildLayerRule, buildIsMonoOnlyConclusionRule, buildSecondOrderRule } from '../test-support/helpers';
+import { exportDrawingsToRocq, ruleParamBaseName, ruleTypeInfo, newExportRegistry, orderLayerElements } from './rocq_export';
+import type { LayerElement } from './rocq_export';
+import { RocqRecorder } from './rocq_recording.svelte.ts';
+import { Drawing, DrawingStore, findFirstOrderRuleApplications, applyFirstOrderRule, findSecondOrderRuleApplications, applySecondOrderRule, filterNoProgressRuleApplications, getFirstOrderStatementChildLayer } from './index.svelte.ts';
+import { newSortStore, makeVertex, makeEdge, makeDrawing, buildComposableHost, buildIsMonoInChildLayerRule, buildIsMonoOnlyConclusionRule, buildSecondOrderRule } from './test-support/helpers';
 
 describe('rocq export', () => {
     it('exports sorts and a sigma notation preamble without records or modules', () => {

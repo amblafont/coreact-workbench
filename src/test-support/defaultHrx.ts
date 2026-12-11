@@ -65,10 +65,10 @@ export function defaultCategoryStructure(): StructureDefinition {
  * Does not load drawings from the archive.
  *
  * Reads the test-support copy at `test-fixtures/hrx/default.hrx` (not
- * `examples/`, which is reserved for production startup in `src/demo.ts`).
+ * `examples/`, which is reserved for production startup in `src/main.ts`).
  * Registers only the `category` structure (the built-in base sorts used by most
  * tests/helpers). The full default workspace archive (including `doublecategory`
- * and drawings) is loaded by `src/demo.ts` via `loadHrxArchive`.
+ * and drawings) is loaded by `src/main.ts` via `loadHrxArchive`.
  */
 export function registerDefaultSorts(sortStore: SortStore, drawingStore?: DrawingStore): void {
     if (sortStore.getSort('category.Vertex')) {

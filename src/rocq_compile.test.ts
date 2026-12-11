@@ -13,12 +13,12 @@ import {
     type Artefact,
     type RuleApplication,
     SortStore
-} from '../index.svelte.ts';
-import { exportDrawingsToRocq, drawingExportNames, fieldNameSnapshot } from '../rocq_export';
-import { RocqRecorder } from '../rocq_recording.svelte.ts';
-import { loadHrxArchive } from '../hrx/load.ts';
-import { newSortStore, makeVertex, makeEdge, buildIsMonoOnlyConclusionRule } from '../test-support/helpers';
-import { getFirstOrderStatementChildLayer } from '../index.svelte.ts';
+} from './index.svelte.ts';
+import { exportDrawingsToRocq, drawingExportNames, fieldNameSnapshot } from './rocq_export';
+import { RocqRecorder } from './rocq_recording.svelte.ts';
+import { loadHrxArchive } from './hrx/load.ts';
+import { newSortStore, makeVertex, makeEdge, buildIsMonoOnlyConclusionRule } from './test-support/helpers';
+import { getFirstOrderStatementChildLayer } from './index.svelte.ts';
 
 const rocqAvailable = ((): boolean => {
     try {
@@ -202,7 +202,7 @@ describe.skipIf(!rocqAvailable)('rocq export compiles', () => {
     it('compiles an equality-bearing second-order premise with colliding names', () => {
         const sortStore = new SortStore();
         const store = new DrawingStore();
-        const hrx = fs.readFileSync(new URL('../../test-fixtures/hrx/rocqbug-min.hrx', import.meta.url), 'utf8');
+        const hrx = fs.readFileSync(new URL('../test-fixtures/hrx/rocqbug-min.hrx', import.meta.url), 'utf8');
         loadHrxArchive(hrx, sortStore, store);
 
         const main = store.getDrawing('Main')!.drawing;
