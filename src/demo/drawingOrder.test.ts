@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { makeDrawing, makeStore, newSortStore } from './helpers';
+import { makeDrawing, makeStore, newSortStore } from '../test-support/helpers';
 import { exportHrx } from '../hrx/export';
 import { loadHrxArchive } from '../hrx/load';
 

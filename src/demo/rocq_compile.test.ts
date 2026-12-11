@@ -17,7 +17,7 @@ import {
 import { exportDrawingsToRocq, drawingExportNames, fieldNameSnapshot } from '../rocq_export';
 import { RocqRecorder } from '../rocq_recording.svelte.ts';
 import { loadHrxArchive } from '../hrx/load.ts';
-import { newSortStore, makeVertex, makeEdge, buildIsMonoOnlyConclusionRule } from './helpers';
+import { newSortStore, makeVertex, makeEdge, buildIsMonoOnlyConclusionRule } from '../test-support/helpers';
 import { getFirstOrderStatementChildLayer } from '../index.svelte.ts';
 
 const rocqAvailable = ((): boolean => {

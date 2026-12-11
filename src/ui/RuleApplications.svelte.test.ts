@@ -10,8 +10,8 @@ import {
     sortStore,
     ui
 } from './store.svelte.ts';
-import { registerDefaultSorts } from '../demo/buildDemo';
-import { makeDrawing, makeVertex, makeEdge, buildSecondOrderRule } from '../demo/helpers';
+import { registerDefaultSorts } from '../test-support/buildDemo';
+import { makeDrawing, makeVertex, makeEdge, buildSecondOrderRule } from '../test-support/helpers';
 import { setDrawingReversible } from './store.svelte.ts';
 
 describe('RuleApplications layout', () => {

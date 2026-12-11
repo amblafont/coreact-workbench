@@ -1,13 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { SvelteSet } from 'svelte/reactivity';
 import { Artefact, Drawing } from '../../index.svelte.ts';
-import { registerDefaultSorts } from '../../demo/buildDemo';
+import { registerDefaultSorts } from '../../test-support/buildDemo';
 import {
     buildComposableEdgesRule,
     buildEdgeEndpointEqualityRule,
     makeEdge,
     makeVertex
-} from '../../demo/helpers';
+} from '../../test-support/helpers';
 import { sortStore, drawingStore, getDrawing, rocqRecorder, ui } from './state.svelte.ts';
 import { canUndoProofStep, undoProofStep, clearProofUndoHistory } from './proofUndo.svelte.ts';
 import {

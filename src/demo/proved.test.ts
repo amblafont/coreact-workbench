@@ -6,7 +6,7 @@ import {
     type Drawing,
     type Layer
 } from '../index.svelte.ts';
-import { makeDrawing, makeVertex, makeEdge, makeStore, newSortStore } from './helpers';
+import { makeDrawing, makeVertex, makeEdge, makeStore, newSortStore } from '../test-support/helpers';
 import { exportHrx } from '../hrx/export';
 import { loadHrxArchive } from '../hrx/load';
 

@@ -32,7 +32,7 @@ import {
     buildSecondOrderRule,
     buildTrianglePairHost,
     buildSharedEdgeTrianglesRule
-} from './helpers';
+} from '../test-support/helpers';
 
 describe('first-order rule matching', () => {
     it('finds an application for two composable edges', () => {

@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { SvelteSet } from 'svelte/reactivity';
 import { Artefact, Drawing, DrawingStore, getFirstOrderStatementChildLayer } from '../../index.svelte.ts';
-import { registerDefaultSorts } from '../../demo/buildDemo';
-import { buildSecondOrderRule, makeDrawing, makeEdge, makeVertex } from '../../demo/helpers';
+import { registerDefaultSorts } from '../../test-support/buildDemo';
+import { buildSecondOrderRule, makeDrawing, makeEdge, makeVertex } from '../../test-support/helpers';
 import { exportHrx } from '../../hrx/export';
 import { loadHrxArchive } from '../../hrx/load';
 import { sortStore, drawingStore, getDrawing, rocqRecorder, ui } from './state.svelte.ts';

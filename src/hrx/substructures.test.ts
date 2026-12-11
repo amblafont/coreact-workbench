@@ -8,12 +8,12 @@ import {
     substructureSortName,
     substructureRuleName
 } from '../index.svelte.ts';
-import { registerDefaultSorts } from '../demo/defaultHrx';
+import { registerDefaultSorts } from '../test-support/defaultHrx';
 import {
     buildComposableEdgesRule,
     makeDrawing,
     newSortStore
-} from '../demo/helpers.ts';
+} from '../test-support/helpers.ts';
 import { PROOF_TRACE_VERSION } from '../proof_trace';
 import { RocqRecorder } from '../rocq_recording.svelte.ts';
 import { exportDrawingsToRocq, ruleParamBaseName } from '../rocq_export';

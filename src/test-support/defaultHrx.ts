@@ -1,19 +1,19 @@
-import defaultHrx from '../../examples/default.hrx?raw';
+import defaultHrx from '../../test-fixtures/hrx/default.hrx?raw';
 import type { DrawingStore, SortStore, StructureDefinition } from '../index.svelte.ts';
 import { parseHrx } from '../hrx/codec';
 import { parseStructureRecords, parseSortRecords, relativeSectionPaths } from '../hrx/parse';
 import { materializeStructures } from '../core/structures';
-import { buildModuleApi, parseRequires } from '../hrx/moduleRuntime';
+import { parseRequires } from '../hrx/moduleRuntime';
 
 let _parsed: { structures: StructureDefinition[]; moduleSources: Map<string, { source: string; requires: string[] }>; sortSources: Map<string, string> } | null = null;
 
 function parsedDefault() {
     if (_parsed) return _parsed;
     const sections = parseHrx(defaultHrx).sections;
-    const structures = parseStructureRecords(sections.get('structures.json'));
+    const structures = parseStructureRecords(sections.get('structures.json') ?? '[]');
     // Fallback for plain-sorts archives (not used for default.hrx, but safe).
     if (structures.length === 0) {
-        const records = parseSortRecords(sections.get('sorts.json'));
+        const records = parseSortRecords(sections.get('sorts.json') ?? '[]');
         structures.push({ name: 'category', sorts: records } as StructureDefinition);
     }
     const sortSources = new Map<string, string>();
@@ -64,6 +64,8 @@ export function defaultCategoryStructure(): StructureDefinition {
  * Load the built-in default structures/sorts/modules into the given stores.
  * Does not load drawings from the archive.
  *
+ * Reads the test-support copy at `test-fixtures/hrx/default.hrx` (not
+ * `examples/`, which is reserved for production startup in `src/demo.ts`).
  * Registers only the `category` structure (the built-in base sorts used by most
  * tests/helpers). The full default workspace archive (including `doublecategory`
  * and drawings) is loaded by `src/demo.ts` via `loadHrxArchive`.

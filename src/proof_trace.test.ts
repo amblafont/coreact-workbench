@@ -13,7 +13,7 @@ import { PROOF_TRACE_VERSION, isProofTrace, parseProofTrace, proofTracesEqual } 
 import type { ProofTrace } from './proof_trace';
 import { drawingExportNames, fieldNameSnapshot } from './rocq_export';
 import { replayRocqProofTrace } from './proof_trace_replay';
-import { makeEdge, makeVertex, newSortStore } from './demo/helpers';
+import { makeEdge, makeVertex, newSortStore } from './test-support/helpers';
 
 function recordedEqualityProof(beforeProve?: (host: Drawing, recorder: RocqRecorder) => void) {
     const sortStore = newSortStore();

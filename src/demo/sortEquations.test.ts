@@ -12,7 +12,7 @@ import { exportDrawingsToRocq } from '../rocq_export.ts';
 import { parseHrx, serializeHrx } from '../hrx/codec.ts';
 import { exportHrx } from '../hrx/export.ts';
 import { loadHrxArchive } from '../hrx/load.ts';
-import { newSortStore, makeVertex, makeEdge } from './helpers.ts';
+import { newSortStore, makeVertex, makeEdge } from '../test-support/helpers.ts';
 
 function triangleEdges(drawing: Drawing): Record<string, Artefact> {
     const v = makeVertex(drawing, 'v');

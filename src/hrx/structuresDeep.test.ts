@@ -4,7 +4,7 @@ import {
     SortStore
 } from '../index.svelte.ts';
 import { parseHrx } from './codec';
-import { buildComposableEdgesRule, buildSecondOrderRule } from '../demo/helpers';
+import { buildComposableEdgesRule, buildSecondOrderRule } from '../test-support/helpers';
 import { exportHrx } from './export';
 import { loadHrxArchive } from './load';
 import { PROOF_TRACE_VERSION } from '../proof_trace';

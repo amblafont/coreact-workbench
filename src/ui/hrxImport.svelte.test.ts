@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import HrxImportModal from './HrxImportModal.svelte';
 import { drawingStore, sortStore, ui } from './store.svelte.ts';
-import { registerDefaultSorts } from '../demo/defaultHrx';
 import { analyseHrxArchive, loadHrxArchive } from '../hrx/load.ts';
 import { parseHrx, serializeHrx } from '../hrx/codec.ts';
 import { PROOF_TRACE_VERSION } from '../proof_trace';

@@ -3,8 +3,8 @@ import { flushSync, mount, unmount } from 'svelte';
 import type { Artefact } from '../index.svelte.ts';
 import Canvas from './Canvas.svelte';
 import { drawingStore, getDrawing, sortStore, ui, toggleRuleFilterArtefact } from './store.svelte.ts';
-import { registerDefaultSorts } from '../demo/buildDemo';
-import { makeVertex } from '../demo/helpers';
+import { registerDefaultSorts } from '../test-support/buildDemo';
+import { makeVertex } from '../test-support/helpers';
 
 describe('Canvas artefact filter overlay', () => {
     let component: ReturnType<typeof mount> | undefined;

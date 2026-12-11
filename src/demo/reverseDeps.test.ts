@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { Artefact, Drawing } from '../index.svelte.ts';
 import { Drawing as CoreDrawing, materializeStructures } from '../index.svelte.ts';
-import { makeDrawing, makeVertex, makeEdge, newSortStore } from './helpers';
+import { makeDrawing, makeVertex, makeEdge, newSortStore } from '../test-support/helpers';
 
 function resolvedWithReverseInfo(drawing: Drawing, artefact: Artefact): Record<string, any> {
     return artefact.getResolvedData(undefined, drawing.buildReverseDependencyInfo());

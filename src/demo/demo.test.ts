@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildDemo, newDemoContext } from './buildDemo';
+import { buildDemo, newDemoContext } from '../test-support/buildDemo';
 
 describe('default sort registration', () => {
     it('registers the five default sorts', () => {

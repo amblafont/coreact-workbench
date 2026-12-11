@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Artefact, Drawing } from '../../index.svelte.ts';
-import { registerDefaultSorts } from '../../demo/buildDemo';
-import { makeEdge, makeVertex } from '../../demo/helpers';
+import { registerDefaultSorts } from '../../test-support/buildDemo';
+import { makeEdge, makeVertex } from '../../test-support/helpers';
 import {
     sortStore,
     drawingStore,

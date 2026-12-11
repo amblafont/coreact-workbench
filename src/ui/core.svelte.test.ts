@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { flushSync } from 'svelte';
 import { Drawing, DrawingStore } from '../index.svelte.ts';
-import { newSortStore, makeDrawing } from '../demo/helpers';
+import { newSortStore, makeDrawing } from '../test-support/helpers';
 
 describe('core reactivity ($state)', () => {
     it('artefact.data mutations are tracked by $derived', () => {

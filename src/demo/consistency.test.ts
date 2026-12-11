@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { EqualityArtefact } from '../index.svelte.ts';
-import { makeDrawing, makeVertex, makeEdge } from './helpers';
+import { makeDrawing, makeVertex, makeEdge } from '../test-support/helpers';
 
 describe('consistency checks', () => {
     it('rejects an invalid position attribute', () => {

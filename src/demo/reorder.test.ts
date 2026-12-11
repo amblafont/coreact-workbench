@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { DrawingStore, processWhenReady } from '../index.svelte.ts';
-import { makeDrawing, makeVertex, makeEdge, makeStore, newSortStore } from './helpers';
+import { makeDrawing, makeVertex, makeEdge, makeStore, newSortStore } from '../test-support/helpers';
 
 describe('processWhenReady', () => {
     it('keeps the input order when it is already valid', () => {

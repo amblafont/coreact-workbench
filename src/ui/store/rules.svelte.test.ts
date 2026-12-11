@@ -18,8 +18,8 @@ import {
     clearRuleFilterArtefacts
 } from './editing';
 import { setActiveDrawing } from './drawings';
-import { registerDefaultSorts } from '../../demo/buildDemo';
-import { buildComposableEdgesRule, buildComposableHost, makeVertex } from '../../demo/helpers';
+import { registerDefaultSorts } from '../../test-support/buildDemo';
+import { buildComposableEdgesRule, buildComposableHost, makeVertex } from '../../test-support/helpers';
 
 describe('rule filter reactivity (ui.* state)', () => {
     afterEach(() => {

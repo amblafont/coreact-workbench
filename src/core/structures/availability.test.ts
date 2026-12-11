@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildComposableEdgesRule, makeStore, newSortStore } from '../../demo/helpers';
+import { buildComposableEdgesRule, makeStore, newSortStore } from '../../test-support/helpers';
 import { PROOF_TRACE_VERSION, type ProofTrace } from '../../proof_trace';
 
 function trace(drawingName: string, usedRuleNames: string[]): ProofTrace {

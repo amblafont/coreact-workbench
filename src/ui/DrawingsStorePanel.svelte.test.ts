@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import DrawingsStorePanel from './DrawingsStorePanel.svelte';
 import { drawingStore, getDrawing, sortStore, ui } from './store.svelte.ts';
-import { registerDefaultSorts } from '../demo/buildDemo';
-import { buildSecondOrderRule, buildComposableEdgesRule } from '../demo/helpers';
+import { registerDefaultSorts } from '../test-support/buildDemo';
+import { buildSecondOrderRule, buildComposableEdgesRule } from '../test-support/helpers';
 import { PROOF_TRACE_VERSION } from '../proof_trace';
 
 describe('DrawingsStorePanel reversible checkbox', () => {

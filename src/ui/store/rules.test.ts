@@ -5,7 +5,7 @@ import {
     reverseRuleEntryName,
     substructureRuleName
 } from '../../index.svelte.ts';
-import { registerDefaultSorts } from '../../demo/buildDemo';
+import { registerDefaultSorts } from '../../test-support/buildDemo';
 import {
     buildComposableEdgesRule,
     buildEqualityOnlyRule,
@@ -18,7 +18,7 @@ import {
     makeDrawing,
     makeEdge,
     makeVertex
-} from '../../demo/helpers';
+} from '../../test-support/helpers';
 import { loadHrxArchive } from '../../hrx/load.ts';
 import { PROOF_TRACE_VERSION } from '../../proof_trace';
 import {

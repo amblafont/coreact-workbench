@@ -3,7 +3,7 @@ import { Drawing, DrawingStore, applyFirstOrderRule, findFirstOrderRuleApplicati
 import { RocqRecorder } from '../rocq_recording.svelte.ts';
 import { exportDrawingsToRocq, ruleParamBaseName } from '../rocq_export';
 import { replayRocqProofTrace } from '../proof_trace_replay';
-import { buildSecondOrderRule, makeVertex, makeEdge } from './helpers';
+import { buildSecondOrderRule, makeVertex, makeEdge } from '../test-support/helpers';
 
 // Mirrors demo/rules.test.ts's reverse-rule host, but on a drawing shaped like
 // a first-order statement (root + 'Goal' child), so a RocqRecorder can be

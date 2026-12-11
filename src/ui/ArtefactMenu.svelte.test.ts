@@ -12,8 +12,8 @@ import {
     toggleEqualityExtend,
     ui
 } from './store.svelte.ts';
-import { registerDefaultSorts } from '../demo/buildDemo';
-import { buildComposableEdgesRule, makeDrawing, makeEdge, makeVertex } from '../demo/helpers';
+import { registerDefaultSorts } from '../test-support/buildDemo';
+import { buildComposableEdgesRule, makeDrawing, makeEdge, makeVertex } from '../test-support/helpers';
 
 describe('artefact menu sort filter', () => {
     let component: ReturnType<typeof mount> | undefined;

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { DrawingStore } from '../index.svelte.ts';
-import { buildComposableEdgesRule } from '../demo/helpers';
+import { buildComposableEdgesRule } from '../test-support/helpers';
 
 describe('drawing-store reactivity (live-drawing field updates)', () => {
     let store: DrawingStore;
