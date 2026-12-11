@@ -1,5 +1,5 @@
 import type { Drawing } from '../drawing.svelte.ts';
-import { getDrawing } from './registry';
+import { findDrawingEntry } from './registry';
 import { firstOrderFromLayers, type DrawingStoreState } from './state';
 
 export function checkIsRule(drawing: Drawing): { isRule: boolean; reason?: string } {
@@ -40,12 +40,12 @@ export function markAsAxiom(state: DrawingStoreState, name: string, isAxiom: boo
 
 export function isAdditionalAssumption(state: DrawingStoreState, name: string): boolean {
     if (state.additionalAssumptions.has(name)) return true;
-    const entry = getDrawing(state, name);
+    const entry = findDrawingEntry(state, name);
     return entry ? state.additionalAssumptions.has(entry.name) : false;
 }
 
 export function setAdditionalAssumption(state: DrawingStoreState, name: string, isAssumption: boolean): void {
-    const entry = getDrawing(state, name);
+    const entry = findDrawingEntry(state, name);
     const actualName = entry ? entry.name : name;
     if (isAssumption) {
         if (entry && !entry.drawing.isRule) {

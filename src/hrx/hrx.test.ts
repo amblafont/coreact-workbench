@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Drawing, DrawingStore, SortStore } from '../index.svelte.ts';
 import { registerDefaultSorts } from '../test-support/defaultHrx';
-import { makeVertex, newSortStore } from '../test-support/helpers.ts';
+import { makeVertex, newSortStore, flatSortStore } from '../test-support/helpers.ts';
 import { parseHrx, serializeHrx } from './codec';
 import { buildModuleApi, parseRequires } from './moduleRuntime';
 import { analyseHrxArchive, applyHrxImportPlan, loadHrxArchive, validateHrxPlan } from './load';
@@ -574,21 +574,6 @@ describe('HRX import preview', () => {
         expect(drawingStore.getDrawing('Example (1)')).toBeDefined();
     });
 
-function flatSortStore(): SortStore {
-    const sortStore = new SortStore();
-    sortStore.newSort('Vertex', {}, { position: 'position' }, () => null);
-    sortStore.setSortSource('Vertex', { drawBody: 'return 1;', requires: [] });
-    sortStore.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null);
-    sortStore.setSortSource('Edge', { drawBody: 'return 1;', requires: [] });
-    sortStore.newSort('Triangle', { '1': 'Edge', '2': 'Edge', o: 'Edge' }, { bend: { type: 'slider', min: -500, max: 500, default: 0 } }, () => null, undefined, [
-        '1.source = o.source',
-        '1.target = 2.source',
-        '2.target = o.target'
-    ]);
-    sortStore.setSortSource('Triangle', { drawBody: 'return 1;', requires: [] });
-    return sortStore;
-}
-
 function flatVertex(drawing: Drawing, label: string): ReturnType<Drawing['newArtefact']> {
     return drawing.newArtefact('Vertex', {}, { position: [0, 0], label }, 'root');
 }
@@ -598,7 +583,7 @@ function flatEdge(drawing: Drawing, label: string, source: ReturnType<Drawing['n
 }
 
     it('applies the two existing-sort toggles independently', () => {
-        const archiveSorts = flatSortStore();
+        const archiveSorts = flatSortStore({ sliders: true, sources: true });
         const archiveDrawing = new Drawing(archiveSorts);
         const v = flatVertex(archiveDrawing, 'v');
         const e1 = flatEdge(archiveDrawing, 'e1', v, v);
@@ -615,7 +600,7 @@ function flatEdge(drawing: Drawing, label: string, source: ReturnType<Drawing['n
         sections.set('sorts.json', JSON.stringify(records));
         const archive = serializeHrx(sections);
 
-        const workspace = flatSortStore();
+        const workspace = flatSortStore({ sliders: true, sources: true });
         const originalEquations = workspace.getSort('Triangle')!.equations.length;
         const originalBody = workspace.getSortSource('Vertex')!.drawBody;
         const plan = analyseHrxArchive(archive, workspace, new DrawingStore(), { ui: true });
@@ -637,7 +622,7 @@ function flatEdge(drawing: Drawing, label: string, source: ReturnType<Drawing['n
     });
 
     it('reports incompatible equations without marking them as weaker', () => {
-        const sortStore = flatSortStore();
+        const sortStore = flatSortStore({ sliders: true, sources: true });
         const drawing = new Drawing(sortStore);
         const v = flatVertex(drawing, 'v');
         const e1 = flatEdge(drawing, 'e1', v, v);

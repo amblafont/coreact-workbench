@@ -6,7 +6,7 @@ import {
     Layer, Artefact, EqualityArtefact
 } from './artefact.svelte.ts';
 import type { ReverseDependencyInfo } from './artefact.svelte.ts';
-import { generateFirstOrderReverseRules } from './rules';
+import { generateReverseRules } from './rules/reverse';
 import { checkLayerProvable } from './drawing/provability';
 import {
     validateSortEquations,
@@ -79,7 +79,7 @@ export class Drawing {
             }
             // Throws with a precise reason when the rule cannot produce a
             // reverse rule for each of its premise layers.
-            generateFirstOrderReverseRules(this);
+            generateReverseRules(this, sortStore => new Drawing(sortStore));
             // A reversible rule is a definition; definitions and axioms are mutually exclusive.
             this.axiomFlag = false;
         }

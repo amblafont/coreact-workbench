@@ -6,9 +6,9 @@ import {
 } from './drawingStore/state';
 import {
     addDrawing,
+    findDrawingEntry,
     getAllDrawings,
-    getAllNames,
-    getDrawing
+    getAllNames
 } from './drawingStore/registry';
 import * as flags from './drawingStore/flags';
 import * as naming from './drawingStore/naming';
@@ -164,7 +164,7 @@ export class DrawingStore {
     }
 
     public getDrawing(name: string): DrawingStoreEntry | undefined {
-        return getDrawing(this.state, name);
+        return findDrawingEntry(this.state, name);
     }
 
     public getAllDrawings(): DrawingStoreEntry[] {

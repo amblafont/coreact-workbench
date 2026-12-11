@@ -1,6 +1,6 @@
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { Drawing } from '../drawing.svelte.ts';
-import type { StructureDefinition } from '../structures';
+import type { StructureDefinition } from '../structures/types';
 import type { DrawingStoreEntry } from './types';
 
 /**

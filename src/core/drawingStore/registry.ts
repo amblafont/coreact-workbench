@@ -6,7 +6,7 @@ import {
     type DrawingStoreState
 } from './state';
 
-export function getDrawing(state: DrawingStoreState, name: string): DrawingStoreEntry | undefined {
+export function findDrawingEntry(state: DrawingStoreState, name: string): DrawingStoreEntry | undefined {
     let drawing = state.drawings.get(name);
     let actualName = name;
     if (!drawing) {

@@ -1,4 +1,4 @@
-import { Drawing, DrawingStore, SortStore } from '../index.svelte.ts';
+import { Drawing, DrawingStore, SortStore, type AttributeType } from '../index.svelte.ts';
 import { defaultCategoryStructure, registerDefaultSorts } from './defaultHrx';
 
 export function newSortStore(): SortStore {
@@ -15,6 +15,42 @@ export function makeStore(): DrawingStore {
     const store = new DrawingStore();
     store.setStructure(defaultCategoryStructure());
     return store;
+}
+
+export interface FlatSortStoreOptions {
+    /** Give Edge and Triangle the bend sliders the HRX round-trip tests serialize. */
+    sliders?: boolean;
+    /** Attach drawing sources, as the HRX codec tests expect. */
+    sources?: boolean;
+}
+
+/**
+ * Sorts declared outside any structure, i.e. the flat `sorts.json` layout.
+ * The HRX codec tests need drawing sources and bend sliders; the sort-equation
+ * tests need only the equations.
+ */
+export function flatSortStore(options: FlatSortStoreOptions = {}): SortStore {
+    const { sliders = false, sources = false } = options;
+    const sortStore = new SortStore();
+    const bend: AttributeType | null = sliders ? { type: 'slider', min: -500, max: 500, default: 0 } : null;
+
+    sortStore.newSort('Vertex', {}, { position: 'position' }, () => null);
+    if (sources) {
+        sortStore.setSortSource('Vertex', { drawBody: 'return 1;', requires: [] });
+    }
+    sortStore.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, bend ? { width: 'number', bend } : { width: 'number' }, () => null);
+    if (sources) {
+        sortStore.setSortSource('Edge', { drawBody: 'return 1;', requires: [] });
+    }
+    sortStore.newSort('Triangle', { '1': 'Edge', '2': 'Edge', o: 'Edge' }, bend ? { bend } : {}, () => null, undefined, [
+        '1.source = o.source',
+        '1.target = 2.source',
+        '2.target = o.target'
+    ]);
+    if (sources) {
+        sortStore.setSortSource('Triangle', { drawBody: 'return 1;', requires: [] });
+    }
+    return sortStore;
 }
 
 export function makeVertex(drawing: Drawing, label: string): ReturnType<Drawing['newArtefact']> {

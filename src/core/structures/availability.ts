@@ -1,7 +1,7 @@
 import type { SortStore } from '../sorts';
 import { Drawing } from '../drawing.svelte.ts';
-import { DrawingStore } from '../drawingStore';
-import type { DrawingStoreEntry } from '../drawingStore';
+import type { DrawingStoreEntry } from '../drawingStore/types';
+import { drawingToSavedDrawing, hydrateDrawing } from '../drawingStore/serialization';
 import type { StructureDefinition, RuleInstanceRef, StructureAvailability } from './types';
 import { substructureRuleName } from './naming';
 
@@ -436,14 +436,14 @@ export function instantiateRuleInstance(
         return source;
     }
     const remap = ref.substructure.remap;
-    const saved = DrawingStore.drawingToSavedDrawing(ref.name, source);
+    const saved = drawingToSavedDrawing(ref.name, source);
     saved.artefacts = saved.artefacts.map(artefact => ({
         ...artefact,
         sortName: remap[artefact.sortName] ?? artefact.sortName
     }));
     saved.rocqProof = undefined;
     saved.proofTrace = undefined;
-    return DrawingStore.hydrateDrawing(saved, sortStore);
+    return hydrateDrawing(saved, sortStore);
 }
 
 /**

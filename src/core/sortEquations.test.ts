@@ -12,7 +12,7 @@ import { exportDrawingsToRocq } from '../rocq_export.ts';
 import { parseHrx, serializeHrx } from '../hrx/codec.ts';
 import { exportHrx } from '../hrx/export.ts';
 import { loadHrxArchive } from '../hrx/load.ts';
-import { newSortStore, makeVertex, makeEdge } from '../test-support/helpers.ts';
+import { newSortStore, makeVertex, makeEdge, flatSortStore } from '../test-support/helpers.ts';
 
 function triangleEdges(drawing: Drawing): Record<string, Artefact> {
     const v = makeVertex(drawing, 'v');
@@ -25,18 +25,6 @@ function triangleEdges(drawing: Drawing): Record<string, Artefact> {
 
 // The HRX equation-conflict checks below apply to sorts declared outside any
 // structure, which are exported through the flat `sorts.json` layout.
-function flatSortStore(): SortStore {
-    const sortStore = new SortStore();
-    sortStore.newSort('Vertex', {}, { position: 'position' }, () => null);
-    sortStore.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, { width: 'number' }, () => null);
-    sortStore.newSort('Triangle', { '1': 'Edge', '2': 'Edge', o: 'Edge' }, {}, () => null, undefined, [
-        '1.source = o.source',
-        '1.target = 2.source',
-        '2.target = o.target'
-    ]);
-    return sortStore;
-}
-
 function flatVertex(drawing: Drawing, label: string): Artefact {
     return drawing.newArtefact('Vertex', {}, { position: [0, 0], label }, 'root');
 }
