@@ -100,7 +100,7 @@ export function buildStructureCatalog(
         const isFO = checkIsFirstOrder(entry.drawing);
         const isDef = isDefinition(entry.drawing, isFO);
         const isAx = !isDef && entry.drawing.isAxiom;
-        const isAssump = !isDef && !isAx && (additionalAssumptions.has(canonicalName) || additionalAssumptions.has(entry.name));
+        const isAssump = !isDef && !isAx && additionalAssumptions.has(canonicalName);
 
         return {
             name: canonicalName,

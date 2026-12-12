@@ -91,3 +91,71 @@ describe('structure catalog derived category', () => {
         expect([...names].sort()).toEqual(['Ax', 'DerivedRule']);
     });
 });
+
+describe('additional assumption scoping', () => {
+    function makeScopedStore() {
+        const store = makeStore();
+        store.setStructure({
+            name: 'double',
+            substructures: {
+                vertical: { structure: 'category' },
+                horizontal: { structure: 'category' }
+            }
+        });
+
+        const { rule } = buildComposableEdgesRule();
+        store.addDrawing('RuleD', rule, 'category');
+        return store;
+    }
+
+    it('does not propagate a base structure assumption to substructure instances', () => {
+        const store = makeScopedStore();
+        store.setAdditionalAssumption('RuleD', true);
+
+        expect(store.isAdditionalAssumption('RuleD')).toBe(true);
+        expect(store.isAdditionalAssumption('double.vertical.RuleD')).toBe(false);
+        expect(store.isAdditionalAssumption('double.horizontal.RuleD')).toBe(false);
+
+        const categoryCatalog = store.getStructureCatalog('category')!;
+        expect(categoryCatalog.additionalAssumptions.map(item => item.name)).toEqual(['RuleD']);
+
+        const doubleCatalog = store.getStructureCatalog('double')!;
+        const vertical = doubleCatalog.substructures.find(sub => sub.name === 'vertical')!;
+        const horizontal = doubleCatalog.substructures.find(sub => sub.name === 'horizontal')!;
+        expect(vertical.additionalAssumptions).toEqual([]);
+        expect(horizontal.additionalAssumptions).toEqual([]);
+        expect(vertical.other.map(item => item.name)).toEqual(['double.vertical.RuleD']);
+        expect(horizontal.other.map(item => item.name)).toEqual(['double.horizontal.RuleD']);
+
+        expect(store.getStructureRuleNames('category', newSortStore()).has('RuleD')).toBe(true);
+        const doubleNames = store.getStructureRuleNames('double', newSortStore());
+        expect(doubleNames.has('double.vertical.RuleD')).toBe(false);
+        expect(doubleNames.has('double.horizontal.RuleD')).toBe(false);
+    });
+
+    it('keeps assumptions on sibling substructure instances independent', () => {
+        const store = makeScopedStore();
+        store.setAdditionalAssumption('double.vertical.RuleD', true);
+
+        expect(store.isAdditionalAssumption('RuleD')).toBe(false);
+        expect(store.isAdditionalAssumption('double.vertical.RuleD')).toBe(true);
+        expect(store.isAdditionalAssumption('double.horizontal.RuleD')).toBe(false);
+
+        const categoryCatalog = store.getStructureCatalog('category')!;
+        expect(categoryCatalog.additionalAssumptions).toEqual([]);
+        expect(categoryCatalog.other.map(item => item.name)).toEqual(['RuleD']);
+
+        const doubleCatalog = store.getStructureCatalog('double')!;
+        const vertical = doubleCatalog.substructures.find(sub => sub.name === 'vertical')!;
+        const horizontal = doubleCatalog.substructures.find(sub => sub.name === 'horizontal')!;
+        expect(vertical.additionalAssumptions.map(item => item.name)).toEqual(['double.vertical.RuleD']);
+        expect(horizontal.additionalAssumptions).toEqual([]);
+        expect(vertical.other).toEqual([]);
+        expect(horizontal.other.map(item => item.name)).toEqual(['double.horizontal.RuleD']);
+
+        const doubleNames = store.getStructureRuleNames('double', newSortStore());
+        expect(doubleNames.has('double.vertical.RuleD')).toBe(true);
+        expect(doubleNames.has('double.horizontal.RuleD')).toBe(false);
+        expect(store.getStructureRuleNames('category', newSortStore()).has('RuleD')).toBe(false);
+    });
+});

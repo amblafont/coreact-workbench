@@ -38,33 +38,44 @@ export function markAsAxiom(state: DrawingStoreState, name: string, isAxiom: boo
     }
 }
 
-export function isAdditionalAssumption(state: DrawingStoreState, name: string): boolean {
-    if (state.additionalAssumptions.has(name)) return true;
+/**
+ * Resolve a user-facing drawing name to its additional-assumption key.
+ *
+ * Stored drawings are keyed by their store name. Virtual substructure instances
+ * keep their fully qualified canonical name even though the same name may end
+ * with the local name of their source drawing.
+ */
+function additionalAssumptionKey(state: DrawingStoreState, name: string): string {
     const entry = findDrawingEntry(state, name);
-    return entry ? state.additionalAssumptions.has(entry.name) : false;
+    if (!entry) return name;
+    const localName = entry.localName ?? entry.name;
+    const ownAliases = [
+        entry.name,
+        localName,
+        `${entry.structureName}.${localName}`
+    ];
+    return ownAliases.includes(name) ? entry.name : name;
+}
+
+export function isAdditionalAssumption(state: DrawingStoreState, name: string): boolean {
+    return state.additionalAssumptions.has(additionalAssumptionKey(state, name));
 }
 
 export function setAdditionalAssumption(state: DrawingStoreState, name: string, isAssumption: boolean): void {
     const entry = findDrawingEntry(state, name);
-    const actualName = entry ? entry.name : name;
+    const key = additionalAssumptionKey(state, name);
     if (isAssumption) {
         if (entry && !entry.drawing.isRule) {
             throw new Error(`Consistency Check Failed: Drawing '${name}' cannot be an additional assumption: it is not a rule.`);
         }
-        state.additionalAssumptions.add(actualName);
-        state.additionalAssumptions.add(name);
+        state.additionalAssumptions.add(key);
     } else {
-        state.additionalAssumptions.delete(actualName);
-        state.additionalAssumptions.delete(name);
+        state.additionalAssumptions.delete(key);
     }
 }
 
 export function toggleAdditionalAssumption(state: DrawingStoreState, name: string): void {
-    if (state.additionalAssumptions.has(name)) {
-        state.additionalAssumptions.delete(name);
-    } else {
-        setAdditionalAssumption(state, name, true);
-    }
+    setAdditionalAssumption(state, name, !isAdditionalAssumption(state, name));
 }
 
 export function getAdditionalAssumptions(state: DrawingStoreState): Set<string> {
