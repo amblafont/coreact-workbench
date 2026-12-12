@@ -4,6 +4,10 @@ Tests must not read from examples/. Test data belongs in test-fixtures/. example
 tests can use test-fixtures/hrx/default.hrx but it is not a problem if it is not the same as examples/default.hrx.
 If the hrx format changes, update the files in test-fixtures/hrx so that they match the new format, rather than keeping
 a compatibility layer to load old format
+ 
+## New features
+
+When implementing a new feature, add a file in docs/ explaining this new feature with a small tutorial.
 
 ## graphify
 
