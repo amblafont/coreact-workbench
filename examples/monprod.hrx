@@ -1,168 +1,154 @@
-<===> sorts.json
+<===> structures.json
 [
   {
-    "name": "Vertex",
-    "data": {
-      "position": "position"
-    },
-    "deps": {},
-    "equations": []
-  },
-  {
-    "name": "Edge",
-    "data": {
-      "width": "number",
-      "bend": {
-        "type": "slider",
-        "min": -500,
-        "max": 500,
-        "default": 0
+    "name": "monoidal",
+    "sorts": [
+      {
+        "name": "Vertex",
+        "data": {
+          "position": "position"
+        },
+        "deps": {},
+        "equations": []
+      },
+      {
+        "name": "Edge",
+        "data": {
+          "width": "number",
+          "bend": {
+            "type": "slider",
+            "min": -500,
+            "max": 500,
+            "default": 0
+          }
+        },
+        "deps": {
+          "source": "Vertex",
+          "target": "Vertex"
+        },
+        "equations": []
+      },
+      {
+        "name": "Triangle",
+        "data": {
+          "bend": {
+            "type": "slider",
+            "min": -500,
+            "max": 500,
+            "default": 0
+          }
+        },
+        "deps": {
+          "1": "Edge",
+          "2": "Edge",
+          "o": "Edge"
+        },
+        "equations": [
+          "1.source = o.source",
+          "1.target = 2.source",
+          "2.target = o.target"
+        ]
+      },
+      {
+        "name": "isMono",
+        "data": {},
+        "deps": {
+          "arrow": "Edge"
+        },
+        "equations": []
+      },
+      {
+        "name": "isId",
+        "data": {},
+        "deps": {
+          "arrow": "Edge"
+        },
+        "equations": []
+      },
+      {
+        "name": "isProd",
+        "data": {},
+        "deps": {
+          "left": "Vertex",
+          "right": "Vertex",
+          "prod": "Vertex",
+          "projl": "Edge",
+          "projr": "Edge"
+        },
+        "equations": []
+      },
+      {
+        "name": "isTerminal",
+        "data": {},
+        "deps": {
+          "object": "Vertex"
+        },
+        "equations": []
+      },
+      {
+        "name": "isIso",
+        "data": {},
+        "deps": {
+          "arrow": "Edge"
+        },
+        "equations": []
+      },
+      {
+        "name": "MonOb",
+        "data": {},
+        "deps": {
+          "left": "Vertex",
+          "right": "Vertex",
+          "mon": "Vertex"
+        },
+        "equations": []
+      },
+      {
+        "name": "MonMor",
+        "data": {},
+        "deps": {
+          "left": "Edge",
+          "right": "Edge",
+          "mon": "Edge"
+        },
+        "equations": []
+      },
+      {
+        "name": "MonUnit",
+        "data": {},
+        "deps": {
+          "I": "Vertex"
+        },
+        "equations": []
+      },
+      {
+        "name": "MonUnitL",
+        "data": {},
+        "deps": {
+          "arrow": "Edge"
+        },
+        "equations": []
+      },
+      {
+        "name": "MonUnitR",
+        "data": {},
+        "deps": {
+          "arrow": "Edge"
+        },
+        "equations": []
+      },
+      {
+        "name": "MonAss",
+        "data": {},
+        "deps": {
+          "arrow": "Edge"
+        },
+        "equations": []
       }
-    },
-    "deps": {
-      "source": "Vertex",
-      "target": "Vertex"
-    },
-    "equations": []
-  },
-  {
-    "name": "Triangle",
-    "data": {
-      "bend": {
-        "type": "slider",
-        "min": -500,
-        "max": 500,
-        "default": 0
-      }
-    },
-    "deps": {
-      "1": "Edge",
-      "2": "Edge",
-      "o": "Edge"
-    },
-    "equations": [
-      "1.source = o.source",
-      "1.target = 2.source",
-      "2.target = o.target"
     ]
-  },
-  {
-    "name": "isMono",
-    "data": {},
-    "deps": {
-      "arrow": "Edge"
-    },
-    "equations": []
-  },
-  {
-    "name": "isId",
-    "data": {},
-    "deps": {
-      "arrow": "Edge"
-    },
-    "equations": []
-  },
-  {
-    "name": "isProd",
-    "data": {},
-    "deps": {
-      "left": "Vertex",
-      "right": "Vertex",
-      "prod": "Vertex",
-      "projl": "Edge",
-      "projr": "Edge"
-    },
-    "equations": []
-  },
-  {
-    "name": "isTerminal",
-    "data": {},
-    "deps": {
-      "object": "Vertex"
-    },
-    "equations": []
-  },
-  {
-    "name": "isIso",
-    "data": {},
-    "deps": {
-      "arrow": "Edge"
-    },
-    "equations": []
-  },
-  {
-    "name": "MonOb",
-    "data": {},
-    "deps": {
-      "left": "Vertex",
-      "right": "Vertex",
-      "mon": "Vertex"
-    },
-    "equations": []
-  },
-  {
-    "name": "MonMor",
-    "data": {},
-    "deps": {
-      "left": "Edge",
-      "right": "Edge",
-      "mon": "Edge"
-    },
-    "equations": []
-  },
-  {
-    "name": "MonUnit",
-    "data": {},
-    "deps": {
-      "I": "Vertex"
-    },
-    "equations": []
-  },
-  {
-    "name": "MonUnitL",
-    "data": {},
-    "deps": {
-      "arrow": "Edge"
-    },
-    "equations": []
-  },
-  {
-    "name": "MonUnitR",
-    "data": {},
-    "deps": {
-      "arrow": "Edge"
-    },
-    "equations": []
-  },
-  {
-    "name": "MonAss",
-    "data": {},
-    "deps": {
-      "arrow": "Edge"
-    },
-    "equations": []
   }
 ]
-<===> sorts/Vertex.js
-// Draw a vertex (circle) at data.position
-    const group = context.append("g")
-        .attr("transform", `translate(${data.position[0]}, ${data.position[1]})`);
-    group.append("circle")
-        .attr("r", 20)
-        .attr("fill", "#69b3a2")
-        .attr("stroke", "#333")
-        .attr("stroke-width", 2);
-    if (data.label) {
-        group.append("text")
-            .attr("text-anchor", "middle")
-            .attr("dy", ".3em") // Vertically center text
-            .attr("fill", "white")
-            .attr("font-family", "sans-serif")
-            .attr("font-size", "14px")
-            .text(data.label);
-    }
-    return group; // Return the group to store in Artefact
-<===> sorts/Edge.js
+<===> monoidal/Edge.js
 //!Require geometry
     const srcPos = data.source.position;
     const tgtPos = data.target.position;
@@ -245,7 +231,7 @@
             .text(data.label);
     }
     return lineGroup; // Return the line group
-<===> sorts/Triangle.js
+<===> monoidal/Triangle.js
 //!Require geometry
     // A triangle is composed of three edges: "1", "2", and "o".
     // Draw it like a 2-cell: a double arrow from the target of edge
@@ -317,7 +303,28 @@
         .attr("stroke-linecap", "round")
         .attr("stroke-linejoin", "round");
     return group;
-<===> sorts/isMono.js
+<===> monoidal/Vertex.js
+// Draw a vertex (circle) at data.position
+    const group = context.append("g")
+        .attr("transform", `translate(${data.position[0]}, ${data.position[1]})`);
+    group.append("circle")
+        .attr("r", 20)
+        .attr("fill", "#69b3a2")
+        .attr("stroke", "#333")
+        .attr("stroke-width", 2);
+    if (data.label) {
+        group.append("text")
+            .attr("text-anchor", "middle")
+            .attr("dy", ".3em") // Vertically center text
+            .attr("fill", "white")
+            .attr("font-family", "sans-serif")
+            .attr("font-size", "14px")
+            .text(data.label);
+    }
+    return group; // Return the group to store in Artefact
+<===> monoidal/isId.js
+return context.append("g");
+<===> monoidal/isMono.js
 //!Require geometry
     const srcPos = data.arrow.source.position;
     const tgtPos = data.arrow.target.position;
@@ -368,9 +375,7 @@
         .attr("stroke-width", strokeWidth)
         .attr("stroke-linecap", "round");
     return group;
-<===> sorts/isId.js
-return context.append("g");
-<===> js/geometry.js
+<===> monoidal/modules/geometry.js
 const VERTEX_RADIUS = 20;
     const HOOK_MARGIN = 4;
     const ret = {};
@@ -423,7 +428,7 @@ const VERTEX_RADIUS = 20;
         };
     };
     return ret;
-<===> category/drawings.json
+<===> monoidal/drawings.json
 {
   "drawings": [
     {
