@@ -12,7 +12,7 @@
         selectedStructureSortNames,
         displaySortName
     } from './store.svelte.ts';
-    import { startDraftForSort, setArtefactsVisibility } from './store.svelte.ts';
+    import { startDraftForSort, setArtefactsVisibility, createSortFromRootLayer } from './store.svelte.ts';
     import ArtefactNode from './ArtefactNode.svelte';
 
     let structureSorts = $derived(selectedStructureSortNames());
@@ -194,7 +194,16 @@
 {/snippet}
 
 <div class="sort-filter">
-    <label for="artefact-sort-filter-input">Sort filter</label>
+    <div class="sort-filter-top">
+        <label for="artefact-sort-filter-input">Sort filter</label>
+        <button
+            class="layer-btn new-sort-from-root-btn"
+            title="Create a new sort from top-level artefacts in the root layer"
+            aria-label="New sort from root layer"
+            disabled={!ui.selectedStructure}
+            onclick={createSortFromRootLayer}
+        >+ sort from root</button>
+    </div>
     <input
         id="artefact-sort-filter-input"
         type="text"
@@ -210,6 +219,21 @@
         Constructible only
     </label>
 </div>
+
+<style>
+    .sort-filter-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 4px;
+    }
+    .new-sort-from-root-btn {
+        font-size: 0.72rem;
+        padding: 2px 6px;
+        white-space: nowrap;
+    }
+</style>
 
 <!-- Top-level / un-remapped sorts -->
 {#each topLevelSorts as sortDef (sortDef.name)}

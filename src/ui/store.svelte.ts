@@ -158,6 +158,8 @@ export type {
     RecordedStatementInfo
 } from './store/drawings';
 
+export { createSortFromRootLayer } from './store/sorts';
+
 export {
     structureNames,
     setSelectedStructure,
