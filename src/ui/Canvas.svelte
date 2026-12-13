@@ -10,6 +10,7 @@
         applyPickedPosition,
         mergeBaseOpacityFor
     } from './store.svelte.ts';
+    import CanvasHeader from './CanvasHeader.svelte';
 
     const VIEW_BOUNDS = { min: 0.05, max: 20 };
     const FIT_PADDING = 80;
@@ -264,6 +265,8 @@
         <g id="canvas-content"></g>
     </g>
 </svg>
+
+<CanvasHeader />
 
 {#if viewReady}
     <div class="canvas-toolbar">

@@ -133,6 +133,15 @@ export interface SortDefinition {
     };
 }
 
+/**
+ * Whether a sort declares a draw body. Sorts without one are structural: they
+ * are recorded in drawings and export no `sorts/<Name>.js` section, so they
+ * produce no visible geometry on the canvas.
+ */
+export function sortHasDrawingImplementation(sortDef: SortDefinition): boolean {
+    return !!sortDef.source && sortDef.source.drawBody.trim().length > 0;
+}
+
 /** Apply a sort remap to a sort name, leaving unmapped sorts untouched. */
 export function remapSortName(sortName: string, remap: Record<string, string> | undefined): string {
     return remap && Object.prototype.hasOwnProperty.call(remap, sortName)
