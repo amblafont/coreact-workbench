@@ -139,6 +139,22 @@ export function analyseHrxArchive(
     const structuresJson = sections.get('structures.json');
     const structureRecords = structuresJson !== undefined ? parseStructureRecords(structuresJson) : [];
 
+    // Structure declarations store same-structure dependencies locally (e.g.
+    // `Triangle` rather than `category.Triangle`). Resolve them back to the
+    // canonical sort-store names used by existing sort definitions. Local
+    // names win over cross-structure names, matching materializeStructures.
+    const declaredOwnSorts = new Map<string, Set<string>>();
+    for (const record of structureRecords) {
+        declaredOwnSorts.set(record.name, new Set((record.sorts ?? []).map(sort => sort.name)));
+    }
+    const canonicalDependencyName = (structureName: string, depName: string): string => {
+        const localName = `${structureName}.${depName}`;
+        if (sortStore.getSort(localName) || declaredOwnSorts.get(structureName)?.has(depName)) {
+            return localName;
+        }
+        return sortStore.getSort(depName)?.name ?? depName;
+    };
+
     // 2. Modules
     const existingModules = sortStore.getAllModuleSources();
     const modulesAdded: string[] = [];
@@ -192,7 +208,9 @@ export function analyseHrxArchive(
         for (const sDecl of (st.sorts ?? [])) {
             const canonicalName = `${st.name}.${sDecl.name}`;
             const existing = sortStore.getSort(canonicalName);
-            const deps = sDecl.deps ? Object.values(sDecl.deps) : [];
+            const deps = sDecl.deps
+                ? Object.values(sDecl.deps).map(depName => canonicalDependencyName(st.name, depName))
+                : [];
             const equations = sDecl.equations ?? [];
             const body = sortSources.get(`${st.name}/${sDecl.name}`);
 
@@ -228,7 +246,7 @@ export function analyseHrxArchive(
                 }
                 if (sDecl.deps) {
                     for (const [k, v] of Object.entries(sDecl.deps)) {
-                        expectedDeps[k] = (v.includes('.') || v === 'Equality') ? v : `${st.name}.${v}`;
+                        expectedDeps[k] = canonicalDependencyName(st.name, v);
                     }
                 }
 

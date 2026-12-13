@@ -64,14 +64,17 @@ export function parseSortEquations(
         }
 
         const paths: string[][] = [];
-        let expectedLeafSort: string | null = null;
+        let expectedEndpointSort: string | null = null;
         for (const term of terms) {
             const segments = term.split(".");
             if (segments.some(segment => segment.length === 0)) {
                 throw new Error(`Consistency Check Failed: Invalid dependency path '${term}' in equation '${raw}' of sort '${sortName}'.`);
             }
+            if (segments.length < 2) {
+                throw new Error(`Consistency Check Failed: Dependency path '${term}' in equation '${raw}' of sort '${sortName}' must have depth >= 2 (it must identify a dependency inside a dependency).`);
+            }
             let currentSort: SortDefinition = { name: sortName, dependencies, attributes: {}, drawFunction: () => null, equations: [] };
-            let leafSort = "";
+            let endpointSort = "";
             for (const segment of segments) {
                 const depSortName = currentSort.dependencies[segment];
                 if (!depSortName) {
@@ -82,17 +85,14 @@ export function parseSortEquations(
                     throw new Error(`Consistency Check Failed: Dependency path '${term}' in equation '${raw}' of sort '${sortName}' references undefined sort '${depSortName}'.`);
                 }
                 currentSort = depSort;
-                leafSort = depSortName;
+                endpointSort = depSortName;
             }
-            // Only leaf paths (depth >= 2) can be identified with a variable in
-            // the Rocq header; direct dependencies are their own binders.
-            if (segments.length < 2 || Object.keys(currentSort.dependencies).length > 0) {
-                throw new Error(`Consistency Check Failed: Dependency path '${term}' in equation '${raw}' of sort '${sortName}' must end at a dependency with no dependencies of its own.`);
-            }
-            if (expectedLeafSort === null) {
-                expectedLeafSort = leafSort;
-            } else if (expectedLeafSort !== leafSort) {
-                throw new Error(`Consistency Check Failed: Equation '${raw}' of sort '${sortName}' equates paths of sorts '${expectedLeafSort}' and '${leafSort}'.`);
+            // Endpoint may be a leaf or a structured (non-leaf) dependency.
+            // Non-leaf equations imply equality of corresponding sub-dependencies.
+            if (expectedEndpointSort === null) {
+                expectedEndpointSort = endpointSort;
+            } else if (expectedEndpointSort !== endpointSort) {
+                throw new Error(`Consistency Check Failed: Equation '${raw}' of sort '${sortName}' equates paths of sorts '${expectedEndpointSort}' and '${endpointSort}'.`);
             }
             paths.push(segments);
         }

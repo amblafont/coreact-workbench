@@ -101,7 +101,54 @@ describe('sort equations', () => {
         )).toThrow(/unknown dependency 'missing'/);
         expect(() => sortStore.newSort(
             'BadDepth', { a: 'category.Edge' }, {}, () => null, undefined, ['a = a.source']
-        )).toThrow(/must end at a dependency with no dependencies/);
+        )).toThrow(/depth >= 2/);
+    });
+
+    it('accepts non-leaf endpoint paths and enforces their equality', () => {
+        const sortStore = newSortStore();
+        // Endpoints are Edge artefacts (non-leaf: Edge depends on source/target).
+        sortStore.newSort(
+            'SharedEdge',
+            { t1: 'category.Triangle', t2: 'category.Triangle' },
+            {},
+            () => null,
+            undefined,
+            ['t1.o = t2.1']
+        );
+        const def = sortStore.getSort('SharedEdge')!;
+        expect(def.equations[0].paths).toEqual([['t1', 'o'], ['t2', '1']]);
+
+        const bad = new Drawing(sortStore);
+        const v = makeVertex(bad, 'v');
+        const w = makeVertex(bad, 'w');
+        const tri1 = bad.newArtefact('category.Triangle', {
+            '1': makeEdge(bad, 't1-1', v, w),
+            '2': makeEdge(bad, 't1-2', w, v),
+            o: makeEdge(bad, 't1-o', v, v)
+        }, {}, 'root');
+        const tri2 = bad.newArtefact('category.Triangle', {
+            '1': makeEdge(bad, 't2-1', v, w), // different artefact than t1.o
+            '2': makeEdge(bad, 't2-2', w, v),
+            o: makeEdge(bad, 't2-o', v, v)
+        }, {}, 'root');
+        expect(() => bad.newArtefact('SharedEdge', { t1: tri1, t2: tri2 }, {}, 'root'))
+            .toThrow(/violates equation 't1.o = t2.1'/);
+
+        const good = new Drawing(sortStore);
+        const gv = makeVertex(good, 'gv');
+        const gw = makeVertex(good, 'gw');
+        const shared = makeEdge(good, 'shared', gv, gw);
+        const gtri1 = good.newArtefact('category.Triangle', {
+            '1': makeEdge(good, 'g1-1', gv, gw),
+            '2': makeEdge(good, 'g1-2', gw, gw),
+            o: shared
+        }, {}, 'root');
+        const gtri2 = good.newArtefact('category.Triangle', {
+            '1': shared,
+            '2': makeEdge(good, 'g2-2', gw, gw),
+            o: makeEdge(good, 'g2-o', gv, gw)
+        }, {}, 'root');
+        expect(good.newArtefact('SharedEdge', { t1: gtri1, t2: gtri2 }, {}, 'root')).toBeDefined();
     });
 
     it('rejects triangles whose endpoints are not provably equal, and accepts those that are', () => {
@@ -389,6 +436,72 @@ describe('sort equations', () => {
             '`(t_2_target : Vertex) `(t_2 : Edge t_1_target t_2_target) `(t_o : Edge t_1_source t_2_target), ' +
             'Triangle t_1 t_2 t_o -> Type.'
         );
+    });
+
+    it('exports Rocq headers for non-leaf endpoint equations by unifying implied components', () => {
+        const sortStore = flatSortStore();
+        // SharedEdge equates two non-leaf Edge endpoints (t1.o = t2.1).
+        // This implies t1.o.source=t2.1.source and t1.o.target=t2.1.target.
+        sortStore.newSort('SharedEdge', { t1: 'Triangle', t2: 'Triangle' }, {}, () => null, undefined, [
+            't1.o = t2.1'
+        ]);
+        const drawingStore = new DrawingStore();
+        drawingStore.addDrawing('D', new Drawing(sortStore), 'category');
+        const code = exportDrawingsToRocq(drawingStore.getAllDrawings(), sortStore);
+
+        // The shared edge (t1.o / t2.1) and its endpoints must be unified.
+        expect(code).toContain('Parameter SharedEdge :');
+        // Unified shared edge binder (t1_o) is present.
+        expect(code).toMatch(/`\(t1_o : Edge /);
+        // t2.1 must NOT get its own independent edge binder (it is unified with t1_o).
+        expect(code).not.toMatch(/`\(t2_1 : Edge/);
+        // Implied component unification: t2.1.source/target are unified with t1.o.source/target,
+        // so no separate t2_1_source / t2_1_target generalized binders.
+        expect(code).not.toMatch(/`\(t2_1_source : Vertex\)/);
+        expect(code).not.toMatch(/`\(t2_1_target : Vertex\)/);
+        // The t2 triangle uses t1_o in place of t2_1.
+        expect(code).toMatch(/Triangle t1_o t2_2 t2_o/);
+    });
+
+    it('round-trips non-leaf equations through HRX', () => {
+        const sortStore = new SortStore();
+        const drawingStore = new DrawingStore();
+        drawingStore.setStructure({
+            name: 'category',
+            sorts: [
+                { name: 'Vertex', data: { position: 'position', label: 'string' }, deps: {} },
+                { name: 'Edge', data: { width: 'number', label: 'string' }, deps: { source: 'Vertex', target: 'Vertex' } },
+                { name: 'Triangle', deps: { '1': 'Edge', '2': 'Edge', o: 'Edge' }, equations: ['1.source = o.source', '1.target = 2.source', '2.target = o.target'] },
+                { name: 'SharedEdge', deps: { t1: 'Triangle', t2: 'Triangle' }, equations: ['t1.o = t2.1'] }
+            ]
+        });
+        drawingStore.syncStructureSorts(sortStore);
+        sortStore.setSortSource('category.SharedEdge', { drawBody: 'return null;', requires: [] });
+
+        const drawing = new Drawing(sortStore);
+        const v = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v' }, 'root');
+        const w = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'w' }, 'root');
+        const shared = drawing.newArtefact('category.Edge', { source: v, target: w }, { width: 2, label: 'shared' }, 'root');
+        const e1 = drawing.newArtefact('category.Edge', { source: v, target: w }, { width: 2, label: 'e1' }, 'root');
+        const e2 = drawing.newArtefact('category.Edge', { source: w, target: w }, { width: 2, label: 'e2' }, 'root');
+        const e3 = drawing.newArtefact('category.Edge', { source: v, target: w }, { width: 2, label: 'e3' }, 'root');
+        const e4 = drawing.newArtefact('category.Edge', { source: w, target: w }, { width: 2, label: 'e4' }, 'root');
+        const t1 = drawing.newArtefact('category.Triangle', { '1': e1, '2': e2, o: shared }, {}, 'root');
+        const t2 = drawing.newArtefact('category.Triangle', { '1': shared, '2': e4, o: e3 }, {}, 'root');
+        drawing.newArtefact('category.SharedEdge', { t1, t2 }, {}, 'root');
+        drawingStore.addDrawing('D', drawing, 'category');
+
+        const hrx = exportHrx(['category.D'], sortStore, drawingStore);
+        const structures = JSON.parse(parseHrx(hrx).sections.get('structures.json')!) as Array<{
+            name: string; sorts: Array<{ name: string; equations?: string[] }>;
+        }>;
+        expect(structures[0].sorts.find(s => s.name === 'SharedEdge')?.equations).toEqual(['t1.o = t2.1']);
+
+        const freshSorts = new SortStore();
+        const freshDrawings = new DrawingStore();
+        const loaded = loadHrxArchive(hrx, freshSorts, freshDrawings);
+        expect(loaded.sortsAdded).toContain('category.SharedEdge');
+        expect(freshSorts.getSort('category.SharedEdge')!.equations.map(e => e.raw)).toEqual(['t1.o = t2.1']);
     });
 
     it('applies a second-order rule whose premise equalities justify sort equations', () => {

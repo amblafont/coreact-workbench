@@ -734,6 +734,61 @@ describe('HRX algebraic structures', () => {
         ]);
     });
 
+    it('localizes same-structure dependency names on export and keeps them on round-trip', () => {
+        const canonicalArchive = archiveWithStructures([
+            {
+                name: 'category',
+                sorts: [
+                    { name: 'Vertex', data: { position: 'position' }, deps: {} },
+                    { name: 'Edge', data: { width: 'number' }, deps: { source: 'category.Vertex', target: 'Vertex' } },
+                    {
+                        name: 'Triangle',
+                        data: {},
+                        deps: { '1': 'category.Edge', '2': 'Edge', o: 'Edge' }
+                    },
+                    { name: 'testassoc', data: {}, deps: { triangle: 'category.Triangle' } }
+                ]
+            }
+        ]);
+        const sortStore = new SortStore();
+        const drawingStore = new DrawingStore();
+        loadHrxArchive(canonicalArchive, sortStore, drawingStore);
+
+        const category = drawingStore.getStructure('category')!;
+        expect(category.sorts?.find(sort => sort.name === 'Edge')?.deps).toEqual({
+            source: 'Vertex', target: 'Vertex'
+        });
+        expect(category.sorts?.find(sort => sort.name === 'Triangle')?.deps).toEqual({
+            '1': 'Edge', '2': 'Edge', o: 'Edge'
+        });
+        expect(category.sorts?.find(sort => sort.name === 'testassoc')?.deps).toEqual({
+            triangle: 'Triangle'
+        });
+
+        const exported = exportHrx(['category.Example'], sortStore, drawingStore);
+        const exportedStructures = JSON.parse(parseHrx(exported).sections.get('structures.json')!) as Array<any>;
+        const exportedCategory = exportedStructures.find(s => s.name === 'category');
+        expect(exportedCategory.sorts.find((sort: any) => sort.name === 'testassoc').deps).toEqual({
+            triangle: 'Triangle'
+        });
+
+        const roundTrip = loadHrxArchive(exported, sortStore, drawingStore);
+        expect(roundTrip.structuresKept).toContain('category');
+        expect(roundTrip.structuresReplaced).toEqual([]);
+    });
+
+    it('keeps cross-structure dependency prefixes when structures are stored', () => {
+        const drawingStore = new DrawingStore();
+        drawingStore.setStructure({
+            name: 'category',
+            sorts: [{ name: 'Uses', deps: { vertex: 'other.Vertex' } }]
+        });
+
+        expect(drawingStore.getStructure('category')?.sorts?.[0].deps).toEqual({
+            vertex: 'other.Vertex'
+        });
+    });
+
     it('imports structures and round-trips them through export', () => {
         const archive = archiveWithStructures([
             { name: 'Mono', sorts: [{ name: 'Vertex', data: { position: 'position' }, deps: {} }] },

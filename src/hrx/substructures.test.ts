@@ -173,6 +173,33 @@ describe('HRX archive round-trip with substructures', () => {
         ]);
     });
 
+    it('localizes substructure dependency paths on export', () => {
+        const drawingStore = new DrawingStore();
+        drawingStore.setStructure({
+            name: 'doublecategory',
+            sorts: [
+                { name: 'Vertex', copyOf: 'category.Vertex' },
+                { name: 'Pair', deps: { left: 'doublecategory.vertical.Edge', right: 'vertical.Edge' } }
+            ],
+            substructures: {
+                vertical: { structure: 'category', remap: { Vertex: 'Vertex' } }
+            }
+        });
+
+        expect(drawingStore.getStructure('doublecategory')?.sorts?.find(sort => sort.name === 'Pair')?.deps).toEqual({
+            left: 'vertical.Edge',
+            right: 'vertical.Edge'
+        });
+
+        const archive = exportHrx([], new SortStore(), drawingStore);
+        const structures = JSON.parse(parseHrx(archive).sections.get('structures.json')!) as Array<any>;
+        const exported = structures.find(structure => structure.name === 'doublecategory');
+        expect(exported.sorts.find((sort: any) => sort.name === 'Pair').deps).toEqual({
+            left: 'vertical.Edge',
+            right: 'vertical.Edge'
+        });
+    });
+
     it('reports an error when a substructure references an unavailable structure', () => {
         const sortStore = newSortStore();
         const drawingStore = new DrawingStore();

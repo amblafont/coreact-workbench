@@ -1,6 +1,11 @@
 import type { Drawing } from './drawing.svelte.ts';
 import { artefactChildren } from './artefact.svelte.ts';
-import type { SortStore } from './sorts';
+import type { SortDefinition, SortStore } from './sorts';
+import {
+    PathUnifier,
+    collectEquationClasses,
+    unifyEquationPaths
+} from './pathEquations';
 
 export interface InferredSortFromDrawing {
     dependencies: Record<string, string>;
@@ -30,42 +35,43 @@ function uniqueKey(base: string, used: Set<string>): string {
     return key;
 }
 
-function pathLeafSortName(
+function pathEndpointSortName(
     rootDependencies: Record<string, string>,
     path: string[],
     sortStore: SortStore
-): { leafSortName: string; leafHasDependencies: boolean } | null {
+): string | null {
     let currentDependencies = rootDependencies;
-    let leafSortName = '';
+    let endpointSortName = '';
     for (const segment of path) {
         const depSortName = currentDependencies[segment];
         if (!depSortName) return null;
         const depSort = sortStore.getSort(depSortName);
         if (!depSort) return null;
         currentDependencies = depSort.dependencies;
-        leafSortName = depSortName;
+        endpointSortName = depSortName;
     }
-    const leafSort = sortStore.getSort(leafSortName);
-    if (!leafSort) return null;
-    return { leafSortName: leafSort.name, leafHasDependencies: Object.keys(leafSort.dependencies).length > 0 };
+    return endpointSortName || null;
 }
 
 function canUseAsEquationPath(
     rootDependencies: Record<string, string>,
     path: string[],
     sortStore: SortStore
-): { ok: true; leafSortName: string } | { ok: false; reason: string } {
+): { ok: true; endpointSortName: string } | { ok: false; reason: string } {
     if (path.length < 2) return { ok: false, reason: `path '${path.join('.')}' has depth < 2` };
-    const leaf = pathLeafSortName(rootDependencies, path, sortStore);
-    if (!leaf) return { ok: false, reason: `path '${path.join('.')}' does not resolve in the inferred signature` };
-    if (leaf.leafHasDependencies) {
-        return { ok: false, reason: `path '${path.join('.')}' must end at a dependency with no dependencies of its own` };
-    }
-    return { ok: true, leafSortName: leaf.leafSortName };
+    const endpointSortName = pathEndpointSortName(rootDependencies, path, sortStore);
+    if (!endpointSortName) return { ok: false, reason: `path '${path.join('.')}' does not resolve in the inferred signature` };
+    // Non-leaf endpoints are allowed; non-leaf equations imply equality of
+    // corresponding sub-dependencies.
+    return { ok: true, endpointSortName };
 }
 
 function eqKey(paths: string[][]): string {
     return paths.map(p => p.join('.')).slice().sort().join(' = ');
+}
+
+function maxPathDepth(paths: string[][]): number {
+    return Math.max(...paths.map(p => p.length));
 }
 
 export function inferSortFromRootLayer(drawing: Drawing, sortStore: SortStore): InferredSortFromDrawing {
@@ -97,7 +103,7 @@ export function inferSortFromRootLayer(drawing: Drawing, sortStore: SortStore): 
     }
 
     const representativePathByArtefact = new Map<import('./artefact.svelte.ts').Artefact, string[]>();
-    const equations: string[][][] = [];
+    const candidateEquations: string[][][] = [];
     const seenEq = new Set<string>();
 
     function addEquation(paths: string[][], context: string): void {
@@ -111,28 +117,30 @@ export function inferSortFromRootLayer(drawing: Drawing, sortStore: SortStore): 
         }
         if (uniq.length < 2) return;
 
-        let leafSortName: string | null = null;
+        let endpointSortName: string | null = null;
         for (const p of uniq) {
             const check = canUseAsEquationPath(dependencies, p, sortStore);
             if (!check.ok) {
                 throw new Error(`Cannot create a sort from the root layer: ${context} produces an unsupported equation path (${check.reason}).`);
             }
-            if (leafSortName === null) leafSortName = check.leafSortName;
-            else if (leafSortName !== check.leafSortName) {
-                throw new Error(`Cannot create a sort from the root layer: ${context} equates paths of different sorts ('${leafSortName}' and '${check.leafSortName}').`);
+            if (endpointSortName === null) endpointSortName = check.endpointSortName;
+            else if (endpointSortName !== check.endpointSortName) {
+                throw new Error(`Cannot create a sort from the root layer: ${context} equates paths of different sorts ('${endpointSortName}' and '${check.endpointSortName}').`);
             }
         }
 
         const key = eqKey(uniq);
         if (seenEq.has(key)) return;
         seenEq.add(key);
-        equations.push(uniq);
+        candidateEquations.push(uniq);
     }
 
     function visit(art: import('./artefact.svelte.ts').Artefact, path: string[]): void {
         const existing = representativePathByArtefact.get(art);
         if (existing) {
             addEquation([existing, path], `shared dependency '${typeof art.data.label === 'string' && art.data.label ? art.data.label : art.sortName}'`);
+            // Don't recurse: descendant equations would be redundant with this
+            // (possibly non-leaf) equation and are implied by it.
             return;
         }
         representativePathByArtefact.set(art, path);
@@ -168,8 +176,40 @@ export function inferSortFromRootLayer(drawing: Drawing, sortStore: SortStore): 
         }
     }
 
-    const equationStrings = equations
-        .map(paths => paths.map(p => p.join('.')).join(' = '))
+    // Seed the unifier with equations declared by the dependency sorts. These
+    // hold for every instance of the inferred signature and must not be emitted
+    // again as inferred equations.
+    const signature: SortDefinition = {
+        name: '__inferred_sort__',
+        dependencies,
+        attributes: {},
+        drawFunction: () => null,
+        equations: []
+    };
+    const unifier = new PathUnifier();
+    collectEquationClasses(sortStore, signature, [], unifier);
+
+    // Process more general (shallower) equations first so that a non-leaf
+    // equation subsumes any descendant equations inferred from the same
+    // identification.
+    const ordered = candidateEquations
+        .slice()
+        .sort((a, b) => maxPathDepth(a) - maxPathDepth(b) || eqKey(a).localeCompare(eqKey(b)));
+
+    const kept: string[][][] = [];
+    for (const cand of ordered) {
+        const firstRoot = unifier.find(cand[0]);
+        if (cand.every(p => unifier.find(p) === firstRoot)) continue;
+        kept.push(cand);
+        unifyEquationPaths(unifier, sortStore, signature, cand);
+    }
+
+    const equationStrings = kept
+        .map(paths => paths
+            .slice()
+            .sort((a, b) => a.join('.').localeCompare(b.join('.')))
+            .map(p => p.join('.'))
+            .join(' = '))
         .sort((a, b) => a.localeCompare(b));
 
     return { dependencies, equations: equationStrings, keysByArtefactId };

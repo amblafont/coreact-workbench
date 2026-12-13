@@ -1,5 +1,10 @@
 import { generateFirstOrderReverseRules, reverseRuleEntryName } from "./index.svelte.ts";
 import type { Artefact, Drawing, DrawingStore, Layer, SortDefinition, SortStore } from "./index.svelte.ts";
+import {
+    PathUnifier,
+    collectEquationClasses,
+    type DependencyPath
+} from "./core/pathEquations";
 
 export interface RocqDrawingRef {
     name: string;
@@ -179,61 +184,6 @@ function getSort(sortStore: SortStore, name: string): SortDefinition {
         throw new Error(`Consistency Check Failed: Sort '${name}' is not defined.`);
     }
     return def;
-}
-
-type DependencyPath = string[];
-
-function pathKey(path: DependencyPath): string {
-    return JSON.stringify(path);
-}
-
-class PathUnifier {
-    private readonly parent = new Map<string, string>();
-
-    find(path: DependencyPath): string {
-        const key = pathKey(path);
-        const current = this.parent.get(key);
-        if (!current) {
-            this.parent.set(key, key);
-            return key;
-        }
-        if (current === key) {
-            return key;
-        }
-        const root = this.find(JSON.parse(current) as DependencyPath);
-        this.parent.set(key, root);
-        return root;
-    }
-
-    union(a: DependencyPath, b: DependencyPath): void {
-        const rootA = this.find(a);
-        const rootB = this.find(b);
-        if (rootA !== rootB) {
-            this.parent.set(rootB, rootA);
-        }
-    }
-}
-
-/**
- * Collect equalities declared by a sort together with those declared by its
- * dependencies. Dependency sorts are already validated when declared, so their
- * paths can be prefixed onto the current sort's dependency tree.
- */
-function collectEquationClasses(
-    sortStore: SortStore,
-    def: SortDefinition,
-    prefix: DependencyPath,
-    unifier: PathUnifier
-): void {
-    for (const equation of def.equations) {
-        const paths = equation.paths.map(path => [...prefix, ...path]);
-        for (let i = 1; i < paths.length; i++) {
-            unifier.union(paths[0], paths[i]);
-        }
-    }
-    for (const [depKey, depSortName] of Object.entries(def.dependencies)) {
-        collectEquationClasses(sortStore, getSort(sortStore, depSortName), [...prefix, depKey], unifier);
-    }
 }
 
 /**

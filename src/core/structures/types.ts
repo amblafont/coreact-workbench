@@ -95,8 +95,20 @@ export function normalizeStructureDefinition(def: StructureDefinition): Structur
             const data = rawSort.data && typeof rawSort.data === 'object' && !Array.isArray(rawSort.data)
                 ? rawSort.data as Record<string, AttributeType>
                 : undefined;
+            // Dependency names are resolved against the enclosing structure first
+            // (see materializeStructures), so the same-structure prefix is
+            // redundant. Normalize it away at ingestion so stored structures and
+            // HRX exports use the local spelling consistently. Cross-structure
+            // dependencies keep their prefix. `copyOf` is left untouched because
+            // it is looked up directly as a canonical sort-store key.
             const deps = rawSort.deps && typeof rawSort.deps === 'object' && !Array.isArray(rawSort.deps)
-                ? rawSort.deps as Record<string, string>
+                ? Object.fromEntries(
+                    Object.entries(rawSort.deps as Record<string, string>).map(([key, depName]) => {
+                        if (typeof depName !== 'string') return [key, depName];
+                        const prefix = `${name}.`;
+                        return [key, depName.startsWith(prefix) ? depName.slice(prefix.length) : depName];
+                    })
+                ) as Record<string, string>
                 : undefined;
             const equations = Array.isArray(rawSort.equations)
                 ? rawSort.equations.filter((e): e is string => typeof e === 'string')
