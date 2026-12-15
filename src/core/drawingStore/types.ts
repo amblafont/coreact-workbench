@@ -29,7 +29,6 @@ export interface SavedDrawing {
     isAxiom?: boolean;
     structureName?: string;
     parentName?: string;
-    proved?: boolean;
     rocqProof?: string;
     proofTrace?: ProofTrace;
 }
@@ -40,7 +39,6 @@ export interface DrawingStoreSnapshotEntry {
     saved: SavedDrawing;
     parentName?: string;
     structureName: string;
-    proved: boolean;
 }
 
 export interface DrawingStoreEntry {
@@ -49,5 +47,4 @@ export interface DrawingStoreEntry {
     structureName: string;
     localName?: string;
     parentName?: string;
-    proved: boolean;
 }

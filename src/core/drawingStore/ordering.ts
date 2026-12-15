@@ -56,11 +56,6 @@ export function renameDrawing(state: DrawingStoreState, oldName: string, newName
         state.meta.delete(oldName);
         state.meta.set(trimmed, m);
     }
-    if (state.proved.has(oldName)) {
-        const p = state.proved.get(oldName)!;
-        state.proved.delete(oldName);
-        state.proved.set(trimmed, p);
-    }
     if (state.drawingStructures.has(oldName)) {
         const s = state.drawingStructures.get(oldName)!;
         state.drawingStructures.delete(oldName);
@@ -90,7 +85,6 @@ export function deleteDrawing(state: DrawingStoreState, name: string): boolean {
     }
     const removed = state.drawings.delete(name);
     state.meta.delete(name);
-    state.proved.delete(name);
     state.drawingStructures.delete(name);
     state.additionalAssumptions.delete(name);
     return removed;
@@ -106,7 +100,6 @@ export function setDrawingParent(state: DrawingStoreState, name: string, parentN
 export function clear(state: DrawingStoreState): void {
     state.drawings.clear();
     state.meta.clear();
-    state.proved.clear();
     state.structures.clear();
     state.drawingStructures.clear();
     state.additionalAssumptions.clear();

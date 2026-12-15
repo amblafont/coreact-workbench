@@ -88,7 +88,6 @@
 
 <div
     class:active={isActive}
-    class:proved={drawing.proved}
     class:first-order={!isChild && drawing.isFirstOrder}
     class:second-order={!isChild && drawing.isRule && !drawing.isFirstOrder}
     class:drawing-child-row={isChild}
@@ -104,7 +103,7 @@
         />
         <span
             class="drawing-title"
-            title="Drawing: {drawing.name} ({drawing.drawing.getAllLayers().length} layers, {drawing.drawing.getArtefacts().length} artefacts){drawing.isRule ? (drawing.isFirstOrder ? ' [First-Order Rule]' : ' [Rule]') : ''}{drawing.proved ? ' [Proved]' : ''}"
+            title="Drawing: {drawing.name} ({drawing.drawing.getAllLayers().length} layers, {drawing.drawing.getArtefacts().length} artefacts){drawing.isRule ? (drawing.isFirstOrder ? ' [First-Order Rule]' : ' [Rule]') : ''}"
         >{drawing.localName ?? drawing.name}</span>
         {#if drawing.drawing.rocqProof}
             <button
@@ -127,9 +126,6 @@
         {/if}
         {#if isActive}
             <span class="active-badge" title="Currently active on canvas">Editing</span>
-        {/if}
-        {#if drawing.proved}
-            <span class="proved-badge" title="First-order statement whose child layer has been proved in the root layer">Proved</span>
         {/if}
         {#if recStatus}
             {#if recStatus.isMain}

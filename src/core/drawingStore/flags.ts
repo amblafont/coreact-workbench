@@ -81,10 +81,3 @@ export function toggleAdditionalAssumption(state: DrawingStoreState, name: strin
 export function getAdditionalAssumptions(state: DrawingStoreState): Set<string> {
     return new Set(state.additionalAssumptions);
 }
-
-export function setDrawingProved(state: DrawingStoreState, name: string, proved: boolean): void {
-    if (!state.drawings.has(name)) {
-        throw new Error(`Consistency Check Failed: Drawing '${name}' does not exist.`);
-    }
-    state.proved.set(name, proved);
-}

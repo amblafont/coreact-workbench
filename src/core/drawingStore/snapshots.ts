@@ -13,8 +13,7 @@ export function snapshotDrawings(state: DrawingStoreState): DrawingStoreSnapshot
         name: entry.name,
         saved: drawingToSavedDrawing(entry.name, entry.drawing),
         parentName: entry.parentName,
-        structureName: entry.structureName,
-        proved: entry.proved
+        structureName: entry.structureName
     }));
 }
 
@@ -54,11 +53,6 @@ export function restoreDrawingsSnapshot(
             entry.name,
             requireStructureName(entry.structureName, entry.name)
         );
-        if (entry.proved) {
-            state.proved.set(entry.name, true);
-        } else {
-            state.proved.delete(entry.name);
-        }
     }
 
     // Rebuild the map so the drawings panel sees the snapshot order again.

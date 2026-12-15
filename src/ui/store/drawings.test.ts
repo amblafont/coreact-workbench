@@ -10,7 +10,7 @@ import {
     deleteSelectedDrawings,
     getSelectedDrawingNames,
     renameDrawingName,
-    syncProvedStatus,
+    recordProvableGoal,
     splitFirstOrderRecording,
     isCompleteProofScript,
     openProofEditor,
@@ -63,7 +63,7 @@ describe('export selection bookkeeping', () => {
     });
 });
 
-describe('first-order statement proved status', () => {
+describe('recording a provable first-order goal', () => {
     beforeEach(() => {
         getDrawing().clear(true);
         drawingStore.clear();
@@ -77,45 +77,20 @@ describe('first-order statement proved status', () => {
         ui.activeDrawingName = null;
     });
 
-    function buildStatement(provable: boolean): void {
+    function buildStatement(): void {
         const a = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'a' }, 'root');
         const b = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'b' }, 'root');
-        if (provable) {
-            getDrawing().newArtefact('category.Edge', { source: a, target: b }, { width: 2, bend: 0, label: 'g' }, 'root');
-        }
+        getDrawing().newArtefact('category.Edge', { source: a, target: b }, { width: 2, bend: 0, label: 'g' }, 'root');
         getDrawing().addLayer('goal', 'Goal', 'root');
         getDrawing().newArtefact('category.Edge', { source: a, target: b }, { width: 2, bend: 0, label: 'c' }, 'goal');
     }
 
-    it('marks a provable first-order statement as proved', () => {
-        buildStatement(true);
-        drawingStore.addDrawing('Statement', getDrawing(), 'category');
-        ui.activeDrawingName = 'Statement';
-        syncProvedStatus();
-        expect(drawingStore.getDrawing('Statement')?.proved).toBe(false || true);
-    });
-
-    it('clears a previously set proved flag when the statement is no longer provable', () => {
-        buildStatement(false);
-        drawingStore.addDrawing('Statement', getDrawing(), 'category');
-        drawingStore.setDrawingProved('Statement', true);
-        ui.activeDrawingName = 'Statement';
-        syncProvedStatus();
-        expect(drawingStore.getDrawing('Statement')?.proved).toBe(false);
-    });
-
-    it('handles an unsaved active drawing without crashing', () => {
-        buildStatement(true);
-        syncProvedStatus();
-        expect(true).toBe(true);
-    });
-
-    it('records an exact proof to the rocq recorder when proved', () => {
-        buildStatement(true);
+    it('records an exact proof to the rocq recorder when the goal is provable', () => {
+        buildStatement();
         drawingStore.addDrawing('Statement', getDrawing(), 'category');
         ui.activeDrawingName = 'Statement';
         rocqRecorder.start(getDrawing(), 'Statement', sortStore);
-        syncProvedStatus();
+        recordProvableGoal();
         const script = rocqRecorder.stop();
         expect(script).toContain('exact ');
     });
@@ -365,7 +340,7 @@ describe('rocq recording proof attachment', () => {
         expect(rocqRecorder.isActive()).toBe(true);
         // Solving the main goal with no subgoal pending stops the recording by
         // itself and opens the export window, so no manual stop is needed.
-        syncProvedStatus();
+        recordProvableGoal();
         expect(rocqRecorder.isActive()).toBe(false);
 
         const rule = drawingStore.getDrawing('Statement');
@@ -551,7 +526,7 @@ describe('proof recording subgoal navigation', () => {
             );
             expect(getDrawing().checkLayerProvable(goal!.id).provable).toBe(true);
         }
-        syncProvedStatus();
+        recordProvableGoal();
     }
 
     it('loads the next pending subgoal as soon as a subgoal is solved', () => {
@@ -623,7 +598,7 @@ describe('proof recording subgoal navigation', () => {
             'root'
         );
         expect(host.checkLayerProvable(goal.id).provable).toBe(true);
-        syncProvedStatus();
+        recordProvableGoal();
 
         expect(rocqRecorder.isActive()).toBe(false);
         expect(ui.activeDrawingName).toBe('Host');
@@ -653,7 +628,7 @@ describe('proof recording subgoal navigation', () => {
         host.newArtefact('category.Edge', { source: byLabel(host, 'b'), target: byLabel(host, 'a') }, { width: 2, bend: 0, label: 'back' }, 'root');
         expect(host.checkLayerProvable(goal.id).provable).toBe(true);
 
-        syncProvedStatus();
+        recordProvableGoal();
 
         expect(rocqRecorder.isActive()).toBe(true);
         expect(ui.activeDrawingName).toBe(subA);
@@ -668,7 +643,7 @@ describe('proof recording subgoal navigation', () => {
         const goal = goalLayerOfCurrentDrawing()!;
         expect(stmt.checkLayerProvable(goal.id).provable).toBe(true);
 
-        syncProvedStatus();
+        recordProvableGoal();
 
         expect(rocqRecorder.isActive()).toBe(false);
         expect(ui.recordingActive).toBe(false);
@@ -719,7 +694,7 @@ describe('proof recording subgoal navigation', () => {
         expect(ui.activeDrawingName).toBe(subB);
 
         setActiveDrawing(subA);
-        syncProvedStatus();
+        recordProvableGoal();
         expect(ui.activeDrawingName).toBe(subA);
         expect(rocqRecorder.isActive()).toBe(true);
         expect(pendingProofCount()).toBe(1);
@@ -753,7 +728,7 @@ describe('proof recording subgoal navigation', () => {
         const [subA] = applyRule();
 
         setActiveDrawing('Other');
-        syncProvedStatus();
+        recordProvableGoal();
 
         expect(ui.activeDrawingName).toBe('Other');
         expect(rocqRecorder.isActive()).toBe(true);
@@ -767,7 +742,7 @@ describe('proof recording subgoal navigation', () => {
         setActiveDrawing('Host');
         expect(rocqRecorder.isActive()).toBe(false);
 
-        expect(() => syncProvedStatus()).not.toThrow();
+        expect(() => recordProvableGoal()).not.toThrow();
         expect(ui.activeDrawingName).toBe('Host');
         expect(ui.proofEditorName).toBeNull();
     });

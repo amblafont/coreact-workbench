@@ -11,7 +11,6 @@ import type { DrawingStoreEntry } from './types';
 export interface DrawingStoreState {
     drawings: SvelteMap<string, Drawing>;
     meta: SvelteMap<string, { parentName?: string }>;
-    proved: SvelteMap<string, boolean>;
     structures: SvelteMap<string, StructureDefinition>;
     drawingStructures: SvelteMap<string, string>;
     additionalAssumptions: SvelteSet<string>;
@@ -21,7 +20,6 @@ export function createDrawingStoreState(): DrawingStoreState {
     return {
         drawings: new SvelteMap<string, Drawing>(),
         meta: new SvelteMap<string, { parentName?: string }>(),
-        proved: new SvelteMap<string, boolean>(),
         structures: new SvelteMap<string, StructureDefinition>(),
         drawingStructures: new SvelteMap<string, string>(),
         additionalAssumptions: new SvelteSet<string>()
@@ -56,7 +54,6 @@ export function entryFor(state: DrawingStoreState, name: string): DrawingStoreEn
         drawing,
         structureName: sName,
         localName,
-        parentName: state.meta.get(name)?.parentName,
-        proved: !!state.proved.get(name)
+        parentName: state.meta.get(name)?.parentName
     };
 }

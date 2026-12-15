@@ -23,20 +23,6 @@ describe('drawing-store reactivity (live-drawing field updates)', () => {
         expect(read()).toBe(true);
     });
 
-    it('setDrawingProved propagates to a $derived reading the stored drawing', () => {
-        const { rule } = buildComposableEdgesRule();
-        store.addDrawing('D', rule, 'category');
-        let proved = $derived(store.getDrawing('D')?.proved);
-        const read = () => proved;
-        expect(read()).toBe(false);
-
-        store.setDrawingProved('D', true);
-        expect(read()).toBe(true);
-
-        store.setDrawingProved('D', false);
-        expect(read()).toBe(false);
-    });
-
     it('setDrawingParent propagates to a $derived reading the stored drawing', () => {
         const { rule } = buildComposableEdgesRule();
         store.addDrawing('C', rule, 'category');

@@ -909,10 +909,6 @@ body {
     border-left: 3px solid #e67e22;
     background-color: #fdf2e9;
 }
-.drawing-row.proved {
-    background-color: #d4edda;
-    border-color: #28a745;
-}
 .drawing-title {
     font-weight: 600;
     color: #2c3e50;
@@ -1201,17 +1197,6 @@ body {
     font-size: 0.7em;
     font-weight: bold;
     background-color: #16a085;
-    color: white;
-    padding: 2px 5px;
-    border-radius: 3px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    margin-left: 4px;
-}
-.proved-badge {
-    font-size: 0.7em;
-    font-weight: bold;
-    background-color: #28a745;
     color: white;
     padding: 2px 5px;
     border-radius: 3px;

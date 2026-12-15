@@ -12,7 +12,6 @@ import {
     filterSolvesGoalRuleApplications,
     getFirstOrderStatementChildLayer,
     isEqualityRule,
-    computeProved,
     formatSortNameForStructure,
     getAllSubstructureRuleInstances,
     type Drawing,
@@ -31,7 +30,7 @@ import {
     pushToast
 } from './state.svelte.ts';
 import { withProofUndo } from './proofUndo.svelte.ts';
-import { syncProvedStatus } from './drawings';
+import { recordProvableGoal } from './drawings';
 
 // ---------------------------------------------------------------------------
 // Algebraic structures
@@ -596,7 +595,6 @@ function applyRuleEntry(entry: RuleAppEntry, app: RuleApplication): boolean {
     return withProofUndo(() => {
         ui.ruleHoverArtefacts = null;
         const { name, drawing: ruleDrawing } = entry;
-        const goalWasProved = computeProved(getDrawing());
         let applicationResult: { artefacts: Artefact[]; created: Map<Artefact, Artefact>; derivedNames?: string[]; derived?: DerivedRule[] } | null = null;
         let applied = false;
         try {
@@ -641,10 +639,7 @@ function applyRuleEntry(entry: RuleAppEntry, app: RuleApplication): boolean {
                     );
                 });
             }
-            syncProvedStatus();
-            if (!goalWasProved && computeProved(getDrawing())) {
-                pushToast('success', 'Goal solved');
-            }
+            recordProvableGoal();
 
         } catch (err) {
             pushToast('error', `Error applying rule '${name}':\n${(err as Error).message}`);

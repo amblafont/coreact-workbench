@@ -132,9 +132,6 @@ export function savedDrawingForStoreEntry(state: DrawingStoreState, name: string
     if (parentName) {
         saved.parentName = parentName;
     }
-    if (state.proved.has(name)) {
-        saved.proved = state.proved.get(name)!;
-    }
     return saved;
 }
 
@@ -213,7 +210,6 @@ export function validateAndBuildDrawing(parsed: unknown): SavedDrawing {
         isAxiom: markedAsRule && !p.isReversible && !!p.isAxiom,
         structureName,
         parentName: typeof p.parentName === 'string' ? p.parentName : undefined,
-        proved: p.proved === true,
         rocqProof: typeof p.rocqProof === 'string' ? p.rocqProof : undefined,
         proofTrace: normalizeProofTrace(p.proofTrace) ?? undefined
     };
@@ -319,11 +315,6 @@ export function storeHydratedDrawing(
         state.meta.set(name, { parentName: built.parentName });
     } else {
         state.meta.delete(name);
-    }
-    if (built.proved) {
-        state.proved.set(name, true);
-    } else {
-        state.proved.delete(name);
     }
 }
 

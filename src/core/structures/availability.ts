@@ -15,7 +15,6 @@ export interface CatalogDrawingItem {
     isSubstructure: boolean;
     substructurePath?: string[];
     parentName?: string;
-    proved?: boolean;
     isRule: boolean;
     isFirstOrder: boolean;
     isReversible: boolean;
@@ -112,7 +111,6 @@ export function buildStructureCatalog(
             isSubstructure,
             substructurePath,
             parentName: entry.parentName,
-            proved: entry.proved,
             isRule: entry.drawing.isRule,
             isFirstOrder: isFO,
             isReversible: entry.drawing.isReversible,

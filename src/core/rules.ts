@@ -853,18 +853,6 @@ export function isEqualityRule(rule: Drawing): boolean {
     return childArts.length > 0 && childArts.every(a => a.sortName === "Equality");
 }
 
-export function computeProved(drawing: Drawing): boolean {
-    const child = getFirstOrderStatementChildLayer(drawing);
-    if (!child) {
-        return false;
-    }
-    try {
-        return drawing.checkLayerProvable(child.id).provable;
-    } catch {
-        return false;
-    }
-}
-
 export function filterSolvesGoalRuleApplications(rule: Drawing, host: Drawing, applications: RuleApplication[]): RuleApplication[] {
     // The filter only applies to a drawing consisting of a root layer with a single
     // child layer and no other layers.

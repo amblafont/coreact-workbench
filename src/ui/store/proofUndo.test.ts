@@ -15,7 +15,7 @@ import {
     closeCodeExport,
     setActiveDrawing,
     pendingProofCount,
-    syncProvedStatus,
+    recordProvableGoal,
     toggleProofRecording
 } from './drawings';
 import {
@@ -343,7 +343,7 @@ describe('proof step undo', () => {
         expect(canUndoProofStep()).toBe(true);
 
         // The goal is already provable, so this closes the recording.
-        syncProvedStatus();
+        recordProvableGoal();
         expect(rocqRecorder.isActive()).toBe(false);
         expect(canUndoProofStep()).toBe(false);
     });

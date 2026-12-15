@@ -25,7 +25,6 @@
             structureName: item.sourceStructure,
             localName: item.localName,
             parentName: item.parentName,
-            proved: item.proved ?? false,
             isRule: item.isRule,
             isFirstOrder: item.isFirstOrder,
             isReversible: item.isReversible,

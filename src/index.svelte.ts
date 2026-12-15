@@ -54,7 +54,7 @@ export {
     orderPatternBySort,
     findRuleApplications, findFirstOrderRuleApplications, findSecondOrderRuleApplications,
     filterRedundantRuleApplications, filterNoProgressRuleApplications, filterSolvesGoalRuleApplications,
-    getFirstOrderStatementChildLayer, isEqualityRule, computeProved,
+    getFirstOrderStatementChildLayer, isEqualityRule,
     applyRuleConclusion, applyFirstOrderRule, applySecondOrderRule,
     reverseRuleEntryName, reversiblePremiseLayerNames, generateFirstOrderReverseRules
 } from './core/rules';

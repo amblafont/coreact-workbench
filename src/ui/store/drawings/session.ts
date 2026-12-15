@@ -34,7 +34,7 @@ export function setActiveDrawing(name: string): boolean {
         ui.activeDrawingName = name;
         ui.expandedRuleGroups.clear();
         resetInteractionState();
-        syncProvedStatus();
+        recordProvableGoal();
         return true;
     } catch (err) {
         pushToast('error', `Error opening drawing:\n${(err as Error).message}`);
@@ -119,36 +119,24 @@ export function toggleProofRecording(): void {
     }
 }
 
-export function syncProvedStatus(): void {
+export function recordProvableGoal(): void {
     try {
-        const solvedDrawing = getDrawing();
         const child = getFirstOrderStatementChildLayer(getDrawing());
-        let proved = false;
-        if (child) {
-            const result = getDrawing().checkLayerProvable(child.id);
-            proved = result.provable;
-            if (proved) {
-                const activeName = ui.activeDrawingName ?? 'Unsaved Drawing';
-                recordProve(child.id, result.match ?? null, activeName);
-            }
-        }
-        // Recording may have loaded another subgoal, which synced its own status
-        // on load. The flag belongs to the drawing we just examined, so stop once
-        // the active drawing is no longer that one.
-        if (getDrawing() !== solvedDrawing) {
+        if (!child) {
             return;
         }
-        const name = ui.activeDrawingName;
-        if (name) {
-            drawingStore.setDrawingProved(name, proved);
+        const result = getDrawing().checkLayerProvable(child.id);
+        if (result.provable) {
+            const activeName = ui.activeDrawingName ?? 'Unsaved Drawing';
+            recordProve(child.id, result.match ?? null, activeName);
         }
     } catch (err) {
-        pushToast('error', `Proved status check failed:\n${(err as Error).message}`);
+        pushToast('error', `Provable goal check failed:\n${(err as Error).message}`);
     }
 }
 
 // Re-entrancy guard for the solve -> load-next-subgoal walk below. Loading a
-// subgoal runs syncProvedStatus, which can close that subgoal's proof and
+// subgoal runs recordProvableGoal, which can close that subgoal's proof and
 // re-enter here; the walk below owns the chain instead.
 let advancingSubgoals = false;
 
@@ -172,7 +160,7 @@ function advanceAfterSolve(solvedName: string): void {
             }
             pushToast('info', `'${solvedName}' is solved. Loaded the next subgoal: '${next.drawingName}'.`);
             solvedName = next.drawingName;
-            // setActiveDrawing syncs the proved status, so a subgoal that is
+            // setActiveDrawing records a provable goal, so a subgoal that is
             // already provable is discharged on load; keep walking in that case
             // so the chain cannot dead-end on an already-solved subgoal.
             if (recorder.statementInfo(next.drawingName)?.proved !== true) {

@@ -94,10 +94,6 @@ export class DrawingStore {
         return flags.getAdditionalAssumptions(this.state);
     }
 
-    public setDrawingProved(name: string, proved: boolean): void {
-        flags.setDrawingProved(this.state, name, proved);
-    }
-
     public static drawingToSavedDrawing(name: string, drawing: Drawing): SavedDrawing {
         return serialization.drawingToSavedDrawing(name, drawing);
     }

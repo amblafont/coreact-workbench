@@ -30,8 +30,7 @@ export function findDrawingEntry(state: DrawingStoreState, name: string): Drawin
         drawing,
         structureName: sName,
         localName,
-        parentName: state.meta.get(actualName)?.parentName,
-        proved: !!state.proved.get(actualName)
+        parentName: state.meta.get(actualName)?.parentName
     };
 }
 

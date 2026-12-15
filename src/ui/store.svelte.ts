@@ -149,7 +149,6 @@ export {
     toggleProofRecording,
     toggleExportSelection,
     setExportSelectionAll,
-    syncProvedStatus,
     setDrawingReversible
 } from './store/drawings';
 export type {

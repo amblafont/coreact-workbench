@@ -111,7 +111,6 @@ export function exportHrx(names: string[], sortStore: SortStore, drawingStore: D
             const saved = DS.drawingToSavedDrawing(entry.name, entry.drawing);
             saved.structureName = entry.structureName;
             if (entry.parentName) saved.parentName = entry.parentName;
-            if (entry.proved) saved.proved = true;
             return localizeSavedDrawingForStructure(saved, sName);
         });
         sections.set(`${sName}/drawings.json`, `${JSON.stringify({ drawings: localizedDrawings }, null, 2)}\n`);
