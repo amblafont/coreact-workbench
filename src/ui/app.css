@@ -1377,6 +1377,57 @@ body {
     border-color: #3498db;
     font-weight: bold;
 }
+.dep-action-row {
+    display: flex;
+    gap: 6px;
+    align-items: stretch;
+}
+.dep-action-row .pick-dep-btn {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.dep-action-row .new-dep-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    background-color: #eafaf1;
+    border-color: #2ecc71;
+    color: #1e8449;
+    font-weight: 500;
+}
+.dep-action-row .new-dep-btn:hover {
+    background-color: #d4efdf;
+}
+.draft-stack-breadcrumb {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 6px 8px;
+    background: #f4f6f7;
+    border: 1px solid #d5dbdb;
+    border-radius: 4px;
+    font-size: 0.8rem;
+    color: #555;
+    margin-bottom: 10px;
+}
+.draft-breadcrumb-item {
+    font-weight: 600;
+    color: #2c3e50;
+}
+.draft-breadcrumb-slot {
+    font-weight: normal;
+    color: #7f8c8d;
+}
+.draft-breadcrumb-sep {
+    color: #95a5a6;
+}
+.draft-breadcrumb-current {
+    font-weight: 600;
+    color: #2980b9;
+}
 .action-btns {
     display: flex;
     gap: 10px;

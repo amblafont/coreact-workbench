@@ -25,6 +25,7 @@ export function selectArtefactToInspect(art: Artefact): void {
     ui.inspectedArtefact = nowInspected ? art : null;
     if (nowInspected) {
         ui.draftArtefact = null;
+        ui.draftStack = [];
         ui.dependencyPickingFor = null;
         stopPositionPicker();
     }

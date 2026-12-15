@@ -173,6 +173,7 @@ export function undoProofStep(): boolean {
 
 function restoreInteractionStateAfterUndo(state: ProofUndoUiState): void {
     ui.draftArtefact = null;
+    ui.draftStack = [];
     ui.dependencyPickingFor = null;
     ui.mergeMode = false;
     ui.mergeFirstArtefact = null;

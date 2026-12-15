@@ -1,7 +1,11 @@
 import {
     EqualityArtefact,
+    getAttributeType,
+    getRelativePositionMeta,
+    getSliderMeta,
     type Artefact,
-    type DataAttributeValue
+    type DataAttributeValue,
+    type SortDefinition
 } from '../../../index.svelte.ts';
 import {
     ui,
@@ -11,10 +15,11 @@ import {
     runRecorderStep,
     stopPositionPicker,
     startPositionPicker,
-    type DraftArtefact
+    type DraftArtefact,
+    type DraftDependencyTarget
 } from '../state.svelte.ts';
 import { withProofUndo } from '../proofUndo.svelte.ts';
-import { equalityChildren } from './helpers.ts';
+import { equalityChildren, getSinglePositionAttr } from './helpers.ts';
 
 export function findNextUnfilledDependency(draft: DraftArtefact): string | null {
     const sortDef = sortStore.getSort(draft.sortName);
@@ -45,11 +50,70 @@ export function setDraftLayer(layerId: string): void {
     ui.draftArtefact = { ...d, layerId };
 }
 
+function cloneDraft(draft: DraftArtefact): DraftArtefact {
+    return {
+        ...draft,
+        dependencies: { ...draft.dependencies },
+        data: { ...draft.data },
+        duplicateDependants: draft.duplicateDependants?.map(d => ({ ...d }))
+    };
+}
+
+export function clearDraftStack(): void {
+    ui.draftStack = [];
+}
+
+export function makeInitialDraftData(sortDef: SortDefinition): Record<string, DataAttributeValue> {
+    const initialData: Record<string, DataAttributeValue> = {};
+    for (const [attrName, attrType] of Object.entries(sortDef.attributes)) {
+        const typeName = getAttributeType(attrType);
+        if (typeName === 'position') {
+            initialData[attrName] = [300, 300];
+        } else if (typeName === 'relativePosition') {
+            initialData[attrName] = [0, 0];
+        } else if (typeName === 'slider') {
+            const meta = getSliderMeta(attrType);
+            initialData[attrName] = meta ? meta.default : 0;
+        } else if (typeName === 'number') {
+            initialData[attrName] = attrName === 'bend' ? 0 : 2;
+        } else if (typeName === 'boolean') {
+            initialData[attrName] = false;
+        } else if (typeName === 'string') {
+            initialData[attrName] = '';
+        } else if (typeName === 'color') {
+            initialData[attrName] = '#cccccc';
+        } else if (typeName === 'penStyle') {
+            initialData[attrName] = 'solid';
+        }
+    }
+    return initialData;
+}
+
+export function beginDraft(sortDef: SortDefinition, layerId: string): DraftArtefact {
+    const draft: DraftArtefact = {
+        sortName: sortDef.name,
+        dependencies: {},
+        data: makeInitialDraftData(sortDef),
+        layerId
+    };
+    ui.draftArtefact = draft;
+    ui.dependencyPickingFor = sortDef.name === 'Equality' ? 'Equality' : findNextUnfilledDependency(draft);
+    return draft;
+}
+
 export function cancelDraft(): void {
+    const stack = ui.draftStack;
+    if (stack.length > 0) {
+        const frame = stack[stack.length - 1];
+        ui.draftStack = stack.slice(0, -1);
+        ui.draftArtefact = frame.parentDraft;
+        ui.dependencyPickingFor = frame.parentPickingFor;
+        stopPositionPicker();
+        return;
+    }
     ui.draftArtefact = null;
     ui.dependencyPickingFor = null;
     stopPositionPicker();
-
 }
 
 export function isPositionPickerActive(artefact: Artefact, attrName: string): boolean {
@@ -115,6 +179,14 @@ export function includeTransitiveDuplicateDependants(): void {
     ui.draftArtefact = { ...draft, duplicateDependants: [...draft.duplicateDependants, ...additions] };
 }
 
+function assignCreatedDependency(parent: DraftArtefact, target: DraftDependencyTarget, created: Artefact): DraftArtefact {
+    if (target.kind === 'dependency') {
+        return { ...parent, dependencies: { ...parent.dependencies, [target.depKey]: created } };
+    }
+    const nextIdx = Object.keys(parent.dependencies).length;
+    return { ...parent, dependencies: { ...parent.dependencies, [`${nextIdx}`]: created } };
+}
+
 export function createDraftArtefact(): Artefact | null {
     const draft = ui.draftArtefact;
     if (!draft) return null;
@@ -135,6 +207,36 @@ export function createDraftArtefact(): Artefact | null {
             } else {
                 created = getDrawing().newArtefact(draft.sortName, finalDeps, draft.data, draft.layerId);
             }
+
+            const stack = ui.draftStack;
+            if (stack.length > 0) {
+                const frame = stack[stack.length - 1];
+                ui.draftStack = stack.slice(0, -1);
+                const parent = assignCreatedDependency(frame.parentDraft, frame.target, created);
+                ui.draftArtefact = parent;
+                ui.dependencyPickingFor = frame.target.kind === 'equality'
+                    ? 'Equality'
+                    : findNextUnfilledDependency(parent);
+                stopPositionPicker();
+                autoSelectLayerFromDependencies();
+
+                if (frame.target.kind === 'dependency') {
+                    const depKey = frame.target.depKey;
+                    const parentSortDef = sortStore.getSort(parent.sortName);
+                    if (parentSortDef) {
+                        for (const [attrName, attrType] of Object.entries(parentSortDef.attributes)) {
+                            if (getAttributeType(attrType) !== 'relativePosition') continue;
+                            const rpMeta = getRelativePositionMeta(attrType);
+                            if (!rpMeta || rpMeta.target.split('.')[0] !== depKey) continue;
+                            startPositionPicker({ kind: 'draft', attrName });
+                            break;
+                        }
+                    }
+                }
+
+                return created;
+            }
+
             ui.draftArtefact = null;
             ui.dependencyPickingFor = null;
             stopPositionPicker();
@@ -164,6 +266,62 @@ export function isDraftComplete(draft: DraftArtefact): boolean {
         }
     }
     return true;
+}
+
+export function canCreateDependencyOnTheFly(draft: DraftArtefact, depKey: string): boolean {
+    if (draft.duplicateOf) return false;
+    if (draft.sortName === 'Equality') return false;
+    const sortDef = sortStore.getSort(draft.sortName);
+    const expectedSort = sortDef?.dependencies[depKey];
+    if (!expectedSort || expectedSort === 'Equality') return false;
+    return !!sortStore.getSort(expectedSort);
+}
+
+export function canCreateEqualityDependencyOnTheFly(draft: DraftArtefact): boolean {
+    if (draft.duplicateOf) return false;
+    if (draft.sortName !== 'Equality') return false;
+    const first = equalityChildren(draft)[0];
+    if (!first || first.sortName === 'Equality') return false;
+    return !!sortStore.getSort(first.sortName);
+}
+
+export function startNestedDependencyDraft(target: DraftDependencyTarget): void {
+    const draft = ui.draftArtefact;
+    if (!draft) return;
+
+    let expectedSortName: string | null = null;
+    if (target.kind === 'dependency') {
+        if (!canCreateDependencyOnTheFly(draft, target.depKey)) {
+            pushToast('error', 'Cannot create this dependency on the fly.');
+            return;
+        }
+        expectedSortName = sortStore.getSort(draft.sortName)?.dependencies[target.depKey] ?? null;
+    } else {
+        if (!canCreateEqualityDependencyOnTheFly(draft)) {
+            pushToast('error', 'Select one artefact first to determine the equality sort.');
+            return;
+        }
+        expectedSortName = equalityChildren(draft)[0]?.sortName ?? null;
+    }
+
+    if (!expectedSortName) return;
+    const sortDef = sortStore.getSort(expectedSortName);
+    if (!sortDef) {
+        pushToast('error', `Unknown sort '${expectedSortName}'.`);
+        return;
+    }
+
+    ui.draftStack = [...ui.draftStack, {
+        parentDraft: cloneDraft(draft),
+        parentPickingFor: ui.dependencyPickingFor,
+        target
+    }];
+    stopPositionPicker();
+    beginDraft(sortDef, draft.layerId);
+    const singlePositionAttr = getSinglePositionAttr(sortDef);
+    if (singlePositionAttr) {
+        startPositionPicker({ kind: 'draft', attrName: singlePositionAttr });
+    }
 }
 
 export function isDuplicateEligible(art: Artefact): boolean {

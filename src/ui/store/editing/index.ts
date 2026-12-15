@@ -12,7 +12,13 @@ export {
     includeTransitiveDuplicateDependants,
     createDraftArtefact,
     isDraftComplete,
-    isDuplicateEligible
+    isDuplicateEligible,
+    canCreateDependencyOnTheFly,
+    canCreateEqualityDependencyOnTheFly,
+    startNestedDependencyDraft,
+    clearDraftStack,
+    beginDraft,
+    makeInitialDraftData
 } from './draft.ts';
 
 export {

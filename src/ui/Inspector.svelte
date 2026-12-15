@@ -26,7 +26,10 @@
         canMergeArtefacts,
         pushToast,
         setDuplicateDependantSelected,
-        includeTransitiveDuplicateDependants
+        includeTransitiveDuplicateDependants,
+        canCreateDependencyOnTheFly,
+        canCreateEqualityDependencyOnTheFly,
+        startNestedDependencyDraft
     } from './store.svelte.ts';
 
     // --- Merge view helpers ---
@@ -171,7 +174,7 @@
                         <option value="">-- Select 2nd Artefact --</option>
                         {#if provablyEqualCandidates.length > 0}
                             <optgroup label="≡ Provably equal (via equality artefacts)">
-                                {#each provablyEqualCandidates as cand}
+                                {#each provablyEqualCandidates as cand (cand.id)}
                                     <option
                                         value={orderedCandidates.indexOf(cand)}
                                         style="color: #8e44ad; font-weight: bold;"
@@ -181,7 +184,7 @@
                         {/if}
                         {#if otherCandidates.length > 0}
                             <optgroup label="Other candidates">
-                                {#each otherCandidates as cand}
+                                {#each otherCandidates as cand (cand.id)}
                                     <option value={orderedCandidates.indexOf(cand)}>{candidateOptionText(cand)}</option>
                                 {/each}
                             </optgroup>
@@ -229,6 +232,15 @@
     {@const draftSortDef = sortStore.getSort(draft.sortName)}
     {#if draftSortDef}
         {@const allDeps = Object.entries(draftSortDef.dependencies)}
+        {#if ui.draftStack.length > 0}
+            <div class="draft-stack-breadcrumb" title="Nested dependency draft">
+                {#each ui.draftStack as frame, idx (idx)}
+                    <span class="draft-breadcrumb-item">{frame.parentDraft.data.label || frame.parentDraft.sortName}{#if frame.target.kind === 'dependency'}<span class="draft-breadcrumb-slot">.{frame.target.depKey}</span>{/if}</span>
+                    <span class="draft-breadcrumb-sep">›</span>
+                {/each}
+                <span class="draft-breadcrumb-current">{draft.sortName}</span>
+            </div>
+        {/if}
         <h3 style="margin-top: 0;">
             {#if draft.duplicateOf}
                 Duplicate {draft.sortName}
@@ -250,7 +262,7 @@
                     value={draft.layerId}
                     onchange={(e) => setDraftLayer((e.currentTarget as HTMLSelectElement).value)}
                 >
-                    {#each allLayers() as l}
+                    {#each allLayers() as l (l.id)}
                         <option value={l.id}>{l.name}</option>
                     {/each}
                 </select>
@@ -258,36 +270,61 @@
 
             {#if draft.sortName === 'Equality'}
                 <h4 style="margin: 10px 0 5px 0; font-size: 0.95rem; color: #444;">Equalized Artefacts (pick as many of the same sort as you want, at least 2)</h4>
-                {#each equalityChildren(draft) as item}
+                {#each equalityChildren(draft) as item (item.id)}
                     <div style="font-size: 0.85rem; margin: 3px 0;">• {item.data.label || item.sortName} ({item.sortName})</div>
                 {/each}
-                <button
-                    type="button"
-                    class="pick-dep-btn {ui.dependencyPickingFor === 'Equality' ? 'active' : ''}"
-                    onclick={toggleDraftPicking}
-                >
-                    {ui.dependencyPickingFor === 'Equality' ? 'Click artefact in tree...' : '+ Pick Artefact'}
-                </button>
+                <div class="dep-action-row">
+                    <button
+                        type="button"
+                        class="pick-dep-btn {ui.dependencyPickingFor === 'Equality' ? 'active' : ''}"
+                        onclick={toggleDraftPicking}
+                    >
+                        {ui.dependencyPickingFor === 'Equality' ? 'Click artefact in tree...' : '+ Pick Artefact'}
+                    </button>
+                    {#if canCreateEqualityDependencyOnTheFly(draft)}
+                        {@const eqSort = equalityChildren(draft)[0]?.sortName}
+                        <button
+                            type="button"
+                            class="pick-dep-btn new-dep-btn"
+                            title={`Create new ${eqSort} on the fly`}
+                            onclick={() => startNestedDependencyDraft({ kind: 'equality' })}
+                        >
+                            + New {eqSort}
+                        </button>
+                    {/if}
+                </div>
             {:else if allDeps.length > 0}
                 <h4 style="margin: 10px 0 5px 0; font-size: 0.95rem; color: #444;">Dependencies</h4>
-                {#each allDeps as [depKey, expectedSort]}
+                {#each allDeps as [depKey, expectedSort] (depKey)}
                     {@const picked = draft.dependencies[depKey]}
                     <div class="form-group">
                         <label for="draft-dep-{depKey}">{depKey} ({expectedSort})</label>
-                        <button
-                            id="draft-dep-{depKey}"
-                            type="button"
-                            class="pick-dep-btn {ui.dependencyPickingFor === depKey ? 'active' : ''}"
-                            onclick={() => toggleDepPicking(depKey)}
-                        >
-                            {#if picked}
-                                ✓ {picked.data.label || '(unnamed)'}
-                            {:else if ui.dependencyPickingFor === depKey}
-                                Select in tree...
-                            {:else}
-                                Pick {depKey}
+                        <div class="dep-action-row">
+                            <button
+                                id="draft-dep-{depKey}"
+                                type="button"
+                                class="pick-dep-btn {ui.dependencyPickingFor === depKey ? 'active' : ''}"
+                                onclick={() => toggleDepPicking(depKey)}
+                            >
+                                {#if picked}
+                                    ✓ {picked.data.label || '(unnamed)'}
+                                {:else if ui.dependencyPickingFor === depKey}
+                                    Select in tree...
+                                {:else}
+                                    Pick {depKey}
+                                {/if}
+                            </button>
+                            {#if canCreateDependencyOnTheFly(draft, depKey)}
+                                <button
+                                    type="button"
+                                    class="pick-dep-btn new-dep-btn"
+                                    title={`Create new ${expectedSort} on the fly`}
+                                    onclick={() => startNestedDependencyDraft({ kind: 'dependency', depKey })}
+                                >
+                                    + New {expectedSort}
+                                </button>
                             {/if}
-                        </button>
+                        </div>
                     </div>
                 {/each}
             {/if}
@@ -354,7 +391,12 @@
             {/if}
 
             <div class="action-btns">
-                <button type="button" class="btn btn-cancel" onclick={cancelDraft}>Cancel</button>
+                <button
+                    type="button"
+                    class="btn btn-cancel"
+                    onclick={cancelDraft}
+                    title={ui.draftStack.length > 0 ? 'Discard this dependency draft and return to parent draft' : 'Cancel draft'}
+                >{ui.draftStack.length > 0 ? 'Back' : 'Cancel'}</button>
                 <button
                     type="button"
                     class="btn btn-validate"
@@ -392,7 +434,7 @@
                         }
                     }}
                 >
-                    {#each allLayers() as l}
+                    {#each allLayers() as l (l.id)}
                         <option value={l.id}>{l.name}</option>
                     {/each}
                 </select>

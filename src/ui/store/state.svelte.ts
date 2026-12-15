@@ -110,6 +110,16 @@ export interface DraftArtefact {
     duplicateDependants?: DraftDependantsOption[];
 }
 
+export type DraftDependencyTarget =
+    | { kind: 'dependency'; depKey: string }
+    | { kind: 'equality' };
+
+export interface DraftStackFrame {
+    parentDraft: DraftArtefact;
+    parentPickingFor: string | null;
+    target: DraftDependencyTarget;
+}
+
 export type PositionPicker =
     | { kind: 'draft'; attrName: string }
     | { kind: 'artefact'; id: string; attrName: string };
@@ -126,6 +136,7 @@ export const ui = $state({
     activeDrawingName: null as string | null,
     inspectedArtefact: null as Artefact | null,
     draftArtefact: null as DraftArtefact | null,
+    draftStack: [] as DraftStackFrame[],
     dependencyPickingFor: null as string | null,
     equalityExtendTarget: null as Artefact | null,
     positionPicker: null as PositionPicker | null,

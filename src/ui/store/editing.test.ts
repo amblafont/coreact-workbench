@@ -37,7 +37,13 @@ import {
     setArtefactDataField,
     setInspectedLabel,
     sortFilterMatches,
-    isSortConstructible
+    isSortConstructible,
+    canCreateDependencyOnTheFly,
+    canCreateEqualityDependencyOnTheFly,
+    startNestedDependencyDraft,
+    cancelDraft,
+    startDraftForSort,
+    clearDraftStack
 } from './editing';
 
 describe('setArtefactLayer toasts', () => {
@@ -793,5 +799,167 @@ describe('constructible sorts', () => {
         expect(isSortConstructible(edge, new Set(['category.Vertex']))).toBe(true);
         expect(isSortConstructible(triangle, new Set(['category.Vertex']))).toBe(false);
         expect(isSortConstructible(triangle, new Set(['category.Edge']))).toBe(true);
+    });
+});
+
+describe('create dependency on the fly', () => {
+    beforeEach(() => {
+        registerDefaultSorts(sortStore);
+        getDrawing().clear(true);
+        resetInteractionState();
+        ui.toasts = [];
+    });
+
+    afterEach(() => {
+        resetInteractionState();
+        ui.toasts = [];
+    });
+
+    it('determines whether a dependency can be created on the fly', () => {
+        const edgeSort = sortStore.getSort('category.Edge')!;
+        startDraftForSort(edgeSort);
+        const draft = ui.draftArtefact!;
+
+        expect(canCreateDependencyOnTheFly(draft, 'source')).toBe(true);
+        expect(canCreateDependencyOnTheFly(draft, 'target')).toBe(true);
+        expect(canCreateDependencyOnTheFly(draft, 'nonexistent')).toBe(false);
+
+        // Not allowed in duplicate mode
+        const v = makeVertex(getDrawing(), 'v');
+        const edge = makeEdge(getDrawing(), 'e', v, v);
+        ui.draftArtefact = { ...draft, duplicateOf: edge };
+        expect(canCreateDependencyOnTheFly(ui.draftArtefact, 'source')).toBe(false);
+    });
+
+    it('determines whether an equality dependency can be created on the fly', () => {
+        const eqSort = sortStore.getSort('Equality')!;
+        startDraftForSort(eqSort);
+        const draft = ui.draftArtefact!;
+
+        // No child yet -> sort is unknown
+        expect(canCreateEqualityDependencyOnTheFly(draft)).toBe(false);
+
+        // Add first vertex
+        const v0 = makeVertex(getDrawing(), 'v0');
+        ui.draftArtefact = { ...draft, dependencies: { '0': v0 } };
+        expect(canCreateEqualityDependencyOnTheFly(ui.draftArtefact)).toBe(true);
+    });
+
+    it('creates a dependency on the fly and attaches it to the parent draft', () => {
+        const edgeSort = sortStore.getSort('category.Edge')!;
+        startDraftForSort(edgeSort);
+        expect(ui.draftStack).toHaveLength(0);
+        expect(ui.dependencyPickingFor).toBe('source');
+
+        // Start nested draft for 'source' (Vertex)
+        startNestedDependencyDraft({ kind: 'dependency', depKey: 'source' });
+        expect(ui.draftStack).toHaveLength(1);
+        expect(ui.draftStack[0].parentDraft.sortName).toBe('category.Edge');
+        expect(ui.draftArtefact?.sortName).toBe('category.Vertex');
+        expect(ui.positionPicker?.attrName).toBe('position');
+
+        // Create the vertex
+        const createdVertex = createDraftArtefact();
+        expect(createdVertex).not.toBeNull();
+        expect(createdVertex?.sortName).toBe('category.Vertex');
+
+        // Stack should be popped, parent restored with source filled
+        expect(ui.draftStack).toHaveLength(0);
+        expect(ui.draftArtefact?.sortName).toBe('category.Edge');
+        expect(ui.draftArtefact?.dependencies['source']).toBe(createdVertex);
+        // Automatically advanced to the next unfilled dependency
+        expect(ui.dependencyPickingFor).toBe('target');
+    });
+
+    it('cancels nested dependency draft and restores parent draft unchanged', () => {
+        const edgeSort = sortStore.getSort('category.Edge')!;
+        startDraftForSort(edgeSort);
+
+        startNestedDependencyDraft({ kind: 'dependency', depKey: 'source' });
+        expect(ui.draftStack).toHaveLength(1);
+        expect(ui.draftArtefact?.sortName).toBe('category.Vertex');
+
+        cancelDraft();
+        expect(ui.draftStack).toHaveLength(0);
+        expect(ui.draftArtefact?.sortName).toBe('category.Edge');
+        expect(ui.draftArtefact?.dependencies['source']).toBeUndefined();
+        expect(ui.dependencyPickingFor).toBe('source');
+    });
+
+    it('supports multi-level nested dependency drafts', () => {
+        const triangleSort = sortStore.getSort('category.Triangle')!;
+        startDraftForSort(triangleSort);
+        expect(ui.draftArtefact?.sortName).toBe('category.Triangle');
+
+        // Level 1: Triangle -> Edge (first edge dependency)
+        const firstDepKey = Object.keys(triangleSort.dependencies)[0];
+        startNestedDependencyDraft({ kind: 'dependency', depKey: firstDepKey });
+        expect(ui.draftStack).toHaveLength(1);
+        expect(ui.draftArtefact?.sortName).toBe('category.Edge');
+
+        // Level 2: Edge -> Vertex (source)
+        startNestedDependencyDraft({ kind: 'dependency', depKey: 'source' });
+        expect(ui.draftStack).toHaveLength(2);
+        expect(ui.draftArtefact?.sortName).toBe('category.Vertex');
+
+        // Create Vertex
+        const vSrc = createDraftArtefact();
+        expect(vSrc).not.toBeNull();
+        expect(ui.draftStack).toHaveLength(1);
+        expect(ui.draftArtefact?.sortName).toBe('category.Edge');
+        expect(ui.draftArtefact?.dependencies['source']).toBe(vSrc);
+        expect(ui.dependencyPickingFor).toBe('target');
+
+        // Edge -> Vertex (target)
+        startNestedDependencyDraft({ kind: 'dependency', depKey: 'target' });
+        expect(ui.draftStack).toHaveLength(2);
+        const vTgt = createDraftArtefact();
+        expect(vTgt).not.toBeNull();
+
+        expect(ui.draftStack).toHaveLength(1);
+        expect(ui.draftArtefact?.sortName).toBe('category.Edge');
+        expect(ui.draftArtefact?.dependencies['target']).toBe(vTgt);
+
+        // Validate Edge -> should pop to Triangle
+        const edge = createDraftArtefact();
+        expect(edge).not.toBeNull();
+        expect(ui.draftStack).toHaveLength(0);
+        expect(ui.draftArtefact?.sortName).toBe('category.Triangle');
+        expect(ui.draftArtefact?.dependencies[firstDepKey]).toBe(edge);
+    });
+
+    it('creates an equality dependency on the fly', () => {
+        const v0 = makeVertex(getDrawing(), 'v0');
+        const eqSort = sortStore.getSort('Equality')!;
+        startDraftForSort(eqSort);
+
+        // Pick the first vertex into Equality
+        ui.draftArtefact = { ...ui.draftArtefact!, dependencies: { '0': v0 } };
+
+        expect(canCreateEqualityDependencyOnTheFly(ui.draftArtefact)).toBe(true);
+        startNestedDependencyDraft({ kind: 'equality' });
+        expect(ui.draftStack).toHaveLength(1);
+        expect(ui.draftArtefact?.sortName).toBe('category.Vertex');
+
+        const v1 = createDraftArtefact();
+        expect(v1).not.toBeNull();
+
+        expect(ui.draftStack).toHaveLength(0);
+        expect(ui.draftArtefact?.sortName).toBe('Equality');
+        expect(equalityChildren(ui.draftArtefact!)).toHaveLength(2);
+        expect(equalityChildren(ui.draftArtefact!)[1]).toBe(v1);
+        expect(ui.dependencyPickingFor).toBe('Equality');
+    });
+
+    it('clears nested stack when starting a new draft from the menu', () => {
+        const edgeSort = sortStore.getSort('category.Edge')!;
+        startDraftForSort(edgeSort);
+        startNestedDependencyDraft({ kind: 'dependency', depKey: 'source' });
+        expect(ui.draftStack).toHaveLength(1);
+
+        const vertexSort = sortStore.getSort('category.Vertex')!;
+        startDraftForSort(vertexSort);
+        expect(ui.draftStack).toHaveLength(0);
+        expect(ui.draftArtefact?.sortName).toBe('category.Vertex');
     });
 });

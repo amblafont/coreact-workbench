@@ -20,6 +20,8 @@ import {
 } from '../state.svelte.ts';
 import {
     autoSelectLayerFromDependencies,
+    beginDraft,
+    clearDraftStack,
     createDraftArtefact,
     findNextUnfilledDependency,
     isDraftComplete,
@@ -104,6 +106,7 @@ export function startDraftForSort(sortDef: SortDefinition): void {
     ui.ruleFilterPicking = false;
     cancelMergeMode();
     cancelEqualityMerge();
+    clearDraftStack();
 
     const initialData: Record<string, DataAttributeValue> = {};
     for (const [attrName, attrType] of Object.entries(sortDef.attributes)) {
@@ -177,6 +180,7 @@ export function startDuplicateArtefact(art: Artefact): void {
     ui.ruleFilterPicking = false;
     cancelMergeMode();
     cancelEqualityMerge();
+    clearDraftStack();
     stopPositionPicker();
 
     const copiedData: Record<string, DataAttributeValue> = JSON.parse(JSON.stringify(art.data));
@@ -210,7 +214,7 @@ export function finalizeDraftIfComplete(): Artefact | null {
     if (!draft) return null;
     if (!isDraftComplete(draft)) return null;
     const created = createDraftArtefact();
-    if (created) {
+    if (created && !ui.draftArtefact) {
         selectArtefactToInspect(created);
     }
     return created;
@@ -288,6 +292,7 @@ export function resetInteractionState(): void {
     ui.focusedLayerId = null;
     getDrawing().setFocusedLayer(null);
     ui.draftArtefact = null;
+    clearDraftStack();
     ui.dependencyPickingFor = null;
     ui.equalityExtendTarget = null;
     ui.mergeMode = false;

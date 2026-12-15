@@ -20,10 +20,11 @@ import {
 } from '../state.svelte.ts';
 import { withProofUndo } from '../proofUndo.svelte.ts';
 import { equalityChildren } from './helpers.ts';
-import { isDuplicateEligible } from './draft.ts';
+import { isDuplicateEligible, clearDraftStack } from './draft.ts';
 
 export function startMergeMode(preselectFirst: Artefact | null = null): void {
     ui.draftArtefact = null;
+    clearDraftStack();
     ui.dependencyPickingFor = null;
     ui.equalityExtendTarget = null;
     ui.ruleFilterPicking = false;
@@ -223,6 +224,7 @@ export function startEqualityMerge(eq: Artefact): void {
 
     cancelMergeMode();
     ui.draftArtefact = null;
+    clearDraftStack();
     ui.dependencyPickingFor = null;
     ui.equalityExtendTarget = null;
     ui.ruleFilterPicking = false;
