@@ -1,0 +1,20 @@
+<===> structures.json
+[
+  {
+    "name": "category",
+    "sorts": [
+      { "name": "Vertex" },
+      { "name": "Edge", "deps": { "source": "Vertex", "target": "Vertex" } }
+    ]
+  },
+  {
+    "name": "fibration",
+    "sorts": [
+      { "name": "cartesian", "deps": { "edge": "total.Edge" } }
+    ],
+    "substructures": {
+      "base": { "structure": "category", "remap": {} },
+      "total": { "structure": "category", "remap": {}, "displayedOver": "base" }
+    }
+  }
+]

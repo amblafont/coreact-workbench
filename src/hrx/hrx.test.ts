@@ -10,6 +10,10 @@ import { exportHrx } from './export';
 import { PROOF_TRACE_VERSION } from '../proof_trace';
 
 const EXAMPLE = readFileSync(new URL('../../test-fixtures/hrx/newformat.hrx', import.meta.url), 'utf8');
+const FIBRATION_DISPLAYED_DEP = readFileSync(
+    new URL('../../test-fixtures/hrx/fibration-displayed-dep.hrx', import.meta.url),
+    'utf8'
+);
 
 function chainableContext(): any {
     const element: any = {};
@@ -907,5 +911,51 @@ describe('HRX algebraic structures', () => {
                 new DrawingStore()
             )).toThrow(message);
         }
+    });
+});
+
+describe('HRX import with substructure sort dependency aliases', () => {
+    it('accepts own sort deps that use local substructure aliases', () => {
+        const sortStore = new SortStore();
+        const drawingStore = new DrawingStore();
+
+        const plan = analyseHrxArchive(FIBRATION_DISPLAYED_DEP, sortStore, drawingStore);
+        const validation = validateHrxPlan(plan, sortStore, drawingStore);
+
+        expect(validation.hasErrors).toBe(false);
+        expect(validation.sortErrors.filter(Boolean)).toEqual([]);
+        const cartesian = plan.sorts.find(row => row.name === 'fibration.cartesian');
+        expect(cartesian?.error).toBeUndefined();
+        expect(cartesian?.deps).toEqual(['fibration.total.Edge']);
+    });
+
+    it('imports and materializes canonical substructure dependency names', () => {
+        const sortStore = new SortStore();
+        const drawingStore = new DrawingStore();
+
+        const result = loadHrxArchive(FIBRATION_DISPLAYED_DEP, sortStore, drawingStore);
+
+        expect(result.structuresAdded).toEqual(['category', 'fibration']);
+        expect(sortStore.getSort('fibration.cartesian')?.dependencies).toEqual({
+            edge: 'fibration.total.Edge'
+        });
+        expect(sortStore.getSort('fibration.total.Edge')).toBeDefined();
+        expect(sortStore.getSort('fibration.base.Edge')).toBeDefined();
+    });
+
+    it('re-analysis after import does not report a false conflict', () => {
+        const sortStore = new SortStore();
+        const drawingStore = new DrawingStore();
+
+        loadHrxArchive(FIBRATION_DISPLAYED_DEP, sortStore, drawingStore);
+        const plan = analyseHrxArchive(FIBRATION_DISPLAYED_DEP, sortStore, drawingStore);
+        const validation = validateHrxPlan(plan, sortStore, drawingStore);
+
+        expect(validation.hasErrors).toBe(false);
+        expect(validation.sortErrors.filter(Boolean)).toEqual([]);
+        const cartesian = plan.sorts.find(row => row.name === 'fibration.cartesian');
+        expect(cartesian?.error).toBeUndefined();
+        expect(cartesian?.kind).toBe('existing');
+        expect(cartesian?.decision).toBe('skip');
     });
 });

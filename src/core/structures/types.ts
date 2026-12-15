@@ -9,8 +9,11 @@ export interface StructureSortDecl {
 }
 
 export interface StructureSubstructureDecl {
-    structure: string;
+    /** Target structure name. Required for normal substructures; inferred from the base for displayedOver. */
+    structure?: string;
     remap?: Record<string, string>;
+    /** Sibling substructure key this substructure is displayed over. */
+    displayedOver?: string;
 }
 
 export type StructureSubstructures = Record<string, StructureSubstructureDecl>;
@@ -37,6 +40,12 @@ export interface RuleInstanceRef {
         path: string[];
         source: string;
         remap: Record<string, string>;
+        /** For displayed-over substructures: the sibling base substructure key. */
+        displayedOver?: string;
+        /** For displayed-over substructures: remap from target sort names to base-side sort names. */
+        baseRemap?: Record<string, string>;
+        /** For displayed-over substructures: sort names that belong to the displayed target mapping. */
+        displayedSortNames?: string[];
     };
 }
 
@@ -130,6 +139,8 @@ export function normalizeStructureDefinition(def: StructureDefinition): Structur
             throw new Error(`Consistency Check Failed: Field 'substructures' in structure '${name}' must be an object.`);
         }
         substructures = {};
+        // First pass: collect raw keys and normalize basic fields (no displayedOver inference yet).
+        const rawEntries = new Map<string, { targetStructure: string; remap: Record<string, string>; displayedOver?: string }>();
         for (const [subKey, rawSub] of Object.entries(def.substructures)) {
             const trimmedKey = subKey.trim();
             if (!trimmedKey) {
@@ -142,9 +153,9 @@ export function normalizeStructureDefinition(def: StructureDefinition): Structur
                 throw new Error(`Consistency Check Failed: Substructure '${trimmedKey}' in structure '${name}' must be an object.`);
             }
             const targetStructure = typeof rawSub.structure === 'string' ? rawSub.structure.trim() : '';
-            if (!targetStructure) {
-                throw new Error(`Consistency Check Failed: Substructure '${trimmedKey}' in structure '${name}' must specify 'structure'.`);
-            }
+            const displayedOver = typeof rawSub.displayedOver === 'string' && rawSub.displayedOver.trim()
+                ? rawSub.displayedOver.trim()
+                : undefined;
             const remap: Record<string, string> = {};
             if (rawSub.remap && typeof rawSub.remap === 'object' && !Array.isArray(rawSub.remap)) {
                 for (const [k, v] of Object.entries(rawSub.remap)) {
@@ -153,10 +164,73 @@ export function normalizeStructureDefinition(def: StructureDefinition): Structur
                     }
                 }
             }
-            substructures[trimmedKey] = {
+            if (displayedOver) {
+                if (Object.keys(remap).length > 0) {
+                    throw new Error(`Consistency Check Failed: Displayed substructure '${trimmedKey}' in structure '${name}' cannot declare 'remap' (v1).`);
+                }
+                if (displayedOver === trimmedKey) {
+                    throw new Error(`Consistency Check Failed: Displayed substructure '${trimmedKey}' in structure '${name}' cannot be displayed over itself.`);
+                }
+                if (!targetStructure) {
+                    // inferred later
+                }
+            } else if (!targetStructure) {
+                throw new Error(`Consistency Check Failed: Substructure '${trimmedKey}' in structure '${name}' must specify 'structure'.`);
+            }
+            rawEntries.set(trimmedKey, { targetStructure, remap, displayedOver });
+        }
+
+        // Second pass: infer structure for displayedOver from base sibling.
+        for (const [trimmedKey, entry] of rawEntries.entries()) {
+            let targetStructure = entry.targetStructure;
+            if (entry.displayedOver) {
+                const base = rawEntries.get(entry.displayedOver);
+                if (!base) {
+                    throw new Error(`Consistency Check Failed: Displayed substructure '${trimmedKey}' in structure '${name}' refers to missing sibling substructure '${entry.displayedOver}'.`);
+                }
+                // Infer from base. Base may itself be displayedOver; resolve transitively but guard cycles.
+                const seen = new Set<string>();
+                let cur: typeof entry | undefined = base;
+                let inferred = base.targetStructure;
+                while (cur && !inferred && cur.displayedOver) {
+                    if (seen.has(entry.displayedOver)) break;
+                    if (seen.has(cur.displayedOver)) {
+                        throw new Error(`Consistency Check Failed: Cyclic displayedOver dependency involving substructure '${cur.displayedOver}' in structure '${name}'.`);
+                    }
+                    seen.add(cur.displayedOver);
+                    cur = rawEntries.get(cur.displayedOver);
+                    inferred = cur?.targetStructure ?? '';
+                }
+                // A small fixed-point resolution for chains where base is displayedOver declared after.
+                if (!inferred) {
+                    const resolve = (key: string, stack: Set<string>): string => {
+                        const e = rawEntries.get(key);
+                        if (!e) return '';
+                        if (e.targetStructure) return e.targetStructure;
+                        if (!e.displayedOver) return '';
+                        if (stack.has(key)) {
+                            throw new Error(`Consistency Check Failed: Cyclic displayedOver dependency involving substructure '${key}' in structure '${name}'.`);
+                        }
+                        stack.add(key);
+                        const res = resolve(e.displayedOver, stack);
+                        stack.delete(key);
+                        return res;
+                    };
+                    inferred = resolve(entry.displayedOver, new Set([trimmedKey]));
+                }
+                if (!inferred) {
+                    throw new Error(`Consistency Check Failed: Cannot infer target structure for displayed substructure '${trimmedKey}' in structure '${name}' (base '${entry.displayedOver}' has no structure).`);
+                }
+                targetStructure = inferred;
+            }
+            const normalizedDecl: StructureSubstructureDecl = {
                 structure: targetStructure,
-                remap
+                remap: entry.remap
             };
+            if (entry.displayedOver) {
+                normalizedDecl.displayedOver = entry.displayedOver;
+            }
+            substructures[trimmedKey] = normalizedDecl;
         }
     }
 

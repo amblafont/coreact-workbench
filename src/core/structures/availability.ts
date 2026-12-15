@@ -138,7 +138,8 @@ export function buildStructureCatalog(
     const buildSubNode = (
         subKey: string,
         targetName: string,
-        parentPath: string[]
+        parentPath: string[],
+        subDeclDisplayedOver?: string
     ): SubstructureCatalogNode => {
         const currentPath = [...parentPath, subKey];
         const targetDef = getStructure(targetName);
@@ -157,6 +158,20 @@ export function buildStructureCatalog(
             const localName = baseName;
             const item = classify(entry, canonicalName, displayName, localName, true, currentPath, targetName);
 
+            // Displayed-over substructures import only first-order rules.
+            if (subDeclDisplayedOver) {
+                if (entry.drawing.isRule && checkIsFirstOrder(entry.drawing) === true) {
+                    // Treat as axiom-like importable rule in "other" bucket? keep classification but only rules.
+                    // Put into axioms/other based on original flags? Simpler: keep category but we only included rules.
+                    if (item.isAxiom) axioms.push(item);
+                    else if (item.isAdditionalAssumption) additionalAssumptionsList.push(item);
+                    else if (isDefinition(entry.drawing, item.isFirstOrder)) {
+                        // definitions are second-order by definition; should not happen given filter, but skip defensively
+                    } else other.push(item);
+                }
+                continue;
+            }
+
             if (item.isAxiom) axioms.push(item);
             else if (item.isAdditionalAssumption) additionalAssumptionsList.push(item);
             else if (isDefinition(entry.drawing, item.isFirstOrder)) definitions.push(item);
@@ -166,7 +181,7 @@ export function buildStructureCatalog(
         const childSubNodes: SubstructureCatalogNode[] = [];
         if (targetDef && targetDef.substructures) {
             for (const [childSubKey, childSubDecl] of Object.entries(targetDef.substructures)) {
-                childSubNodes.push(buildSubNode(childSubKey, childSubDecl.structure, currentPath));
+                childSubNodes.push(buildSubNode(childSubKey, childSubDecl.structure!, currentPath, childSubDecl.displayedOver));
             }
         }
 
@@ -186,7 +201,7 @@ export function buildStructureCatalog(
     const subNodes: SubstructureCatalogNode[] = [];
     if (structure.substructures) {
         for (const [subKey, subDecl] of Object.entries(structure.substructures)) {
-            subNodes.push(buildSubNode(subKey, subDecl.structure, []));
+            subNodes.push(buildSubNode(subKey, subDecl.structure!, [], subDecl.displayedOver));
         }
     }
 
@@ -363,12 +378,23 @@ export function computeStructureAvailability(
             const subDecl = structure.substructures?.[item.substructurePath[0]];
             const remap = subDecl?.remap ?? {};
             const fullRemap = buildRemapForPath(item.sourceStructure, item.substructurePath, remap);
+            const displayedOver = subDecl?.displayedOver;
+            let baseRemap: Record<string, string> | undefined;
+            let displayedSortNames: string[] | undefined;
+            if (displayedOver) {
+                const baseDecl = structure.substructures?.[displayedOver];
+                const basePath = [displayedOver]; // v1: sibling base
+                baseRemap = buildRemapForPath(baseDecl?.structure ?? item.sourceStructure, basePath, baseDecl?.remap ?? {});
+                const targetSorts = sortStore.getAllSorts().filter(s => s.structure === item.sourceStructure);
+                displayedSortNames = targetSorts.map(s => s.name);
+            }
             substructureInfo = {
                 structure: structure.name,
                 name: item.substructurePath.join('.'),
                 path: item.substructurePath,
                 source: item.sourceDrawingName ?? item.name,
-                remap: fullRemap
+                remap: fullRemap,
+                ...(displayedOver ? { displayedOver, baseRemap, displayedSortNames } : {})
             };
         }
         instances.set(item.name, {
@@ -437,6 +463,56 @@ export function instantiateRuleInstance(
     }
     const remap = ref.substructure.remap;
     const saved = drawingToSavedDrawing(ref.name, source);
+
+    // Displayed-over substructure: double each artefact into a base and lifted copy.
+    if (ref.substructure.displayedOver) {
+        const baseKey = ref.substructure.displayedOver;
+        const baseRemap = ref.substructure.baseRemap ?? {};
+        const displayedSorts = new Set(ref.substructure.displayedSortNames ?? []);
+        const baseId = (id: string) => `${id}__base`;
+        const liftedId = (id: string) => `${id}__lifted`;
+
+        const remapDeps = (deps: Record<string, unknown> | undefined, toId: (id: string) => string): Record<string, unknown> => {
+            const out: Record<string, unknown> = {};
+            for (const [k, v] of Object.entries(deps ?? {})) {
+                if (typeof v === 'string') out[k] = toId(v);
+                else out[k] = v;
+            }
+            return out;
+        };
+
+        const doubled: typeof saved.artefacts = [];
+        for (const artefact of saved.artefacts) {
+            const inDisplayed = displayedSorts.has(artefact.sortName);
+            const baseSort = baseRemap[artefact.sortName] ?? artefact.sortName;
+            const liftedSort = remap[artefact.sortName] ?? artefact.sortName;
+
+            // Base artefact
+            doubled.push({
+                ...artefact,
+                id: baseId(artefact.id),
+                sortName: baseSort,
+                dependencies: remapDeps(artefact.dependencies as Record<string, unknown> | undefined, baseId) as Record<string, string>
+            });
+
+            // Lifted artefact
+            const liftedDeps = remapDeps(artefact.dependencies as Record<string, unknown> | undefined, liftedId) as Record<string, string>;
+            if (inDisplayed) {
+                liftedDeps[baseKey] = baseId(artefact.id);
+            }
+            doubled.push({
+                ...artefact,
+                id: liftedId(artefact.id),
+                sortName: liftedSort,
+                dependencies: liftedDeps
+            });
+        }
+        saved.artefacts = doubled;
+        saved.rocqProof = undefined;
+        saved.proofTrace = undefined;
+        return hydrateDrawing(saved, sortStore);
+    }
+
     saved.artefacts = saved.artefacts.map(artefact => ({
         ...artefact,
         sortName: remap[artefact.sortName] ?? artefact.sortName

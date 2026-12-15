@@ -37,7 +37,7 @@ export function exportHrx(names: string[], sortStore: SortStore, drawingStore: D
         if (!s) continue;
         if (s.substructures) {
             for (const sub of Object.values(s.substructures)) {
-                if (!neededStructureNames.has(sub.structure) && structureMap.has(sub.structure)) {
+                if (sub.structure && !neededStructureNames.has(sub.structure) && structureMap.has(sub.structure)) {
                     neededStructureNames.add(sub.structure);
                     toVisit.push(sub.structure);
                 }

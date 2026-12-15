@@ -25,6 +25,51 @@ import {
 } from './parse';
 import { materializeStructures } from '../core/structures';
 
+function collectSubstructureSortAliases(
+    structures: StructureDefinition[],
+    sortStore?: SortStore
+): Map<string, string> {
+    const aliases = new Map<string, string>();
+    const structuresByName = new Map(structures.map(s => [s.name, s]));
+    for (const st of structures) {
+        for (const [alias, canonical] of collectSubstructureSortAliasesForStructure(st, structuresByName, sortStore)) {
+            aliases.set(alias, canonical);
+        }
+    }
+    return aliases;
+}
+
+function collectSubstructureSortAliasesForStructure(
+    st: StructureDefinition,
+    structuresByName: Map<string, StructureDefinition>,
+    sortStore?: SortStore
+): Map<string, string> {
+    const aliases = new Map<string, string>();
+    if (!st.substructures) return aliases;
+    for (const [subKey, subDecl] of Object.entries(st.substructures)) {
+        const targetStructName = subDecl.structure;
+        if (!targetStructName) continue;
+        const localNames = new Set<string>();
+        const target = structuresByName.get(targetStructName);
+        if (target?.sorts) {
+            for (const sDecl of target.sorts) localNames.add(sDecl.name);
+        }
+        if (sortStore) {
+            for (const def of sortStore.getAllSorts()) {
+                if (def.structure === targetStructName) {
+                    localNames.add(def.localName ?? def.name);
+                }
+            }
+        }
+        for (const localName of localNames) {
+            const canonical = `${st.name}.${subKey}.${localName}`;
+            aliases.set(`${subKey}.${localName}`, canonical);
+            aliases.set(`${st.name}.${subKey}.${localName}`, canonical);
+        }
+    }
+    return aliases;
+}
+
 export interface HrxLoadOptions {
     resolveDrawingConflict?: (
         name: string,
@@ -142,16 +187,27 @@ export function analyseHrxArchive(
     // Structure declarations store same-structure dependencies locally (e.g.
     // `Triangle` rather than `category.Triangle`). Resolve them back to the
     // canonical sort-store names used by existing sort definitions. Local
-    // names win over cross-structure names, matching materializeStructures.
+    // names and substructure aliases win over cross-structure names, matching
+    // materializeStructures.
     const declaredOwnSorts = new Map<string, Set<string>>();
     for (const record of structureRecords) {
         declaredOwnSorts.set(record.name, new Set((record.sorts ?? []).map(sort => sort.name)));
+    }
+    const structureRecordMap = new Map(structureRecords.map(record => [record.name, record]));
+    const substructureAliasesByStructure = new Map<string, Map<string, string>>();
+    for (const record of structureRecords) {
+        substructureAliasesByStructure.set(
+            record.name,
+            collectSubstructureSortAliasesForStructure(record, structureRecordMap, sortStore)
+        );
     }
     const canonicalDependencyName = (structureName: string, depName: string): string => {
         const localName = `${structureName}.${depName}`;
         if (sortStore.getSort(localName) || declaredOwnSorts.get(structureName)?.has(depName)) {
             return localName;
         }
+        const alias = substructureAliasesByStructure.get(structureName)?.get(depName);
+        if (alias) return alias;
         return sortStore.getSort(depName)?.name ?? depName;
     };
 
@@ -436,17 +492,6 @@ export function validateHrxPlan(
         }
     }
 
-    for (const [index, row] of plan.sorts.entries()) {
-        if (row.error || row.decision === 'skip') continue;
-        for (const dep of row.deps) {
-            if (skippedNewSorts.has(dep)) {
-                sortErrors[index] = `Dependency sort '${dep}' is skipped.`;
-            } else if (!availableSorts.has(dep) && !sortErrors[index]) {
-                sortErrors[index] = `Dependency sort '${dep}' is not available.`;
-            }
-        }
-    }
-
     // Available structures
     const availableStructures = new Set(drawingStore.getStructures().map(s => s.name));
     for (const st of plan.structures) {
@@ -470,27 +515,20 @@ export function validateHrxPlan(
         }
     }
 
-    // Include substructure sorts from active/planned structures
-    const structureMap = new Map(activeStructures.map(s => [s.name, s]));
-    for (const st of activeStructures) {
-        if (st.substructures) {
-            for (const [subKey, subDecl] of Object.entries(st.substructures)) {
-                const target = structureMap.get(subDecl.structure);
-                if (target && target.sorts) {
-                    for (const sDecl of target.sorts) {
-                        const subSort = `${st.name}.${subKey}.${sDecl.name}`;
-                        availableSorts.add(subSort);
-                        availableSorts.add(`${subKey}.${sDecl.name}`);
-                    }
-                }
-                for (const def of sortStore.getAllSorts()) {
-                    if (def.structure === subDecl.structure) {
-                        const local = def.localName ?? def.name;
-                        const subSort = `${st.name}.${subKey}.${local}`;
-                        availableSorts.add(subSort);
-                        availableSorts.add(`${subKey}.${local}`);
-                    }
-                }
+    // Include substructure sorts from active/planned structures before validating
+    // sort dependencies, so own sorts can depend on local aliases like total.Edge.
+    for (const [alias, canonical] of collectSubstructureSortAliases(activeStructures, sortStore)) {
+        availableSorts.add(alias);
+        availableSorts.add(canonical);
+    }
+
+    for (const [index, row] of plan.sorts.entries()) {
+        if (row.error || row.decision === 'skip') continue;
+        for (const dep of row.deps) {
+            if (skippedNewSorts.has(dep)) {
+                sortErrors[index] = `Dependency sort '${dep}' is skipped.`;
+            } else if (!availableSorts.has(dep) && !sortErrors[index]) {
+                sortErrors[index] = `Dependency sort '${dep}' is not available.`;
             }
         }
     }
@@ -500,8 +538,12 @@ export function validateHrxPlan(
         const st = stPreview.structure;
         if (st.substructures) {
             for (const [subKey, subDecl] of Object.entries(st.substructures)) {
-                if (!availableStructures.has(subDecl.structure)) {
+                if (subDecl.structure && !availableStructures.has(subDecl.structure)) {
                     structureErrors[index] = `Substructure '${subKey}' references structure '${subDecl.structure}' which is not available.`;
+                    break;
+                }
+                if (subDecl.displayedOver && !st.substructures[subDecl.displayedOver]) {
+                    structureErrors[index] = `Displayed substructure '${subKey}' refers to missing sibling substructure '${subDecl.displayedOver}'.`;
                     break;
                 }
             }

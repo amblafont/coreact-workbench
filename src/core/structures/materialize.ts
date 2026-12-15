@@ -30,7 +30,7 @@ export function orderStructuresByDependency(structures: StructureDefinition[]): 
             // Check substructures
             if (s.substructures) {
                 for (const sub of Object.values(s.substructures)) {
-                    if (sub.structure !== name && structMap.has(sub.structure)) {
+                    if (sub.structure && sub.structure !== name && structMap.has(sub.structure)) {
                         visit(sub.structure);
                     }
                 }
@@ -93,8 +93,8 @@ export function materializeStructures(
         // "horizontal.Edge" -> "doublecategory.horizontal.Edge"
         const sortResolutionMap = new Map<string, string>();
 
-        // 1. First register own declared sorts of S
-        const pendingSorts: Array<{
+        // 1. Register own declared sort names first (for remap/dependency resolution).
+        const ownDecls: Array<{
             canonicalName: string;
             localName: string;
             decl: NonNullable<StructureDefinition['sorts']>[number];
@@ -103,102 +103,136 @@ export function materializeStructures(
         for (const decl of (s.sorts ?? [])) {
             const canonicalName = structureSortName(s.name, decl.name);
             sortResolutionMap.set(decl.name, canonicalName);
-            pendingSorts.push({ canonicalName, localName: decl.name, decl });
+            ownDecls.push({ canonicalName, localName: decl.name, decl });
         }
 
-        // 2. Resolve substructures and build remapping
-        interface PendingSubSort {
-            canonicalName: string;
-            localName: string;
-            subKey: string;
-            sourceSort: SortDefinition;
-            remappedDeps: Record<string, string>;
-        }
-        const pendingSubSorts: PendingSubSort[] = [];
+        // 2. Pre-register all substructure sort names/remaps (no sort creation yet),
+        // so own sorts may depend on displayed/normal substructure sorts.
+        const subSortResolutionByKey = new Map<string, Map<string, string>>();
+
+        const buildSubRemap = (subKey: string, targetStructName: string, remap: Record<string, string>): Map<string, string> => {
+            const targetSorts = sortStore.getAllSorts().filter(def => def.structure === targetStructName);
+            const subRemap = new Map<string, string>();
+            for (const tSort of targetSorts) {
+                const tLocal = tSort.localName ?? tSort.name;
+                const mappedLocal = remap[tLocal] ?? remap[tSort.name];
+                if (mappedLocal) {
+                    const resolvedInS = sortResolutionMap.get(mappedLocal) ?? structureSortName(s.name, mappedLocal);
+                    subRemap.set(tSort.name, resolvedInS);
+                    subRemap.set(tLocal, resolvedInS);
+                    subRemap.set(`${targetStructName}.${tLocal}`, resolvedInS);
+                } else {
+                    const subCanonical = substructureSortName(s.name, subKey, tLocal);
+                    const subLocal = `${subKey}.${tLocal}`;
+                    subRemap.set(tSort.name, subCanonical);
+                    subRemap.set(tLocal, subCanonical);
+                    subRemap.set(`${targetStructName}.${tLocal}`, subCanonical);
+                    sortResolutionMap.set(subLocal, subCanonical);
+                }
+            }
+            subSortResolutionByKey.set(subKey, subRemap);
+            return subRemap;
+        };
+
+        const registerDisplayedRemap = (subKey: string, targetStructName: string): Map<string, string> => {
+            const targetSorts = sortStore.getAllSorts().filter(def => def.structure === targetStructName);
+            const liftedRemap = new Map<string, string>();
+            for (const tSort of targetSorts) {
+                const tLocal = tSort.localName ?? tSort.name;
+                const subCanonical = substructureSortName(s.name, subKey, tLocal);
+                const subLocal = `${subKey}.${tLocal}`;
+                liftedRemap.set(tSort.name, subCanonical);
+                liftedRemap.set(tLocal, subCanonical);
+                liftedRemap.set(`${targetStructName}.${tLocal}`, subCanonical);
+                sortResolutionMap.set(subLocal, subCanonical);
+            }
+            subSortResolutionByKey.set(subKey, liftedRemap);
+            return liftedRemap;
+        };
+
+        const ensureBaseRemap = (baseKey: string, stack: string[] = []): Map<string, string> => {
+            if (stack.includes(baseKey)) {
+                const cycle = [...stack, baseKey].join(' -> ');
+                throw new Error(`Consistency Check Failed: Cyclic displayed substructure dependency detected in structure '${s.name}': ${cycle}.`);
+            }
+            const existing = subSortResolutionByKey.get(baseKey);
+            if (existing) return existing;
+            const baseDecl = s.substructures?.[baseKey];
+            if (!baseDecl) {
+                throw new Error(`Consistency Check Failed: Displayed substructure base '${baseKey}' is missing in structure '${s.name}'.`);
+            }
+            if (!baseDecl.displayedOver) {
+                return buildSubRemap(baseKey, baseDecl.structure!, baseDecl.remap ?? {});
+            }
+            // Displayed-over-displayed: ensure its base, then register lifted names for this base.
+            ensureBaseRemap(baseDecl.displayedOver, [...stack, baseKey]);
+            const targetStructName = baseDecl.structure!;
+            const targetSorts = sortStore.getAllSorts().filter(def => def.structure === targetStructName);
+            if (targetSorts.length === 0) {
+                throw new Error(`Consistency Check Failed: Displayed substructure '${baseKey}' in structure '${s.name}' cannot be materialized because target structure '${targetStructName}' has no sorts.`);
+            }
+            return registerDisplayedRemap(baseKey, targetStructName);
+        };
 
         if (s.substructures) {
             for (const [subKey, subDecl] of Object.entries(s.substructures)) {
-                const targetStructName = subDecl.structure;
-                const remap = subDecl.remap ?? {};
-
-                // Get all sorts of target structure currently in sortStore
-                const targetSorts = sortStore.getAllSorts().filter(def => def.structure === targetStructName);
-                if (targetSorts.length === 0) {
-                    // Target structure has no sorts yet or is not found
-                    continue;
-                }
-
-                // Substructure sort mapping: targetSort.name -> resolvedName in S
-                const subRemap = new Map<string, string>();
-                for (const tSort of targetSorts) {
-                    const tLocal = tSort.localName ?? tSort.name;
-                    // Check if remapped directly (e.g. "Vertex": "Vertex")
-                    const mappedLocal = remap[tLocal] ?? remap[tSort.name];
-                    if (mappedLocal) {
-                        const resolvedInS = sortResolutionMap.get(mappedLocal) ?? structureSortName(s.name, mappedLocal);
-                        subRemap.set(tSort.name, resolvedInS);
-                        subRemap.set(tLocal, resolvedInS);
-                        subRemap.set(`${targetStructName}.${tLocal}`, resolvedInS);
-                    } else {
-                        const subCanonical = substructureSortName(s.name, subKey, tLocal);
-                        const subLocal = `${subKey}.${tLocal}`;
-                        subRemap.set(tSort.name, subCanonical);
-                        subRemap.set(tLocal, subCanonical);
-                        subRemap.set(`${targetStructName}.${tLocal}`, subCanonical);
-                        sortResolutionMap.set(subLocal, subCanonical);
+                if (subDecl.displayedOver) {
+                    const targetStructName = subDecl.structure!;
+                    const targetSorts = sortStore.getAllSorts().filter(def => def.structure === targetStructName);
+                    if (targetSorts.length === 0) {
+                        throw new Error(`Consistency Check Failed: Displayed substructure '${subKey}' in structure '${s.name}' cannot be materialized because target structure '${targetStructName}' has no sorts.`);
                     }
-                }
-
-                // For all target sorts not mapped to own sort of S, queue for materialization
-                for (const tSort of targetSorts) {
-                    const tLocal = tSort.localName ?? tSort.name;
-                    if (remap[tLocal]) {
-                        // Remapped to an own sort of S, so do not create a separate substructure sort
+                    // Validate base exists early and register its remap/names recursively.
+                    ensureBaseRemap(subDecl.displayedOver);
+                    registerDisplayedRemap(subKey, targetStructName);
+                } else {
+                    const targetStructName = subDecl.structure!;
+                    const targetSorts = sortStore.getAllSorts().filter(def => def.structure === targetStructName);
+                    if (targetSorts.length === 0) {
                         continue;
                     }
-                    const canonicalName = subRemap.get(tSort.name)!;
-                    const subLocal = `${subKey}.${tLocal}`;
-
-                    // Remap dependencies
-                    const remappedDeps: Record<string, string> = {};
-                    for (const [depKey, depSort] of Object.entries(tSort.dependencies)) {
-                        remappedDeps[depKey] = subRemap.get(depSort) ?? depSort;
-                    }
-
-                    pendingSubSorts.push({
-                        canonicalName,
-                        localName: subLocal,
-                        subKey,
-                        sourceSort: tSort,
-                        remappedDeps
-                    });
+                    buildSubRemap(subKey, targetStructName, subDecl.remap ?? {});
                 }
             }
         }
 
-        // Materialize own declared sorts in topological order
-        const ownSortNames = new Set(pendingSorts.map(s => s.canonicalName));
-        const ownSortByName = new Map(pendingSorts.map(s => [s.canonicalName, s]));
-        const orderedOwnSorts = topologicalOrder(ownSortNames, name => {
-            const item = ownSortByName.get(name);
-            return item && item.decl.deps ? Object.values(item.decl.deps)
-                .map(d => sortResolutionMap.get(d) ?? d)
-                .filter(dep => ownSortNames.has(dep)) : [];
-        }).map(name => ownSortByName.get(name)!);
+        // 3. Collect pending create/update items (own + substructures), then materialize in one topo pass.
+        type PendingItem =
+            | {
+                kind: 'own';
+                canonicalName: string;
+                localName: string;
+                dependencies: Record<string, string>;
+                attributes: Record<string, AttributeType>;
+                equations: string[];
+                drawFunction: (data: any, context: any) => any;
+                initContext: ((context: any) => void) | undefined;
+                sortSource: { drawBody: string; requires: string[] } | undefined;
+                copyOf?: string;
+            }
+            | {
+                kind: 'sub';
+                canonicalName: string;
+                localName: string;
+                subKey: string;
+                sourceSort: SortDefinition;
+                remappedDeps: Record<string, string>;
+                equations?: string[];
+                displayedOver?: string;
+            };
 
-        for (const item of orderedOwnSorts) {
+        const pendingItems: PendingItem[] = [];
+
+        for (const item of ownDecls) {
             const { canonicalName, localName, decl } = item;
-            allMaterializedSortNames.add(canonicalName);
-
             let attributes: Record<string, AttributeType> = decl.data ? JSON.parse(JSON.stringify(decl.data)) : {};
             let dependencies: Record<string, string> = {};
             let equations: string[] = decl.equations ? [...decl.equations] : [];
             let drawFunction: (data: any, context: any) => any = () => null;
             let initContext: ((context: any) => void) | undefined = undefined;
-            let sortSource = undefined;
+            let sortSource: { drawBody: string; requires: string[] } | undefined = undefined;
 
             if (decl.copyOf) {
-                // Lookup source sort
                 const sourceDef = sortStore.getSort(decl.copyOf);
                 if (sourceDef) {
                     attributes = { ...sourceDef.attributes, ...attributes };
@@ -210,10 +244,8 @@ export function materializeStructures(
                     if (equations.length === 0) {
                         equations = sourceDef.equations.map(eq => eq.raw);
                     }
-                    // Inherit dependencies if not explicitly specified
                     if (!decl.deps) {
                         for (const [depKey, depSort] of Object.entries(sourceDef.dependencies)) {
-                            // If depSort matches a local sort in S, resolve it
                             const parsed = tParseSortName(depSort);
                             const targetLocal = parsed ? parsed.localName : depSort;
                             dependencies[depKey] = sortResolutionMap.get(targetLocal) ?? depSort;
@@ -228,7 +260,6 @@ export function materializeStructures(
                 }
             }
 
-            // Check for custom draw body for S/localName
             const customBodyKey = `${s.name}/${localName}`;
             const customBody = options.sortSources?.get(customBodyKey) ?? options.sortSources?.get(`${s.name}/${decl.name}`);
             if (customBody) {
@@ -238,106 +269,198 @@ export function materializeStructures(
                 sortSource = { drawBody: customBody, requires: parseRequires(customBody) };
             }
 
-            const existing = sortStore.getSort(canonicalName);
-            if (existing && existing.name === canonicalName) {
-                existing.dependencies = dependencies;
-                existing.attributes = attributes;
-                // Preserve an existing draw implementation when the structure declaration
-                // doesn't supply a draw body (e.g. built-in/default sorts loaded without
-                // embedded JS in an HRX). Only explicit custom bodies/copyOf sources override it.
-                if (customBody || sortSource) {
-                    existing.drawFunction = drawFunction;
-                    existing.initContext = initContext;
+            pendingItems.push({
+                kind: 'own',
+                canonicalName,
+                localName,
+                dependencies,
+                attributes,
+                equations,
+                drawFunction,
+                initContext,
+                sortSource,
+                copyOf: decl.copyOf
+            });
+        }
+
+        if (s.substructures) {
+            for (const [subKey, subDecl] of Object.entries(s.substructures)) {
+                const targetStructName = subDecl.structure!;
+                const targetSorts = sortStore.getAllSorts().filter(def => def.structure === targetStructName);
+                if (targetSorts.length === 0) {
+                    continue;
                 }
-                existing.structure = s.name;
-                existing.localName = localName;
-                if (decl.copyOf) existing.copyOf = decl.copyOf;
-                if (sortSource) existing.source = sortSource;
-                sortStore.setSortEquations(canonicalName, equations);
-            } else {
-                sortStore.newSort(
-                    canonicalName,
-                    dependencies,
-                    attributes,
-                    drawFunction,
-                    initContext,
-                    equations
-                );
-                const created = sortStore.getSort(canonicalName)!;
-                created.structure = s.name;
-                created.localName = localName;
-                if (decl.copyOf) created.copyOf = decl.copyOf;
-                if (sortSource) created.source = sortSource;
+
+                if (!subDecl.displayedOver) {
+                    const remap = subDecl.remap ?? {};
+                    const subRemap = subSortResolutionByKey.get(subKey) ?? buildSubRemap(subKey, targetStructName, remap);
+                    for (const tSort of targetSorts) {
+                        const tLocal = tSort.localName ?? tSort.name;
+                        if (remap[tLocal] ?? remap[tSort.name]) {
+                            continue;
+                        }
+                        const canonicalName = subRemap.get(tSort.name)!;
+                        const remappedDeps: Record<string, string> = {};
+                        for (const [depKey, depSort] of Object.entries(tSort.dependencies)) {
+                            remappedDeps[depKey] = subRemap.get(depSort) ?? sortResolutionMap.get(depSort) ?? depSort;
+                        }
+                        pendingItems.push({
+                            kind: 'sub',
+                            canonicalName,
+                            localName: `${subKey}.${tLocal}`,
+                            subKey,
+                            sourceSort: tSort,
+                            remappedDeps
+                        });
+                    }
+                } else {
+                    const baseKey = subDecl.displayedOver;
+                    const baseRemap = ensureBaseRemap(baseKey);
+                    const liftedRemap = subSortResolutionByKey.get(subKey) ?? registerDisplayedRemap(subKey, targetStructName);
+                    for (const tSort of targetSorts) {
+                        const tLocal = tSort.localName ?? tSort.name;
+                        const canonicalName = liftedRemap.get(tSort.name)!;
+                        const baseSortName = baseRemap.get(tSort.name) ?? baseRemap.get(tLocal);
+                        if (!baseSortName) {
+                            throw new Error(`Consistency Check Failed: Displayed substructure '${subKey}' in structure '${s.name}' cannot resolve base sort for '${tLocal}' over '${baseKey}'.`);
+                        }
+                        if (Object.prototype.hasOwnProperty.call(tSort.dependencies, baseKey)) {
+                            throw new Error(`Consistency Check Failed: Cannot display sort '${tSort.name}' over '${baseKey}' in structure '${s.name}' because it already has a dependency named '${baseKey}'.`);
+                        }
+
+                        const remappedDeps: Record<string, string> = {};
+                        for (const [depKey, depSort] of Object.entries(tSort.dependencies)) {
+                            remappedDeps[depKey] = liftedRemap.get(depSort) ?? sortResolutionMap.get(depSort) ?? depSort;
+                        }
+                        remappedDeps[baseKey] = baseSortName;
+
+                        const equations = tSort.equations.map(eq => eq.raw);
+                        for (const depKey of Object.keys(tSort.dependencies)) {
+                            equations.push(`${baseKey}.${depKey} = ${depKey}.${baseKey}`);
+                        }
+
+                        pendingItems.push({
+                            kind: 'sub',
+                            canonicalName,
+                            localName: `${subKey}.${tLocal}`,
+                            subKey,
+                            sourceSort: tSort,
+                            remappedDeps,
+                            equations,
+                            displayedOver: baseKey
+                        });
+                    }
+                }
             }
         }
 
-        // Materialize pending substructure sorts in topological order
-        const subSortNames = new Set(pendingSubSorts.map(s => s.canonicalName));
-        const subSortByName = new Map(pendingSubSorts.map(s => [s.canonicalName, s]));
-        const orderedSubSorts = topologicalOrder(subSortNames, name => {
-            const item = subSortByName.get(name);
-            return item ? Object.values(item.remappedDeps).filter(dep => subSortNames.has(dep)) : [];
-        }).map(name => subSortByName.get(name)!);
+        const pendingNames = new Set(pendingItems.map(i => i.canonicalName));
+        const pendingByName = new Map(pendingItems.map(i => [i.canonicalName, i]));
+        let orderedPending: PendingItem[];
+        try {
+            orderedPending = topologicalOrder(pendingNames, name => {
+                const item = pendingByName.get(name);
+                if (!item) return [];
+                const deps = item.kind === 'own' ? Object.values(item.dependencies) : Object.values(item.remappedDeps);
+                return deps.filter(dep => pendingNames.has(dep));
+            }).map(name => pendingByName.get(name)!);
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            const match = msg.match(/among:\s*(.+)$/);
+            const stuck = (match ? match[1] : Array.from(pendingNames).join(', ')).replace(/\.+$/, '');
+            throw new Error(`Consistency Check Failed: Cyclic or unresolved sort dependencies in structure '${s.name}' among: ${stuck}.`);
+        }
 
-        for (const subItem of orderedSubSorts) {
-            const { canonicalName, localName, subKey, sourceSort, remappedDeps } = subItem;
-            allMaterializedSortNames.add(canonicalName);
-
-            let drawFunction = sourceSort.drawFunction;
-            let initContext = sourceSort.initContext;
-            let sortSource = sourceSort.source
-                ? { drawBody: sourceSort.source.drawBody, requires: [...sourceSort.source.requires] }
-                : undefined;
-
-            // Check custom draw body override e.g. <struct>/<subKey>.<localSort>
-            const customBodyKey = `${s.name}/${localName}`;
-            const customBody = options.sortSources?.get(customBodyKey);
-            if (customBody) {
-                const api = getModuleApiForStructure(s.name, customBody);
-                drawFunction = compileDrawFunction(customBody, api);
-                initContext = undefined;
-                sortSource = { drawBody: customBody, requires: parseRequires(customBody) };
-            }
-
-            const existing = sortStore.getSort(canonicalName);
-            if (existing && existing.name === canonicalName) {
-                existing.dependencies = remappedDeps;
-                existing.attributes = JSON.parse(JSON.stringify(sourceSort.attributes));
-                existing.drawFunction = drawFunction;
-                if (customBody || sortSource) {
-                    existing.initContext = initContext;
+        for (const item of orderedPending) {
+            allMaterializedSortNames.add(item.canonicalName);
+            if (item.kind === 'own') {
+                const existing = sortStore.getSort(item.canonicalName);
+                if (existing && existing.name === item.canonicalName) {
+                    existing.dependencies = item.dependencies;
+                    existing.attributes = item.attributes;
+                    if (item.sortSource) {
+                        existing.drawFunction = item.drawFunction;
+                        existing.initContext = item.initContext;
+                    }
+                    existing.structure = s.name;
+                    existing.localName = item.localName;
+                    if (item.copyOf) existing.copyOf = item.copyOf;
+                    if (item.sortSource) existing.source = item.sortSource;
+                    sortStore.setSortEquations(item.canonicalName, item.equations);
+                } else {
+                    sortStore.newSort(
+                        item.canonicalName,
+                        item.dependencies,
+                        item.attributes,
+                        item.drawFunction,
+                        item.initContext,
+                        item.equations
+                    );
+                    const created = sortStore.getSort(item.canonicalName)!;
+                    created.structure = s.name;
+                    created.localName = item.localName;
+                    if (item.copyOf) created.copyOf = item.copyOf;
+                    if (item.sortSource) created.source = item.sortSource;
                 }
-                existing.structure = s.name;
-                existing.localName = localName;
-                existing.substructurePath = [subKey];
-                existing.substructureSource = { structure: sourceSort.structure ?? '', sort: sourceSort.name };
-                existing.substructureOf = {
-                    structure: s.name,
-                    substructure: subKey,
-                    source: sourceSort.localName ?? sourceSort.name
-                };
-                if (sortSource) existing.source = sortSource;
-                sortStore.setSortEquations(canonicalName, sourceSort.equations.map(eq => eq.raw));
             } else {
-                sortStore.newSort(
-                    canonicalName,
-                    remappedDeps,
-                    JSON.parse(JSON.stringify(sourceSort.attributes)),
-                    drawFunction,
-                    initContext,
-                    sourceSort.equations.map(eq => eq.raw)
-                );
-                const created = sortStore.getSort(canonicalName)!;
-                created.structure = s.name;
-                created.localName = localName;
-                created.substructurePath = [subKey];
-                created.substructureSource = { structure: sourceSort.structure ?? '', sort: sourceSort.name };
-                created.substructureOf = {
-                    structure: s.name,
-                    substructure: subKey,
-                    source: sourceSort.localName ?? sourceSort.name
-                };
-                if (sortSource) created.source = sortSource;
+                let drawFunction = item.sourceSort.drawFunction;
+                let initContext = item.sourceSort.initContext;
+                let sortSource = item.sourceSort.source
+                    ? { drawBody: item.sourceSort.source.drawBody, requires: [...item.sourceSort.source.requires] }
+                    : undefined;
+
+                // Check custom draw body override e.g. <struct>/<subKey>.<localSort>
+                const customBodyKey = `${s.name}/${item.localName}`;
+                const customBody = options.sortSources?.get(customBodyKey);
+                if (customBody) {
+                    const api = getModuleApiForStructure(s.name, customBody);
+                    drawFunction = compileDrawFunction(customBody, api);
+                    initContext = undefined;
+                    sortSource = { drawBody: customBody, requires: parseRequires(customBody) };
+                }
+
+                const finalEquations = item.equations ?? item.sourceSort.equations.map(eq => eq.raw);
+                const existing = sortStore.getSort(item.canonicalName);
+                if (existing && existing.name === item.canonicalName) {
+                    existing.dependencies = item.remappedDeps;
+                    existing.attributes = JSON.parse(JSON.stringify(item.sourceSort.attributes));
+                    existing.drawFunction = drawFunction;
+                    if (customBody || sortSource) {
+                        existing.initContext = initContext;
+                    }
+                    existing.structure = s.name;
+                    existing.localName = item.localName;
+                    existing.substructurePath = [item.subKey];
+                    existing.substructureSource = { structure: item.sourceSort.structure ?? '', sort: item.sourceSort.name };
+                    existing.substructureOf = {
+                        structure: s.name,
+                        substructure: item.subKey,
+                        source: item.sourceSort.localName ?? item.sourceSort.name
+                    };
+                    if (sortSource) existing.source = sortSource;
+                    sortStore.setSortEquations(item.canonicalName, finalEquations);
+                } else {
+                    sortStore.newSort(
+                        item.canonicalName,
+                        item.remappedDeps,
+                        JSON.parse(JSON.stringify(item.sourceSort.attributes)),
+                        drawFunction,
+                        initContext,
+                        finalEquations
+                    );
+                    const created = sortStore.getSort(item.canonicalName)!;
+                    created.structure = s.name;
+                    created.localName = item.localName;
+                    created.substructurePath = [item.subKey];
+                    created.substructureSource = { structure: item.sourceSort.structure ?? '', sort: item.sourceSort.name };
+                    created.substructureOf = {
+                        structure: s.name,
+                        substructure: item.subKey,
+                        source: item.sourceSort.localName ?? item.sourceSort.name
+                    };
+                    if (sortSource) created.source = sortSource;
+                }
+                void item.displayedOver;
             }
         }
     }
