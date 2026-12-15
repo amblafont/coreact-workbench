@@ -1,0 +1,4120 @@
+<===> structures.json
+[
+  {
+    "name": "category",
+    "sorts": [
+      {
+        "name": "Vertex",
+        "data": {
+          "position": "position"
+        },
+        "deps": {}
+      },
+      {
+        "name": "Edge",
+        "data": {
+          "width": "number",
+          "bend": {
+            "type": "slider",
+            "min": -500,
+            "max": 500,
+            "default": 0
+          }
+        },
+        "deps": {
+          "source": "Vertex",
+          "target": "Vertex"
+        }
+      },
+      {
+        "name": "Pullback",
+        "data": {},
+        "deps": {
+          "p1": "Edge",
+          "p2": "Edge",
+          "q1": "Edge",
+          "q2": "Edge"
+        }
+      },
+      {
+        "name": "Triangle",
+        "data": {
+          "bend": {
+            "type": "slider",
+            "min": -500,
+            "max": 500,
+            "default": 0
+          }
+        },
+        "deps": {
+          "1": "Edge",
+          "2": "Edge",
+          "o": "Edge"
+        },
+        "equations": [
+          "1.source = o.source",
+          "1.target = 2.source",
+          "2.target = o.target"
+        ]
+      },
+      {
+        "name": "Square",
+        "data": {
+          "bend": {
+            "type": "slider",
+            "min": -500,
+            "max": 500,
+            "default": 0
+          }
+        },
+        "deps": {
+          "p1": "Edge",
+          "p2": "Edge",
+          "q1": "Edge",
+          "q2": "Edge"
+        }
+      },
+      {
+        "name": "isMono",
+        "data": {},
+        "deps": {
+          "arrow": "Edge"
+        }
+      },
+      {
+        "name": "isId",
+        "data": {},
+        "deps": {
+          "arrow": "Edge"
+        }
+      }
+    ]
+  }
+]
+<===> category/Vertex.js
+// data: { position: [number, number], label?: string }
+// api: { geometry: { hookStartOffset(width:number):number; edgeMidpoint(srcPos:number[], tgtPos:number[], bend:number, width:number, isMono:boolean): [number,number]; offsetQuadratic(startX:number,startY:number,cx:number,cy:number,endX:number,endY:number,u0x:number,u0y:number,u1x:number,u1y:number,d:number): {startX:number,startY:number,cx:number,cy:number,endX:number,endY:number} } }
+// context: D3 selection/context (d3.Selection) used for SVG drawing.
+// (api unused by this sort)
+    // Draw a vertex (circle) at data.position
+    const group = context.append("g")
+        .attr("transform", `translate(${data.position[0]}, ${data.position[1]})`);
+
+    group.append("circle")
+        .attr("r", 20)
+        .attr("fill", "#69b3a2")
+        .attr("stroke", "#333")
+        .attr("stroke-width", 2);
+
+    if (data.label) {
+        group.append("text")
+            .attr("text-anchor", "middle")
+            .attr("dy", ".3em") // Vertically center text
+            .attr("fill", "white")
+            .attr("font-family", "sans-serif")
+            .attr("font-size", "14px")
+            .text(data.label);
+    }
+
+    return group; // Return the group to store in Artefact
+<===> category/Edge.js
+// data: { width: number, bend: number, label?: string, isMono?: boolean, isId?: boolean, source: { position:[number,number], ... }, target: { position:[number,number], ... } }
+// api: { geometry: { hookStartOffset(width:number):number; edgeMidpoint(srcPos:number[], tgtPos:number[], bend:number, width:number, isMono:boolean): [number,number]; offsetQuadratic(startX:number,startY:number,cx:number,cy:number,endX:number,endY:number,u0x:number,u0y:number,u1x:number,u1y:number,d:number): {startX:number,startY:number,cx:number,cy:number,endX:number,endY:number} } }
+// context: D3 selection/context (d3.Selection) used for SVG drawing.
+        //!Require geometry
+    const srcPos = data.source.position;
+    const tgtPos = data.target.position;
+    const bend = typeof data.bend === "number" ? data.bend : 0;
+
+    const dx = tgtPos[0] - srcPos[0];
+    const dy = tgtPos[1] - srcPos[1];
+    const len = Math.sqrt(dx * dx + dy * dy);
+
+    // Perpendicular unit vector (-dy/len, dx/len)
+    const nx = len > 0 ? -dy / len : 0;
+    const ny = len > 0 ? dx / len : 0;
+
+    // Midpoint between source and target
+    const mx = (srcPos[0] + tgtPos[0]) / 2;
+    const my = (srcPos[1] + tgtPos[1]) / 2;
+
+    // Control point for quadratic Bézier curve
+    const cx = mx + bend * nx;
+    const cy = my + bend * ny;
+
+    const R = 20;
+
+    // Initial tangent at t=0
+    let ux0 = cx - srcPos[0], uy0 = cy - srcPos[1];
+    const u0Len = Math.hypot(ux0, uy0);
+    ux0 = u0Len > 0 ? ux0 / u0Len : (len > 0 ? dx / len : 1);
+    uy0 = u0Len > 0 ? uy0 / u0Len : (len > 0 ? dy / len : 0);
+
+    // Final tangent at t=1
+    let ux1 = tgtPos[0] - cx, uy1 = tgtPos[1] - cy;
+    const u1Len = Math.hypot(ux1, uy1);
+    ux1 = u1Len > 0 ? ux1 / u1Len : (len > 0 ? dx / len : 1);
+    uy1 = u1Len > 0 ? uy1 / u1Len : (len > 0 ? dy / len : 0);
+
+    const width = typeof data.width === "number" ? data.width : 2;
+
+    // When an isMono hook is drawn on this edge, shorten the tail so it
+    // ends exactly at the beginning of the hook's semi-circle.
+    const startDist = data.isMono ? api.geometry.hookStartOffset(width) : R;
+
+    const startX = srcPos[0] + ux0 * startDist;
+    const startY = srcPos[1] + uy0 * startDist;
+
+    // Arrowhead size scales with the edge width
+    const halfW = width * 2;
+    const L = halfW * 2.5;
+    const baseX = tgtPos[0] - ux1 * (R + L);
+    const baseY = tgtPos[1] - uy1 * (R + L);
+
+    // Midpoint of the drawn Bézier curve at t = 0.5
+    const [midX, midY] = api.geometry.edgeMidpoint(srcPos, tgtPos, bend, width, !!data.isMono);
+
+    const tipX = tgtPos[0] - ux1 * R;
+    const tipY = tgtPos[1] - uy1 * R;
+
+    // Perpendicular to the final tangent (for the arrow base half-width)
+    const px = -uy1, py = ux1;
+
+    const lineGroup = context.insert("g", ":first-child");
+
+    if (data.isId) {
+        const doubleOffset = 3;
+        for (const side of [-1, 1]) {
+            // Offset the tail-to-tip curve sideways along its own
+            // end normals, so both lines stay square to the
+            // vertex at the tail and to the arrow tip.
+            const o = api.geometry.offsetQuadratic(
+                startX, startY, cx, cy, tipX, tipY,
+                ux0, uy0, ux1, uy1, doubleOffset * side
+            );
+            lineGroup.append("path")
+                .attr("d", `M ${o.startX},${o.startY} Q ${o.cx},${o.cy} ${o.endX},${o.endY}`)
+                .attr("fill", "none")
+                .attr("stroke", "#999")
+                .attr("stroke-width", data.width);
+        }
+    } else {
+        lineGroup.append("path")
+            .attr("d", `M ${startX},${startY} Q ${cx},${cy} ${baseX},${baseY}`)
+            .attr("fill", "none")
+            .attr("stroke", "#999")
+            .attr("stroke-width", data.width);
+
+        // Manual arrowhead polygon
+        lineGroup.append("path")
+            .attr("d", `M ${baseX - px * halfW},${baseY - py * halfW} L ${tipX},${tipY} L ${baseX + px * halfW},${baseY + py * halfW} Z`)
+            .attr("fill", "#999")
+            .attr("stroke", "none");
+    }
+
+
+    if (data.label) {
+        context.append("text")
+            .attr("x", midX)
+            .attr("y", midY - 10) // slightly above the curve
+            .attr("text-anchor", "middle")
+            .attr("fill", "#333")
+            .attr("font-family", "sans-serif")
+            .attr("font-size", "12px")
+            .text(data.label);
+    }
+
+    return lineGroup; // Return the line group
+<===> category/Pullback.js
+// data: { p1: { source:{position:[number,number]}, target:{position:[number,number]} }, p2: { source:{position:[number,number]}, target:{position:[number,number]} }, q1: EdgeLike, q2: EdgeLike }
+// api: { geometry: { hookStartOffset(width:number):number; edgeMidpoint(srcPos:number[], tgtPos:number[], bend:number, width:number, isMono:boolean): [number,number]; offsetQuadratic(startX:number,startY:number,cx:number,cy:number,endX:number,endY:number,u0x:number,u0y:number,u1x:number,u1y:number,d:number): {startX:number,startY:number,cx:number,cy:number,endX:number,endY:number} } }
+// context: D3 selection/context (d3.Selection) used for SVG drawing.
+// (api unused by this sort)
+    // Assume p1 and p2 share the pullback source vertex
+    const V = data.p1.source.position;
+    const T1 = data.p1.target.position;
+    const T2 = data.p2.target.position;
+
+    // Calculate normalized direction vectors
+    const dx1 = T1[0] - V[0];
+    const dy1 = T1[1] - V[1];
+    const len1 = Math.sqrt(dx1*dx1 + dy1*dy1);
+    const ux1 = len1 > 0 ? dx1 / len1 : 0;
+    const uy1 = len1 > 0 ? dy1 / len1 : 0;
+
+    const dx2 = T2[0] - V[0];
+    const dy2 = T2[1] - V[1];
+    const len2 = Math.sqrt(dx2*dx2 + dy2*dy2);
+    const ux2 = len2 > 0 ? dx2 / len2 : 0;
+    const uy2 = len2 > 0 ? dy2 / len2 : 0;
+
+    // distance from the center of the vertex
+    const offset = 25; 
+    // size of the pullback corner legs
+    const size = 15; 
+
+    // Re-calculate points strictly using the unit vectors for arbitrary angles
+    const p1x = V[0] + ux1 * offset + ux2 * (offset + size);
+    const p1y = V[1] + uy1 * offset + uy2 * (offset + size);
+
+    const p2x = V[0] + ux1 * (offset + size) + ux2 * (offset + size);
+    const p2y = V[1] + uy1 * (offset + size) + uy2 * (offset + size); // The innermost corner
+
+    const p3x = V[0] + ux1 * (offset + size) + ux2 * offset;
+    const p3y = V[1] + uy1 * (offset + size) + uy2 * offset;
+
+    return (context.append("path")
+        .attr("d", `M ${p1x},${p1y} L ${p2x},${p2y} L ${p3x},${p3y}`)
+        .attr("fill", "none")
+        .attr("stroke", "#333")
+        .attr("stroke-width", 2)
+        .attr("stroke-linejoin", "miter"));
+<===> category/Triangle.js
+// data: { bend: number, '1': EdgeLike, '2': EdgeLike, o: EdgeLike } where EdgeLike has source/target {position:[number,number]} and bend/width/isMono
+// api: { geometry: { hookStartOffset(width:number):number; edgeMidpoint(srcPos:number[], tgtPos:number[], bend:number, width:number, isMono:boolean): [number,number]; offsetQuadratic(startX:number,startY:number,cx:number,cy:number,endX:number,endY:number,u0x:number,u0y:number,u1x:number,u1y:number,d:number): {startX:number,startY:number,cx:number,cy:number,endX:number,endY:number} } }
+// context: D3 selection/context (d3.Selection) used for SVG drawing.
+        //!Require geometry
+    // A triangle is composed of three edges: "1", "2", and "o".
+    // Draw it like a 2-cell: a double arrow from the target of edge
+    // "1" to the middle of edge "o".
+    const startPos = data["1"].target.position;
+
+    // Compute the middle of edge "o" using the same quadratic Bézier
+    // midpoint formula as the Edge sort.
+    const oSrcPos = data["o"].source.position;
+    const oTgtPos = data["o"].target.position;
+    const oBend = typeof data["o"].bend === "number" ? data["o"].bend : 0;
+    const oWidth = typeof data["o"].width === "number" ? data["o"].width : 2;
+    const [midX, midY] = api.geometry.edgeMidpoint(oSrcPos, oTgtPos, oBend, oWidth, !!data["o"].isMono);
+
+    const bend = typeof data.bend === "number" ? data.bend : 0;
+
+    // Chord from the target of edge "1" to the middle of edge "o"
+    const dx = midX - startPos[0];
+    const dy = midY - startPos[1];
+    const len = Math.sqrt(dx * dx + dy * dy);
+
+    // Perpendicular unit vector to the chord
+    const nx = len > 0 ? -dy / len : 0;
+    const ny = len > 0 ? dx / len : 0;
+
+    // Control point for the bent double arrow
+    const cx = (startPos[0] + midX) / 2 + bend * nx;
+    const cy = (startPos[1] + midY) / 2 + bend * ny;
+
+    // Initial tangent at t=0, for clearing the source vertex
+    let ux0 = cx - startPos[0], uy0 = cy - startPos[1];
+    const u0Len = Math.hypot(ux0, uy0);
+    ux0 = u0Len > 0 ? ux0 / u0Len : (len > 0 ? dx / len : 1);
+    uy0 = u0Len > 0 ? uy0 / u0Len : (len > 0 ? dy / len : 0);
+
+    // Final tangent at t=1, for orienting the chevron hat
+    let ux = midX - cx, uy = midY - cy;
+    const uLen = Math.hypot(ux, uy);
+    ux = uLen > 0 ? ux / uLen : (len > 0 ? dx / len : 1);
+    uy = uLen > 0 ? uy / uLen : (len > 0 ? dy / len : 0);
+
+    // Perpendicular to the final tangent
+    const px = -uy;
+    const py = ux;
+
+    const offset = 6;
+    const startGap = 24; // Clear the r=20 vertex circle
+
+    // Single open chevron (hat) at the tip
+    const hatWidth = 10;
+    const hatLength = 10;
+
+    // The two lines end on the hat's corner edges
+    const lineEndOffset = hatLength * (offset / hatWidth);
+    const lineStartX = startPos[0] + ux0 * startGap;
+    const lineStartY = startPos[1] + uy0 * startGap;
+    const lineEndX = midX - ux * lineEndOffset;
+    const lineEndY = midY - uy * lineEndOffset;
+
+    const group = context.append("g");
+
+    const w1X = midX - ux * hatLength - px * hatWidth;
+    const w1Y = midY - uy * hatLength - py * hatWidth;
+    const w2X = midX - ux * hatLength + px * hatWidth;
+    const w2Y = midY - uy * hatLength + py * hatWidth;
+
+    for (const side of [-1, 1]) {
+        // Offset sideways along the curve's own end normals, so
+        // both lines start at equal distance from the node and end
+        // exactly on the hat's corner edges.
+        const o = api.geometry.offsetQuadratic(
+            lineStartX, lineStartY, cx, cy, lineEndX, lineEndY,
+            ux0, uy0, ux, uy, offset * side
+        );
+
+        group.append("path")
+            .attr("d", `M ${o.startX},${o.startY} Q ${o.cx},${o.cy} ${o.endX},${o.endY}`)
+            .attr("fill", "none")
+            .attr("stroke", "#8e44ad")
+            .attr("stroke-width", 2);
+    }
+
+    group.append("path")
+        .attr("d", `M ${w1X},${w1Y} L ${midX},${midY} L ${w2X},${w2Y}`)
+        .attr("fill", "none")
+        .attr("stroke", "#8e44ad")
+        .attr("stroke-width", 2)
+        .attr("stroke-linecap", "round")
+        .attr("stroke-linejoin", "round");
+
+    return group;
+<===> category/Square.js
+// data: { bend: number, p1: EdgeLike, p2: EdgeLike, q1: EdgeLike, q2: EdgeLike } where EdgeLike has source/target {position:[number,number]} and bend/width/isMono
+// api: { geometry: { hookStartOffset(width:number):number; edgeMidpoint(srcPos:number[], tgtPos:number[], bend:number, width:number, isMono:boolean): [number,number]; offsetQuadratic(startX:number,startY:number,cx:number,cy:number,endX:number,endY:number,u0x:number,u0y:number,u1x:number,u1y:number,d:number): {startX:number,startY:number,cx:number,cy:number,endX:number,endY:number} } }
+// context: D3 selection/context (d3.Selection) used for SVG drawing.
+        //!Require geometry
+    // 2-cell between the midpoints of the opposite arrows p1 and q1.
+    const a = api.geometry.edgeMidpoint(
+        data.p1.source.position, data.p1.target.position,
+        typeof data.p1.bend === "number" ? data.p1.bend : 0,
+        typeof data.p1.width === "number" ? data.p1.width : 2,
+        !!data.p1.isMono
+    );
+    const b = api.geometry.edgeMidpoint(
+        data.q1.source.position, data.q1.target.position,
+        typeof data.q1.bend === "number" ? data.q1.bend : 0,
+        typeof data.q1.width === "number" ? data.q1.width : 2,
+        !!data.q1.isMono
+    );
+
+    const bend = typeof data.bend === "number" ? data.bend : 0;
+
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len = Math.sqrt(dx * dx + dy * dy);
+
+    // Perpendicular unit vector to the chord
+    const nx = len > 0 ? -dy / len : 0;
+    const ny = len > 0 ? dx / len : 0;
+
+    const mx = (a[0] + b[0]) / 2;
+    const my = (a[1] + b[1]) / 2;
+
+    // Control point for the bent 2-cell
+    const cx = mx + bend * nx;
+    const cy = my + bend * ny;
+
+    // Start tangent at t=0, for offsetting the two lines
+    let ux0 = cx - a[0], uy0 = cy - a[1];
+    const u0Len = Math.hypot(ux0, uy0);
+    ux0 = u0Len > 0 ? ux0 / u0Len : (len > 0 ? dx / len : 1);
+    uy0 = u0Len > 0 ? uy0 / u0Len : (len > 0 ? dy / len : 0);
+
+    // End tangent at t=1, for orienting the chevron hat
+    let ux = b[0] - cx, uy = b[1] - cy;
+    const uLen = Math.hypot(ux, uy);
+    ux = uLen > 0 ? ux / uLen : (len > 0 ? dx / len : 1);
+    uy = uLen > 0 ? uy / uLen : (len > 0 ? dy / len : 0);
+
+    // Perpendicular to the end tangent
+    const px = -uy;
+    const py = ux;
+
+    const offset = 6;
+    const hatWidth = 10;
+    const hatLength = 10;
+
+    // The two lines end on the hat's corner edges
+    const lineEndOffset = hatLength * (offset / hatWidth);
+    const lineEndX = b[0] - ux * lineEndOffset;
+    const lineEndY = b[1] - uy * lineEndOffset;
+
+    const w1X = b[0] - ux * hatLength - px * hatWidth;
+    const w1Y = b[1] - uy * hatLength - py * hatWidth;
+    const w2X = b[0] - ux * hatLength + px * hatWidth;
+    const w2Y = b[1] - uy * hatLength + py * hatWidth;
+
+    const group = context.append("g");
+
+    for (const side of [-1, 1]) {
+        // Offset sideways along the curve's own end normals, so
+        // both lines start at equal distance from a and end
+        // exactly on the hat's corner edges.
+        const o = api.geometry.offsetQuadratic(
+            a[0], a[1], cx, cy, lineEndX, lineEndY,
+            ux0, uy0, ux, uy, offset * side
+        );
+
+        group.append("path")
+            .attr("d", `M ${o.startX},${o.startY} Q ${o.cx},${o.cy} ${o.endX},${o.endY}`)
+            .attr("fill", "none")
+            .attr("stroke", "#8e44ad")
+            .attr("stroke-width", 2);
+    }
+
+    group.append("path")
+        .attr("d", `M ${w1X},${w1Y} L ${b[0]},${b[1]} L ${w2X},${w2Y}`)
+        .attr("fill", "none")
+        .attr("stroke", "#8e44ad")
+        .attr("stroke-width", 2)
+        .attr("stroke-linecap", "round")
+        .attr("stroke-linejoin", "round");
+
+    return group;
+<===> category/isMono.js
+// data: { arrow: { source:{position:[number,number]}, target:{position:[number,number]}, bend:number, width:number } }
+// api: { geometry: { hookStartOffset(width:number):number; edgeMidpoint(srcPos:number[], tgtPos:number[], bend:number, width:number, isMono:boolean): [number,number]; offsetQuadratic(startX:number,startY:number,cx:number,cy:number,endX:number,endY:number,u0x:number,u0y:number,u1x:number,u1y:number,d:number): {startX:number,startY:number,cx:number,cy:number,endX:number,endY:number} } }
+// context: D3 selection/context (d3.Selection) used for SVG drawing.
+        //!Require geometry
+    const srcPos = data.arrow.source.position;
+    const tgtPos = data.arrow.target.position;
+    const bend = typeof data.arrow.bend === "number" ? data.arrow.bend : 0;
+    const strokeColor = "#999";
+    const baseWidth = typeof data.arrow.width === "number" ? data.arrow.width : 2;
+    const strokeWidth = baseWidth;
+
+    const dx = tgtPos[0] - srcPos[0];
+    const dy = tgtPos[1] - srcPos[1];
+    const len = Math.sqrt(dx * dx + dy * dy);
+
+    // Perpendicular unit vector (-dy/len, dx/len)
+    const nx = len > 0 ? -dy / len : 0;
+    const ny = len > 0 ? dx / len : 0;
+
+    // Midpoint between source and target
+    const mx = (srcPos[0] + tgtPos[0]) / 2;
+    const my = (srcPos[1] + tgtPos[1]) / 2;
+
+    // Control point for quadratic Bézier curve
+    const cx = mx + bend * nx;
+    const cy = my + bend * ny;
+
+    // Derivative at t=0 to find the initial tangent of the curve
+    const tx = cx - srcPos[0];
+    const ty = cy - srcPos[1];
+    const tLen = Math.sqrt(tx * tx + ty * ty);
+    const ux = tLen > 0 ? tx / tLen : 1;
+    const uy = tLen > 0 ? ty / tLen : 0;
+
+    // Perpendicular to the tangent (hook hangs on the right-hand side of travel)
+    const px = -uy;
+    const py = ux;
+
+    // Semi-circle radius grows with the arrow width
+    const r = Math.max(3, baseWidth * 2.5);
+    // Offset the hook along the tail so the semi-circle clears the
+    // source vertex boundary, matching the edge tail's start point
+    const offset = api.geometry.hookStartOffset(baseWidth);
+    const tailX = srcPos[0] + ux * offset;
+    const tailY = srcPos[1] + uy * offset;
+
+    // Center of the hook's circle, offset to the perpendicular side
+    const cX = tailX + px * r;
+    const cY = tailY + py * r;
+
+    // End of the semi-circle, diametrically opposite the tail point so the path ends backwards
+    const endX = cX + px * r;
+    const endY = cY + py * r;
+
+    const group = context.append("g");
+
+    // Semi-circle starting at the end of the tail and ending backwards
+    group.append("path")
+        .attr("d", `M ${tailX},${tailY} A ${r} ${r} 0 0 0 ${endX},${endY}`)
+        .attr("fill", "none")
+        .attr("stroke", strokeColor)
+        .attr("stroke-width", strokeWidth)
+        .attr("stroke-linecap", "round");
+
+    return group;
+<===> category/isId.js
+// data: { arrow: EdgeLike } (marker sort; no visible geometry)
+// api: { geometry: { hookStartOffset(width:number):number; edgeMidpoint(srcPos:number[], tgtPos:number[], bend:number, width:number, isMono:boolean): [number,number]; offsetQuadratic(startX:number,startY:number,cx:number,cy:number,endX:number,endY:number,u0x:number,u0y:number,u1x:number,u1y:number,d:number): {startX:number,startY:number,cx:number,cy:number,endX:number,endY:number} } }
+// context: D3 selection/context (d3.Selection) used for SVG drawing.
+// (api unused by this sort)
+    return context.append("g");
+<===> category/modules/geometry.js
+// api: module arg (unused). Returns geometry helper API exported as `api.geometry`.
+// GeometryApi: { hookStartOffset(width:number):number; edgeMidpoint(srcPos:number[],tgtPos:number[],bend:number,width:number,isMono:boolean):[number,number]; offsetQuadratic(startX:number,startY:number,cx:number,cy:number,endX:number,endY:number,u0x:number,u0y:number,u1x:number,u1y:number,d:number):{startX:number,startY:number,cx:number,cy:number,endX:number,endY:number} }
+    const VERTEX_RADIUS = 20;
+    const HOOK_MARGIN = 4;
+    const ret = {};
+
+    const hookStartOffset = function (width) {
+        const r = Math.max(3, width * 2.5);
+        return Math.sqrt(Math.pow(VERTEX_RADIUS + HOOK_MARGIN + r, 2) - r * r);
+    };
+    ret.hookStartOffset = hookStartOffset;
+
+    ret.edgeMidpoint = function (srcPos, tgtPos, bend, width, isMono) {
+        const dx = tgtPos[0] - srcPos[0];
+        const dy = tgtPos[1] - srcPos[1];
+        const len = Math.sqrt(dx * dx + dy * dy);
+        const nx = len > 0 ? -dy / len : 0;
+        const ny = len > 0 ? dx / len : 0;
+        const mx = (srcPos[0] + tgtPos[0]) / 2;
+        const my = (srcPos[1] + tgtPos[1]) / 2;
+        const cx = mx + bend * nx;
+        const cy = my + bend * ny;
+
+        let ux0 = cx - srcPos[0], uy0 = cy - srcPos[1];
+        const u0Len = Math.hypot(ux0, uy0);
+        ux0 = u0Len > 0 ? ux0 / u0Len : (len > 0 ? dx / len : 1);
+        uy0 = u0Len > 0 ? uy0 / u0Len : (len > 0 ? dy / len : 0);
+
+        let ux1 = tgtPos[0] - cx, uy1 = tgtPos[1] - cy;
+        const u1Len = Math.hypot(ux1, uy1);
+        ux1 = u1Len > 0 ? ux1 / u1Len : (len > 0 ? dx / len : 1);
+        uy1 = u1Len > 0 ? uy1 / u1Len : (len > 0 ? dy / len : 0);
+
+        const R = 20;
+        const startDist = isMono ? hookStartOffset(width) : R;
+        const startX = srcPos[0] + ux0 * startDist;
+        const startY = srcPos[1] + uy0 * startDist;
+        const halfW = width * 2;
+        const L = halfW * 2.5;
+        const baseX = tgtPos[0] - ux1 * (R + L);
+        const baseY = tgtPos[1] - uy1 * (R + L);
+        const midX = 0.25 * startX + 0.5 * cx + 0.25 * baseX;
+        const midY = 0.25 * startY + 0.5 * cy + 0.25 * baseY;
+        return [midX, midY];
+    };
+
+    ret.offsetQuadratic = function (startX, startY, cx, cy, endX, endY, u0x, u0y, u1x, u1y, d) {
+        const n0x = -u0y, n0y = u0x;
+        const n1x = -u1y, n1y = u1x;
+        const denom = 1 + n0x * n1x + n0y * n1y;
+        const k = denom > 1e-3 ? d / denom : 0;
+        const vx = k * (n0x + n1x);
+        const vy = k * (n0y + n1y);
+        return {
+            startX: startX + n0x * d, startY: startY + n0y * d,
+            cx: cx + vx, cy: cy + vy,
+            endX: endX + n1x * d, endY: endY + n1y * d
+        };
+    };
+
+    return ret;
+<===> category/drawings.json
+{
+  "drawings": [
+    {
+      "name": "Assoc",
+      "layers": [
+        {
+          "id": "root",
+          "name": "Root Layer",
+          "parentId": null,
+          "color": "#3498db",
+          "colorEnabled": false,
+          "visible": true
+        },
+        {
+          "id": "layer-msh5eowd",
+          "name": "Child of Root Layer",
+          "parentId": "root",
+          "color": "#baaa24",
+          "colorEnabled": true,
+          "visible": true
+        }
+      ],
+      "artefacts": [
+        {
+          "id": "art_0",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              300,
+              300
+            ],
+            "label": "a"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_1",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              400,
+              300
+            ],
+            "label": "b"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_2",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              500,
+              300
+            ],
+            "label": "c"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_3",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              600,
+              300
+            ],
+            "label": "d"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_4",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_1"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_5",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_1",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "g"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_6",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_2",
+            "target": "art_3"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "h"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_7",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 200,
+            "label": "fg"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_8",
+          "sortName": "Triangle",
+          "layerId": "root",
+          "dependencies": {
+            "1": "art_4",
+            "2": "art_5",
+            "o": "art_7"
+          },
+          "data": {
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_9",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_3"
+          },
+          "data": {
+            "width": 2,
+            "bend": 400,
+            "label": "(fg)h"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_10",
+          "sortName": "Triangle",
+          "layerId": "root",
+          "dependencies": {
+            "1": "art_7",
+            "2": "art_6",
+            "o": "art_9"
+          },
+          "data": {
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_11",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_1",
+            "target": "art_3"
+          },
+          "data": {
+            "width": 2,
+            "bend": -187,
+            "label": "gh"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_12",
+          "sortName": "Triangle",
+          "layerId": "root",
+          "dependencies": {
+            "1": "art_5",
+            "2": "art_6",
+            "o": "art_11"
+          },
+          "data": {
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_13",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_3"
+          },
+          "data": {
+            "width": 2,
+            "bend": -400,
+            "label": "f(gh)"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_14",
+          "sortName": "Triangle",
+          "layerId": "root",
+          "dependencies": {
+            "1": "art_4",
+            "2": "art_11",
+            "o": "art_13"
+          },
+          "data": {
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_15",
+          "sortName": "Equality",
+          "layerId": "layer-msh5eowd",
+          "dependencies": {
+            "0": "art_9",
+            "1": "art_13"
+          },
+          "data": {},
+          "visible": true
+        }
+      ],
+      "isRule": true,
+      "isFirstOrder": true,
+      "isReversible": false,
+      "isAxiom": true,
+      "structureName": "category"
+    },
+    {
+      "name": "Comp",
+      "layers": [
+        {
+          "id": "root",
+          "name": "Root Layer",
+          "parentId": null,
+          "color": "#3498db",
+          "colorEnabled": false,
+          "visible": true
+        },
+        {
+          "id": "layer-msh4wibw",
+          "name": "Child of Root Layer",
+          "parentId": "root",
+          "color": "#a666f2",
+          "colorEnabled": true,
+          "visible": true
+        }
+      ],
+      "artefacts": [
+        {
+          "id": "art_0",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              300,
+              300
+            ],
+            "label": "a"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_1",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              400,
+              300
+            ],
+            "label": "b"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_2",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              400,
+              400
+            ],
+            "label": "c"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_3",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_1"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_4",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_1",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "g"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_5",
+          "sortName": "Edge",
+          "layerId": "layer-msh4wibw",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "$f$g"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_6",
+          "sortName": "Triangle",
+          "layerId": "layer-msh4wibw",
+          "dependencies": {
+            "1": "art_3",
+            "2": "art_4",
+            "o": "art_5"
+          },
+          "data": {
+            "bend": 0
+          },
+          "visible": true
+        }
+      ],
+      "isRule": true,
+      "isFirstOrder": true,
+      "isReversible": false,
+      "isAxiom": true,
+      "structureName": "category"
+    },
+    {
+      "name": "UniqueCompo",
+      "layers": [
+        {
+          "id": "root",
+          "name": "Root Layer",
+          "parentId": null,
+          "color": "#3498db",
+          "colorEnabled": false,
+          "visible": true
+        },
+        {
+          "id": "layer-mu3v6jj5",
+          "name": "Conclusion",
+          "parentId": "root",
+          "color": "#2ce443",
+          "colorEnabled": true,
+          "visible": true
+        }
+      ],
+      "artefacts": [
+        {
+          "id": "art_0",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              288,
+              301
+            ],
+            "label": "a"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_1",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              433,
+              286
+            ],
+            "label": "b"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_2",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              444,
+              423
+            ],
+            "label": "c"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_3",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_1"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_4",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_1",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_5",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": -41,
+            "label": "f"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_6",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 55,
+            "label": "g"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_7",
+          "sortName": "Triangle",
+          "layerId": "root",
+          "dependencies": {
+            "1": "art_3",
+            "2": "art_4",
+            "o": "art_5"
+          },
+          "data": {
+            "label": "fo",
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_8",
+          "sortName": "Triangle",
+          "layerId": "root",
+          "dependencies": {
+            "1": "art_3",
+            "2": "art_4",
+            "o": "art_6"
+          },
+          "data": {
+            "label": "go",
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_9",
+          "sortName": "Equality",
+          "layerId": "layer-mu3v6jj5",
+          "dependencies": {
+            "0": "art_5",
+            "1": "art_6"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_10",
+          "sortName": "Equality",
+          "layerId": "layer-mu3v6jj5",
+          "dependencies": {
+            "0": "art_7",
+            "1": "art_8"
+          },
+          "data": {},
+          "visible": true
+        }
+      ],
+      "isRule": true,
+      "isFirstOrder": true,
+      "isReversible": false,
+      "isAxiom": true,
+      "structureName": "category"
+    },
+    {
+      "name": "Pullback",
+      "layers": [
+        {
+          "id": "root",
+          "name": "Root Layer",
+          "parentId": null,
+          "color": "#3498db",
+          "colorEnabled": false,
+          "visible": true
+        },
+        {
+          "id": "layer-mu41p5n4",
+          "name": "Commute",
+          "parentId": "root",
+          "color": "#55e642",
+          "colorEnabled": true,
+          "visible": false
+        },
+        {
+          "id": "layer-mu41sg2m",
+          "name": "Exist",
+          "parentId": "root",
+          "color": "#2049c5",
+          "colorEnabled": true,
+          "visible": false
+        },
+        {
+          "id": "layer-mu42jje9",
+          "name": "Child of Exist",
+          "parentId": "layer-mu41sg2m",
+          "color": "#21c43c",
+          "colorEnabled": true,
+          "visible": true
+        },
+        {
+          "id": "layer-mu42qz19",
+          "name": "Uniqueness",
+          "parentId": "root",
+          "color": "#c1f2d3",
+          "colorEnabled": true,
+          "visible": true
+        },
+        {
+          "id": "layer-mu434jlv",
+          "name": "Child of Uniqueness",
+          "parentId": "layer-mu42qz19",
+          "color": "#a8ff15",
+          "colorEnabled": true,
+          "visible": true
+        },
+        {
+          "id": "layer-mu43ardn",
+          "name": "Conclusion",
+          "parentId": "root",
+          "color": "#d327ed",
+          "colorEnabled": true,
+          "visible": true
+        },
+        {
+          "id": "layer-mu43c6qz",
+          "name": "Child of Commute",
+          "parentId": "layer-mu41p5n4",
+          "color": "#87f74f",
+          "colorEnabled": true,
+          "visible": true
+        }
+      ],
+      "artefacts": [
+        {
+          "id": "art_0",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              228,
+              190
+            ],
+            "label": "a"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_1",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              387,
+              183
+            ],
+            "label": "b"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_2",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              205,
+              354
+            ],
+            "label": "c"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_3",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              397,
+              355
+            ],
+            "label": "d"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_4",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_1"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_5",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "u"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_6",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_2",
+            "target": "art_3"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "v"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_7",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_1",
+            "target": "art_3"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "g"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_8",
+          "sortName": "Vertex",
+          "layerId": "layer-mu41sg2m",
+          "dependencies": {},
+          "data": {
+            "position": [
+              119,
+              77
+            ],
+            "label": "x"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_9",
+          "sortName": "Edge",
+          "layerId": "layer-mu41sg2m",
+          "dependencies": {
+            "source": "art_8",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_10",
+          "sortName": "Edge",
+          "layerId": "layer-mu41sg2m",
+          "dependencies": {
+            "source": "art_8",
+            "target": "art_1"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_11",
+          "sortName": "Square",
+          "layerId": "layer-mu43c6qz",
+          "dependencies": {
+            "p1": "art_4",
+            "p2": "art_5",
+            "q1": "art_6",
+            "q2": "art_7"
+          },
+          "data": {
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_12",
+          "sortName": "Square",
+          "layerId": "layer-mu41sg2m",
+          "dependencies": {
+            "p1": "art_10",
+            "p2": "art_9",
+            "q1": "art_6",
+            "q2": "art_7"
+          },
+          "data": {
+            "bend": 55
+          },
+          "visible": true
+        },
+        {
+          "id": "art_13",
+          "sortName": "Edge",
+          "layerId": "layer-mu42jje9",
+          "dependencies": {
+            "source": "art_8",
+            "target": "art_0"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_14",
+          "sortName": "Triangle",
+          "layerId": "layer-mu42jje9",
+          "dependencies": {
+            "1": "art_13",
+            "2": "art_5",
+            "o": "art_9"
+          },
+          "data": {
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_15",
+          "sortName": "Triangle",
+          "layerId": "layer-mu42jje9",
+          "dependencies": {
+            "1": "art_13",
+            "2": "art_4",
+            "o": "art_10"
+          },
+          "data": {
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_16",
+          "sortName": "Vertex",
+          "layerId": "layer-mu42qz19",
+          "dependencies": {},
+          "data": {
+            "position": [
+              115,
+              111
+            ],
+            "label": "y"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_17",
+          "sortName": "Edge",
+          "layerId": "layer-mu42qz19",
+          "dependencies": {
+            "source": "art_16",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_18",
+          "sortName": "Edge",
+          "layerId": "layer-mu42qz19",
+          "dependencies": {
+            "source": "art_16",
+            "target": "art_1"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_19",
+          "sortName": "Edge",
+          "layerId": "layer-mu42qz19",
+          "dependencies": {
+            "source": "art_16",
+            "target": "art_0"
+          },
+          "data": {
+            "width": 2,
+            "bend": -13,
+            "label": "i"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_20",
+          "sortName": "Edge",
+          "layerId": "layer-mu42qz19",
+          "dependencies": {
+            "source": "art_16",
+            "target": "art_0"
+          },
+          "data": {
+            "width": 2,
+            "bend": 27,
+            "label": "j"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_21",
+          "sortName": "Equality",
+          "layerId": "layer-mu434jlv",
+          "dependencies": {
+            "0": "art_19",
+            "1": "art_20"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_22",
+          "sortName": "Triangle",
+          "layerId": "layer-mu42qz19",
+          "dependencies": {
+            "1": "art_20",
+            "2": "art_5",
+            "o": "art_17"
+          },
+          "data": {
+            "label": "ju",
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_23",
+          "sortName": "Triangle",
+          "layerId": "layer-mu42qz19",
+          "dependencies": {
+            "1": "art_19",
+            "2": "art_5",
+            "o": "art_17"
+          },
+          "data": {
+            "label": "iu",
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_24",
+          "sortName": "Triangle",
+          "layerId": "layer-mu42qz19",
+          "dependencies": {
+            "1": "art_20",
+            "2": "art_4",
+            "o": "art_18"
+          },
+          "data": {
+            "label": "jf",
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_25",
+          "sortName": "Triangle",
+          "layerId": "layer-mu42qz19",
+          "dependencies": {
+            "1": "art_19",
+            "2": "art_4",
+            "o": "art_18"
+          },
+          "data": {
+            "label": "if",
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_26",
+          "sortName": "Pullback",
+          "layerId": "layer-mu43ardn",
+          "dependencies": {
+            "p1": "art_4",
+            "p2": "art_5",
+            "q1": "art_6",
+            "q2": "art_7"
+          },
+          "data": {},
+          "visible": true
+        }
+      ],
+      "isRule": true,
+      "isFirstOrder": false,
+      "isReversible": true,
+      "structureName": "category"
+    },
+    {
+      "name": "Square",
+      "layers": [
+        {
+          "id": "root",
+          "name": "Root Layer",
+          "parentId": null,
+          "color": "#3498db",
+          "colorEnabled": false,
+          "visible": true
+        },
+        {
+          "id": "layer-mu42b5w4",
+          "name": "Conclusion",
+          "parentId": "root",
+          "color": "#052cd5",
+          "colorEnabled": true,
+          "visible": true
+        },
+        {
+          "id": "layer-mxojqhc9",
+          "name": "Premise",
+          "parentId": "root",
+          "color": "#2d7ee3",
+          "colorEnabled": true,
+          "visible": true
+        },
+        {
+          "id": "layer-mxojql8i",
+          "name": "PremiseConclusion",
+          "parentId": "layer-mxojqhc9",
+          "color": "#2eaf79",
+          "colorEnabled": true,
+          "visible": true
+        }
+      ],
+      "artefacts": [
+        {
+          "id": "art_0",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              235,
+              264
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_1",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              377,
+              261
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_2",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              225,
+              392
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_3",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              375,
+              404
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_4",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_1"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_5",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "u"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_6",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_2",
+            "target": "art_3"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "v"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_7",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_1",
+            "target": "art_3"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "g"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_8",
+          "sortName": "Edge",
+          "layerId": "layer-mxojql8i",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_3"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_9",
+          "sortName": "Triangle",
+          "layerId": "layer-mxojql8i",
+          "dependencies": {
+            "1": "art_4",
+            "2": "art_7",
+            "o": "art_8"
+          },
+          "data": {
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_10",
+          "sortName": "Triangle",
+          "layerId": "layer-mxojql8i",
+          "dependencies": {
+            "1": "art_5",
+            "2": "art_6",
+            "o": "art_8"
+          },
+          "data": {
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_11",
+          "sortName": "Square",
+          "layerId": "layer-mu42b5w4",
+          "dependencies": {
+            "p1": "art_4",
+            "p2": "art_5",
+            "q1": "art_6",
+            "q2": "art_7"
+          },
+          "data": {
+            "bend": 0
+          },
+          "visible": true
+        }
+      ],
+      "isRule": true,
+      "isFirstOrder": false,
+      "isReversible": true,
+      "structureName": "category"
+    },
+    {
+      "name": "IdLeft",
+      "layers": [
+        {
+          "id": "root",
+          "name": "Root Layer",
+          "parentId": null,
+          "color": "#3498db",
+          "colorEnabled": false,
+          "visible": true
+        },
+        {
+          "id": "layer-mu43x0gi",
+          "name": "Child of Root Layer",
+          "parentId": "root",
+          "color": "#220194",
+          "colorEnabled": true,
+          "visible": true
+        }
+      ],
+      "artefacts": [
+        {
+          "id": "art_0",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              264,
+              335
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_1",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              364,
+              243
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_2",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              473,
+              342
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_3",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_1"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_4",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_1",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_5",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_6",
+          "sortName": "isId",
+          "layerId": "root",
+          "dependencies": {
+            "arrow": "art_3"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_7",
+          "sortName": "Triangle",
+          "layerId": "layer-mu43x0gi",
+          "dependencies": {
+            "1": "art_3",
+            "2": "art_4",
+            "o": "art_5"
+          },
+          "data": {
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_8",
+          "sortName": "Equality",
+          "layerId": "root",
+          "dependencies": {
+            "0": "art_0",
+            "1": "art_1"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_9",
+          "sortName": "Equality",
+          "layerId": "root",
+          "dependencies": {
+            "0": "art_4",
+            "1": "art_5"
+          },
+          "data": {},
+          "visible": true
+        }
+      ],
+      "isRule": true,
+      "isFirstOrder": true,
+      "isReversible": false,
+      "isAxiom": true,
+      "structureName": "category"
+    },
+    {
+      "name": "IdRight",
+      "layers": [
+        {
+          "id": "root",
+          "name": "Root Layer",
+          "parentId": null,
+          "color": "#3498db",
+          "colorEnabled": false,
+          "visible": true
+        },
+        {
+          "id": "layer-mu43x0gi",
+          "name": "Child of Root Layer",
+          "parentId": "root",
+          "color": "#220194",
+          "colorEnabled": true,
+          "visible": true
+        }
+      ],
+      "artefacts": [
+        {
+          "id": "art_0",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              264,
+              335
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_1",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              364,
+              243
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_2",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              473,
+              342
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_3",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_1"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_4",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_1",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_5",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_6",
+          "sortName": "Triangle",
+          "layerId": "layer-mu43x0gi",
+          "dependencies": {
+            "1": "art_3",
+            "2": "art_4",
+            "o": "art_5"
+          },
+          "data": {
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_7",
+          "sortName": "Equality",
+          "layerId": "root",
+          "dependencies": {
+            "0": "art_1",
+            "1": "art_2"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_8",
+          "sortName": "Equality",
+          "layerId": "root",
+          "dependencies": {
+            "0": "art_3",
+            "1": "art_5"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_9",
+          "sortName": "isId",
+          "layerId": "root",
+          "dependencies": {
+            "arrow": "art_4"
+          },
+          "data": {},
+          "visible": true
+        }
+      ],
+      "isRule": true,
+      "isFirstOrder": true,
+      "isReversible": false,
+      "isAxiom": true,
+      "structureName": "category"
+    },
+    {
+      "name": "MonoDef",
+      "layers": [
+        {
+          "id": "root",
+          "name": "Root Layer",
+          "parentId": null,
+          "color": "#3498db",
+          "colorEnabled": false,
+          "visible": true
+        },
+        {
+          "id": "layer-mshremxn",
+          "name": "Conclusion",
+          "parentId": "root",
+          "color": "#ed071e",
+          "colorEnabled": true,
+          "visible": true
+        },
+        {
+          "id": "layer-mshrfgs3",
+          "name": "Premise",
+          "parentId": "root",
+          "color": "#0084ff",
+          "colorEnabled": true,
+          "visible": true
+        },
+        {
+          "id": "layer-mshrp6uf",
+          "name": "Premise concl",
+          "parentId": "layer-mshrfgs3",
+          "color": "#ca4949",
+          "colorEnabled": true,
+          "visible": true
+        }
+      ],
+      "artefacts": [
+        {
+          "id": "art_0",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              300,
+              300
+            ],
+            "label": "a"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_1",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              408,
+              296
+            ],
+            "label": "b"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_2",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_1"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "m"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_3",
+          "sortName": "Vertex",
+          "layerId": "layer-mshrfgs3",
+          "dependencies": {},
+          "data": {
+            "position": [
+              178,
+              305
+            ],
+            "label": "x"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_4",
+          "sortName": "Edge",
+          "layerId": "layer-mshrfgs3",
+          "dependencies": {
+            "source": "art_3",
+            "target": "art_0"
+          },
+          "data": {
+            "width": 2,
+            "bend": -30,
+            "label": "f"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_5",
+          "sortName": "Edge",
+          "layerId": "layer-mshrfgs3",
+          "dependencies": {
+            "source": "art_3",
+            "target": "art_0"
+          },
+          "data": {
+            "width": 2,
+            "bend": 50,
+            "label": "g"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_6",
+          "sortName": "Edge",
+          "layerId": "layer-mshrfgs3",
+          "dependencies": {
+            "source": "art_3",
+            "target": "art_1"
+          },
+          "data": {
+            "width": 2,
+            "bend": -200,
+            "label": "h"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_7",
+          "sortName": "Triangle",
+          "layerId": "layer-mshrfgs3",
+          "dependencies": {
+            "1": "art_4",
+            "2": "art_2",
+            "o": "art_6"
+          },
+          "data": {
+            "label": "fm",
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_8",
+          "sortName": "Triangle",
+          "layerId": "layer-mshrfgs3",
+          "dependencies": {
+            "1": "art_5",
+            "2": "art_2",
+            "o": "art_6"
+          },
+          "data": {
+            "label": "gm",
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_9",
+          "sortName": "Equality",
+          "layerId": "layer-mshrp6uf",
+          "dependencies": {
+            "0": "art_4",
+            "1": "art_5"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_10",
+          "sortName": "isMono",
+          "layerId": "layer-mshremxn",
+          "dependencies": {
+            "arrow": "art_2"
+          },
+          "data": {},
+          "visible": true
+        }
+      ],
+      "isRule": true,
+      "isFirstOrder": false,
+      "isReversible": true,
+      "structureName": "category"
+    },
+    {
+      "name": "IdRightComp",
+      "layers": [
+        {
+          "id": "root",
+          "name": "Root Layer",
+          "parentId": null,
+          "color": "#3498db",
+          "colorEnabled": false,
+          "visible": true
+        },
+        {
+          "id": "layer-mu43x0gi",
+          "name": "Child of Root Layer",
+          "parentId": "root",
+          "color": "#220194",
+          "colorEnabled": true,
+          "visible": true
+        }
+      ],
+      "artefacts": [
+        {
+          "id": "art_0",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              264,
+              335
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_1",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              364,
+              243
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_2",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              473,
+              342
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_3",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_1"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_4",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_1",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_5",
+          "sortName": "Edge",
+          "layerId": "layer-mu43x0gi",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_6",
+          "sortName": "Triangle",
+          "layerId": "layer-mu43x0gi",
+          "dependencies": {
+            "1": "art_3",
+            "2": "art_4",
+            "o": "art_5"
+          },
+          "data": {
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_7",
+          "sortName": "Equality",
+          "layerId": "root",
+          "dependencies": {
+            "0": "art_1",
+            "1": "art_2"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_8",
+          "sortName": "Equality",
+          "layerId": "layer-mu43x0gi",
+          "dependencies": {
+            "0": "art_3",
+            "1": "art_5"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_9",
+          "sortName": "isId",
+          "layerId": "root",
+          "dependencies": {
+            "arrow": "art_4"
+          },
+          "data": {},
+          "visible": true
+        }
+      ],
+      "isRule": true,
+      "isFirstOrder": true,
+      "isReversible": false,
+      "rocqProof": "Lemma category_IdRightComp_rule : forall (Vertex_2 Vertex_3 Vertex_4 : Vertex)(eq_Vertex_Vertex : Vertex_3 = Vertex_4), ltac:(subst_all_in (forall (f : Edge Vertex_2 Vertex_3)(Edge_2 : Edge Vertex_3 Vertex_4)(isId_2 : isId Edge_2), Σ (f_2 : Edge Vertex_2 Vertex_4)(eq_f_f : f = f_2), ltac:(subst_all_in (Triangle f Edge_2 f_2)))).\nintros_sigma_named Vertex_2 Vertex_3 Vertex_4 _ f Edge_2 isId_2.\ndestruct_sigma (@category_IdRight_rule Vertex_2 Vertex_3 Vertex_3 eq_refl f Edge_2 f eq_refl isId_2) as Triangle_3.\nexact (f, eq_refl, Triangle_3).\nQed.\n",
+      "proofTrace": {
+        "version": 2,
+        "drawingName": "IdRightComp",
+        "usedRuleNames": [
+          "IdRight"
+        ],
+        "steps": [
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "IdRightComp",
+            "ruleName": "IdRight",
+            "matched": {
+              "art_9": "art_9",
+              "art_4": "art_4",
+              "art_3": "art_3",
+              "art_0": "art_0",
+              "art_5": "art_3",
+              "art_1": "art_1",
+              "art_2": "art_1"
+            },
+            "created": {
+              "art_6": "a1"
+            },
+            "derived": []
+          },
+          {
+            "kind": "prove",
+            "hostActiveName": "category.IdRightComp",
+            "match": {
+              "art_6": "a1",
+              "art_5": "art_3"
+            }
+          }
+        ]
+      },
+      "structureName": "category"
+    },
+    {
+      "name": "IdRightComp2",
+      "layers": [
+        {
+          "id": "root",
+          "name": "Root Layer",
+          "parentId": null,
+          "color": "#3498db",
+          "colorEnabled": false,
+          "visible": true
+        },
+        {
+          "id": "layer-mu43x0gi",
+          "name": "Child of Root Layer",
+          "parentId": "root",
+          "color": "#220194",
+          "colorEnabled": true,
+          "visible": true
+        }
+      ],
+      "artefacts": [
+        {
+          "id": "art_0",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              264,
+              335
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_1",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              364,
+              243
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_2",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              473,
+              342
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_3",
+          "sortName": "Edge",
+          "layerId": "layer-mu43x0gi",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_1"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_4",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_1",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_5",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_6",
+          "sortName": "Triangle",
+          "layerId": "layer-mu43x0gi",
+          "dependencies": {
+            "1": "art_3",
+            "2": "art_4",
+            "o": "art_5"
+          },
+          "data": {
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_7",
+          "sortName": "Equality",
+          "layerId": "root",
+          "dependencies": {
+            "0": "art_1",
+            "1": "art_2"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_8",
+          "sortName": "Equality",
+          "layerId": "layer-mu43x0gi",
+          "dependencies": {
+            "0": "art_3",
+            "1": "art_5"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_9",
+          "sortName": "isId",
+          "layerId": "root",
+          "dependencies": {
+            "arrow": "art_4"
+          },
+          "data": {},
+          "visible": true
+        }
+      ],
+      "isRule": true,
+      "isFirstOrder": true,
+      "isReversible": false,
+      "rocqProof": "Lemma category_IdRightComp2_rule : forall (Vertex_2 Vertex_3 Vertex_4 : Vertex)(eq_Vertex_Vertex : Vertex_3 = Vertex_4), ltac:(subst_all_in (forall (Edge_2 : Edge Vertex_3 Vertex_4)(f_2 : Edge Vertex_2 Vertex_4)(isId_2 : isId Edge_2), Σ (f : Edge Vertex_2 Vertex_3)(eq_f_f : f = f_2), ltac:(subst_all_in (Triangle f Edge_2 f_2)))).\nintros_sigma_named Vertex_2 Vertex_3 Vertex_4 _ Edge_2 f_2 isId_2.\ndestruct_sigma (@category_IdRightComp_rule Vertex_2 Vertex_3 Vertex_4 eq_refl f_2 Edge_2 isId_2) as f_3 _ Triangle_3.\nexact (f_2, eq_refl, Triangle_3).\nQed.\n",
+      "proofTrace": {
+        "version": 2,
+        "drawingName": "IdRightComp2",
+        "usedRuleNames": [
+          "IdRightComp"
+        ],
+        "steps": [
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "IdRightComp2",
+            "ruleName": "IdRightComp",
+            "matched": {
+              "art_9": "art_9",
+              "art_4": "art_4",
+              "art_3": "art_5",
+              "art_0": "art_0",
+              "art_1": "art_1",
+              "art_2": "art_2"
+            },
+            "created": {
+              "art_5": "a1",
+              "art_6": "a2",
+              "art_8": "a3"
+            },
+            "derived": []
+          },
+          {
+            "kind": "prove",
+            "hostActiveName": "category.IdRightComp2",
+            "match": {
+              "art_6": "a2",
+              "art_3": "art_5"
+            }
+          }
+        ]
+      },
+      "structureName": "category"
+    },
+    {
+      "name": "IdLeftComp2",
+      "layers": [
+        {
+          "id": "root",
+          "name": "Root Layer",
+          "parentId": null,
+          "color": "#3498db",
+          "colorEnabled": false,
+          "visible": true
+        },
+        {
+          "id": "layer-mu43x0gi",
+          "name": "Child of Root Layer",
+          "parentId": "root",
+          "color": "#220194",
+          "colorEnabled": true,
+          "visible": true
+        }
+      ],
+      "artefacts": [
+        {
+          "id": "art_0",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              264,
+              335
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_1",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              364,
+              243
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_2",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              473,
+              342
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_3",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_1"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_4",
+          "sortName": "Edge",
+          "layerId": "layer-mu43x0gi",
+          "dependencies": {
+            "source": "art_1",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_5",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_6",
+          "sortName": "isId",
+          "layerId": "root",
+          "dependencies": {
+            "arrow": "art_3"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_7",
+          "sortName": "Triangle",
+          "layerId": "layer-mu43x0gi",
+          "dependencies": {
+            "1": "art_3",
+            "2": "art_4",
+            "o": "art_5"
+          },
+          "data": {
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_8",
+          "sortName": "Equality",
+          "layerId": "root",
+          "dependencies": {
+            "0": "art_0",
+            "1": "art_1"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_9",
+          "sortName": "Equality",
+          "layerId": "layer-mu43x0gi",
+          "dependencies": {
+            "0": "art_4",
+            "1": "art_5"
+          },
+          "data": {},
+          "visible": true
+        }
+      ],
+      "isRule": true,
+      "isFirstOrder": true,
+      "isReversible": false,
+      "rocqProof": "Lemma category_IdLeftComp2_rule : forall (Vertex_2 Vertex_3 Vertex_4 : Vertex)(eq_Vertex_Vertex : Vertex_2 = Vertex_3), ltac:(subst_all_in (forall (Edge_2 : Edge Vertex_2 Vertex_3)(f_2 : Edge Vertex_2 Vertex_4)(isId_2 : isId Edge_2), Σ (f : Edge Vertex_3 Vertex_4)(eq_f_f : f = f_2), ltac:(subst_all_in (Triangle Edge_2 f f_2)))).\nintros_sigma_named Vertex_2 Vertex_3 Vertex_4 _ Edge_2 f_2 isId_2.\ndestruct_sigma (@category_IdLeft_rule Vertex_2 Vertex_2 Vertex_4 eq_refl Edge_2 f_2 f_2 eq_refl isId_2) as Triangle_3.\nexact (f_2, eq_refl, Triangle_3).\nQed.\n",
+      "proofTrace": {
+        "version": 2,
+        "drawingName": "IdLeftComp2",
+        "usedRuleNames": [
+          "IdLeft"
+        ],
+        "steps": [
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "IdLeftComp2",
+            "ruleName": "IdLeft",
+            "matched": {
+              "art_6": "art_6",
+              "art_3": "art_3",
+              "art_4": "art_5",
+              "art_2": "art_2",
+              "art_5": "art_5",
+              "art_0": "art_0",
+              "art_1": "art_0"
+            },
+            "created": {
+              "art_7": "a2"
+            },
+            "derived": []
+          },
+          {
+            "kind": "prove",
+            "hostActiveName": "category.IdLeftComp2",
+            "match": {
+              "art_7": "a2",
+              "art_4": "art_5"
+            }
+          }
+        ]
+      },
+      "structureName": "category"
+    },
+    {
+      "name": "IdLeftComp",
+      "layers": [
+        {
+          "id": "root",
+          "name": "Root Layer",
+          "parentId": null,
+          "color": "#3498db",
+          "colorEnabled": false,
+          "visible": true
+        },
+        {
+          "id": "layer-mu43x0gi",
+          "name": "Child of Root Layer",
+          "parentId": "root",
+          "color": "#220194",
+          "colorEnabled": true,
+          "visible": true
+        }
+      ],
+      "artefacts": [
+        {
+          "id": "art_0",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              264,
+              335
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_1",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              364,
+              243
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_2",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              473,
+              342
+            ]
+          },
+          "visible": true
+        },
+        {
+          "id": "art_3",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_1"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_4",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_1",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_5",
+          "sortName": "Edge",
+          "layerId": "layer-mu43x0gi",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_6",
+          "sortName": "isId",
+          "layerId": "root",
+          "dependencies": {
+            "arrow": "art_3"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_7",
+          "sortName": "Triangle",
+          "layerId": "layer-mu43x0gi",
+          "dependencies": {
+            "1": "art_3",
+            "2": "art_4",
+            "o": "art_5"
+          },
+          "data": {
+            "bend": 0
+          },
+          "visible": true
+        },
+        {
+          "id": "art_8",
+          "sortName": "Equality",
+          "layerId": "root",
+          "dependencies": {
+            "0": "art_0",
+            "1": "art_1"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_9",
+          "sortName": "Equality",
+          "layerId": "layer-mu43x0gi",
+          "dependencies": {
+            "0": "art_4",
+            "1": "art_5"
+          },
+          "data": {},
+          "visible": true
+        }
+      ],
+      "isRule": true,
+      "isFirstOrder": true,
+      "isReversible": false,
+      "rocqProof": "Lemma category_IdLeftComp_rule : forall (Vertex_2 Vertex_3 Vertex_4 : Vertex)(eq_Vertex_Vertex : Vertex_2 = Vertex_3), ltac:(subst_all_in (forall (Edge_2 : Edge Vertex_2 Vertex_3)(f : Edge Vertex_3 Vertex_4)(isId_2 : isId Edge_2), Σ (f_2 : Edge Vertex_2 Vertex_4)(eq_f_f : f = f_2), ltac:(subst_all_in (Triangle Edge_2 f f_2)))).\nintros_sigma_named Vertex_2 Vertex_3 Vertex_4 _ Edge_2 f isId_2.\ndestruct_sigma (@category_IdLeftComp2_rule Vertex_2 Vertex_3 Vertex_4 eq_refl Edge_2 f isId_2) as f_3 _ Triangle_3.\nexact (f, eq_refl, Triangle_3).\nQed.\n",
+      "proofTrace": {
+        "version": 2,
+        "drawingName": "IdLeftComp",
+        "usedRuleNames": [
+          "IdLeftComp2"
+        ],
+        "steps": [
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "IdLeftComp",
+            "ruleName": "IdLeftComp2",
+            "matched": {
+              "art_6": "art_6",
+              "art_3": "art_3",
+              "art_5": "art_4",
+              "art_2": "art_2",
+              "art_0": "art_0",
+              "art_1": "art_1"
+            },
+            "created": {
+              "art_4": "a1",
+              "art_7": "a2",
+              "art_9": "a3"
+            },
+            "derived": []
+          },
+          {
+            "kind": "prove",
+            "hostActiveName": "category.IdLeftComp",
+            "match": {
+              "art_7": "a2",
+              "art_5": "art_4"
+            }
+          }
+        ]
+      },
+      "structureName": "category"
+    },
+    {
+      "name": "PbkFromMono",
+      "layers": [
+        {
+          "id": "root",
+          "name": "Root Layer",
+          "parentId": null,
+          "color": "#3498db",
+          "colorEnabled": false,
+          "visible": true
+        },
+        {
+          "id": "layer-mu44pm11",
+          "name": "Conclusion",
+          "parentId": "root",
+          "color": "#8d7b58",
+          "colorEnabled": true,
+          "visible": true
+        }
+      ],
+      "artefacts": [
+        {
+          "id": "art_0",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              305,
+              201
+            ],
+            "label": "a"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_1",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              445,
+              202
+            ],
+            "label": "a"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_2",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              301,
+              321
+            ],
+            "label": "a"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_3",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              444,
+              321
+            ],
+            "label": "d"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_4",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_1"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "e1"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_5",
+          "sortName": "Equality",
+          "layerId": "root",
+          "dependencies": {
+            "0": "art_0",
+            "1": "art_2",
+            "2": "art_1"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_6",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "e2"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_7",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_1",
+            "target": "art_3"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f1"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_8",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_2",
+            "target": "art_3"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f2"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_9",
+          "sortName": "isMono",
+          "layerId": "root",
+          "dependencies": {
+            "arrow": "art_7"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_10",
+          "sortName": "isMono",
+          "layerId": "root",
+          "dependencies": {
+            "arrow": "art_8"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_11",
+          "sortName": "isId",
+          "layerId": "root",
+          "dependencies": {
+            "arrow": "art_4"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_12",
+          "sortName": "isId",
+          "layerId": "root",
+          "dependencies": {
+            "arrow": "art_6"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_13",
+          "sortName": "Pullback",
+          "layerId": "layer-mu44pm11",
+          "dependencies": {
+            "p1": "art_4",
+            "p2": "art_6",
+            "q1": "art_8",
+            "q2": "art_7"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_14",
+          "sortName": "Equality",
+          "layerId": "root",
+          "dependencies": {
+            "0": "art_7",
+            "1": "art_8"
+          },
+          "data": {},
+          "visible": true
+        }
+      ],
+      "isRule": true,
+      "isFirstOrder": true,
+      "isReversible": false,
+      "rocqProof": "Lemma category_PbkFromMono_rule : forall (a a_2 a_3 d : Vertex)(eq_a_a_a : a = a_3)(eq_a_a_a_2 : a_3 = a_2), ltac:(subst_all_in (forall (e1 : Edge a a_2)(e2 : Edge a a_3)(f1 : Edge a_2 d)(f2 : Edge a_3 d)(eq_f1_f2 : f1 = f2), ltac:(subst_all_in (forall (isMono_2 : isMono f1)(isMono_3 : isMono f2)(isId_2 : isId e1)(isId_3 : isId e2), Pullback e1 e2 f2 f1)))).\nintros_sigma_named a a_2 a_3 d _ _ e1 e2 f1 f2 _ isMono_2 isMono_3 isId_2 isId_3.\ndestruct_sigma (@category_Pullback_rule a a_2 a_3 d e1 e2 f2 f1 _ _ _) as Pullback_3.\n{\n  intros_sigma_named.\n  destruct_sigma (@category_Square_rule a a_2 a_3 d e1 e2 f2 f1 _) as Square_3.\n  {\n    intros_sigma_named.\n    destruct_sigma (@category_IdLeftComp_rule a a_2 d eq_refl e1 f1 isId_2) as f _ Triangle_4.\n    destruct_sigma (@category_IdLeftComp_rule a a_3 d eq_refl e2 f2 isId_3) as f_2 _ Triangle_5.\n    exact (f1, Triangle_4, Triangle_5).\n  }\n  exact Square_3.\n}\n{\n  intros_sigma_named x Edge_2 Edge_3 Square_2.\n  destruct_sigma (@category_IdRightComp2_rule x a a_3 eq_refl e2 Edge_2 isId_3) as f _ Triangle_4.\n  destruct_sigma (@category_IdRightComp2_rule x a a_2 eq_refl e1 Edge_3 isId_2) as f_2 _ Triangle_5.\n  destruct_sigma (@category_Square___Premise__reverse__rule x a_2 a_3 d Edge_3 Edge_2 f2 f1 Square_2) as Edge_5 Triangle_6 Triangle_7.\n  destruct_sigma (@MonoDef___Premise__reverse__rule a d x f1 Edge_3 Edge_2 Edge_5 Triangle_6 Triangle_7 isMono_2) as _.\n  exact (Edge_2, Triangle_4, Triangle_5).\n}\n{\n  intros_sigma_named y Edge_2 Edge_3 i j ju iu jf xif.\n  destruct_sigma (@category_IdRightComp_rule y a a_2 eq_refl i e1 isId_2) as f _ Triangle_2.\n  destruct_sigma (@category_UniqueCompo_rule y a a i e1 Edge_3 i xif Triangle_2) as _ _.\n  destruct_sigma (@category_IdRightComp_rule y a a_2 eq_refl j e1 isId_2) as f_2 _ Triangle_3.\n  destruct_sigma (@category_UniqueCompo_rule y a a j e1 Edge_3 j jf Triangle_3) as _ _.\n  exact eq_refl.\n}\nexact Pullback_3.\nQed.\n",
+      "proofTrace": {
+        "version": 2,
+        "drawingName": "PbkFromMono",
+        "usedRuleNames": [
+          "Pullback",
+          "Square",
+          "IdLeftComp",
+          "IdRightComp2",
+          "MonoDef",
+          "IdRightComp",
+          "UniqueCompo"
+        ],
+        "steps": [
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "PbkFromMono",
+            "ruleName": "Pullback",
+            "matched": {
+              "art_4": "art_4",
+              "art_0": "art_0",
+              "art_5": "art_6",
+              "art_1": "art_1",
+              "art_7": "art_7",
+              "art_6": "art_8",
+              "art_2": "art_2",
+              "art_3": "art_3"
+            },
+            "created": {
+              "art_26": "a1"
+            },
+            "derived": [
+              {
+                "name": "category.PbkFromMono > category.Pullback > Commute",
+                "created": {
+                  "art_11": "a15"
+                }
+              },
+              {
+                "name": "category.PbkFromMono > category.Pullback > Exist",
+                "created": {
+                  "art_8": "a15",
+                  "art_9": "a16",
+                  "art_10": "a17",
+                  "art_12": "a18",
+                  "art_13": "a19",
+                  "art_14": "a20",
+                  "art_15": "a21"
+                }
+              },
+              {
+                "name": "category.PbkFromMono > category.Pullback > Uniqueness",
+                "created": {
+                  "art_16": "a15",
+                  "art_17": "a16",
+                  "art_18": "a17",
+                  "art_19": "a18",
+                  "art_20": "a19",
+                  "art_22": "a20",
+                  "art_23": "a21",
+                  "art_24": "a22",
+                  "art_25": "a23",
+                  "art_21": "a24"
+                }
+              }
+            ]
+          },
+          {
+            "kind": "prove",
+            "hostActiveName": "category.PbkFromMono",
+            "match": {
+              "art_13": "a1"
+            }
+          },
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "PbkFromMono > category.Pullback > Commute",
+            "ruleName": "Square",
+            "matched": {
+              "art_4": "a5",
+              "art_0": "a1",
+              "art_5": "a6",
+              "art_1": "a2",
+              "art_7": "a7",
+              "art_6": "a8",
+              "art_2": "a3",
+              "art_3": "a4"
+            },
+            "created": {
+              "art_11": "a16"
+            },
+            "derived": [
+              {
+                "name": "category.PbkFromMono > category.Pullback > Commute > category.Square > Premise",
+                "created": {
+                  "art_8": "a15",
+                  "art_9": "a16",
+                  "art_10": "a17"
+                }
+              }
+            ]
+          },
+          {
+            "kind": "prove",
+            "hostActiveName": "category.PbkFromMono > category.Pullback > Commute",
+            "match": {
+              "a15": "a16"
+            }
+          },
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "PbkFromMono > category.Pullback > Commute > category.Square > Premise",
+            "ruleName": "IdLeftComp",
+            "matched": {
+              "art_6": "a11",
+              "art_3": "a5",
+              "art_0": "a1",
+              "art_1": "a2",
+              "art_4": "a7",
+              "art_2": "a4"
+            },
+            "created": {
+              "art_5": "a18",
+              "art_7": "a19",
+              "art_9": "a20"
+            },
+            "derived": []
+          },
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "PbkFromMono > category.Pullback > Commute > category.Square > Premise",
+            "ruleName": "IdLeftComp",
+            "matched": {
+              "art_6": "a12",
+              "art_3": "a6",
+              "art_0": "a1",
+              "art_1": "a3",
+              "art_4": "a8",
+              "art_2": "a4"
+            },
+            "created": {
+              "art_5": "a21",
+              "art_7": "a22",
+              "art_9": "a23"
+            },
+            "derived": []
+          },
+          {
+            "kind": "prove",
+            "hostActiveName": "category.PbkFromMono > category.Pullback > Commute > category.Square > Premise",
+            "match": {
+              "a16": "a19",
+              "a17": "a22",
+              "a15": "a7"
+            }
+          },
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "PbkFromMono > category.Pullback > Exist",
+            "ruleName": "IdRightComp2",
+            "matched": {
+              "art_9": "a12",
+              "art_4": "a6",
+              "art_1": "a1",
+              "art_2": "a3",
+              "art_5": "a16",
+              "art_0": "a15"
+            },
+            "created": {
+              "art_3": "a22",
+              "art_6": "a23",
+              "art_8": "a24"
+            },
+            "derived": []
+          },
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "PbkFromMono > category.Pullback > Exist",
+            "ruleName": "IdRightComp2",
+            "matched": {
+              "art_9": "a11",
+              "art_4": "a5",
+              "art_1": "a1",
+              "art_2": "a2",
+              "art_5": "a17",
+              "art_0": "a15"
+            },
+            "created": {
+              "art_3": "a25",
+              "art_6": "a26",
+              "art_8": "a27"
+            },
+            "derived": []
+          },
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "PbkFromMono > category.Pullback > Exist",
+            "ruleName": "Square",
+            "reversePremiseName": "Premise",
+            "matched": {
+              "a9": "a18",
+              "a5": "a17",
+              "a6": "a16",
+              "a7": "a8",
+              "a8": "a7",
+              "a1": "a15",
+              "a2": "a2",
+              "a3": "a3",
+              "a4": "a4"
+            },
+            "created": {
+              "a10": "a28",
+              "a11": "a29",
+              "a12": "a30"
+            },
+            "derived": []
+          },
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "PbkFromMono > category.Pullback > Exist",
+            "ruleName": "MonoDef",
+            "reversePremiseName": "Premise",
+            "matched": {
+              "a4": "a9",
+              "a3": "a7",
+              "a2": "a4",
+              "a9": "a29",
+              "a8": "a28",
+              "a5": "a15",
+              "a10": "a30",
+              "a6": "a17",
+              "a7": "a16",
+              "a1": "a1"
+            },
+            "created": {
+              "a11": "a31"
+            },
+            "derived": []
+          },
+          {
+            "kind": "prove",
+            "hostActiveName": "category.PbkFromMono > category.Pullback > Exist",
+            "match": {
+              "a20": "a23",
+              "a21": "a26",
+              "a19": "a16"
+            }
+          },
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "PbkFromMono > category.Pullback > Uniqueness",
+            "ruleName": "IdRightComp",
+            "matched": {
+              "art_9": "a11",
+              "art_4": "a5",
+              "art_1": "a1",
+              "art_2": "a2",
+              "art_3": "a18",
+              "art_0": "a15"
+            },
+            "created": {
+              "art_5": "a25",
+              "art_6": "a26",
+              "art_8": "a27"
+            },
+            "derived": []
+          },
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "PbkFromMono > category.Pullback > Uniqueness",
+            "ruleName": "UniqueCompo",
+            "matched": {
+              "art_7": "a23",
+              "art_4": "a5",
+              "art_5": "a17",
+              "art_0": "a15",
+              "art_3": "a18",
+              "art_8": "a26",
+              "art_6": "a18",
+              "art_1": "a1",
+              "art_2": "a1"
+            },
+            "created": {
+              "art_9": "a28",
+              "art_10": "a29"
+            },
+            "derived": []
+          },
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "PbkFromMono > category.Pullback > Uniqueness",
+            "ruleName": "IdRightComp",
+            "matched": {
+              "art_9": "a11",
+              "art_4": "a5",
+              "art_1": "a1",
+              "art_2": "a2",
+              "art_3": "a19",
+              "art_0": "a15"
+            },
+            "created": {
+              "art_5": "a30",
+              "art_6": "a31",
+              "art_8": "a32"
+            },
+            "derived": []
+          },
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "PbkFromMono > category.Pullback > Uniqueness",
+            "ruleName": "UniqueCompo",
+            "matched": {
+              "art_0": "a15",
+              "art_1": "a1",
+              "art_4": "a5",
+              "art_2": "a1",
+              "art_7": "a22",
+              "art_3": "a19",
+              "art_8": "a31",
+              "art_6": "a19",
+              "art_5": "a17"
+            },
+            "created": {
+              "art_9": "a33",
+              "art_10": "a34"
+            },
+            "derived": []
+          },
+          {
+            "kind": "prove",
+            "hostActiveName": "category.PbkFromMono > category.Pullback > Uniqueness",
+            "match": {}
+          }
+        ]
+      },
+      "structureName": "category"
+    },
+    {
+      "name": "MonoFromPullback",
+      "layers": [
+        {
+          "id": "root",
+          "name": "Root Layer",
+          "parentId": null,
+          "color": "#3498db",
+          "colorEnabled": false,
+          "visible": true
+        },
+        {
+          "id": "layer-mu44pm11",
+          "name": "Conclusion",
+          "parentId": "root",
+          "color": "#f90606",
+          "colorEnabled": true,
+          "visible": true
+        }
+      ],
+      "artefacts": [
+        {
+          "id": "art_0",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              305,
+              201
+            ],
+            "label": "a"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_1",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              445,
+              202
+            ],
+            "label": "a"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_2",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              301,
+              321
+            ],
+            "label": "a"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_3",
+          "sortName": "Vertex",
+          "layerId": "root",
+          "dependencies": {},
+          "data": {
+            "position": [
+              444,
+              321
+            ],
+            "label": "d"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_4",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_1"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "e1"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_5",
+          "sortName": "Equality",
+          "layerId": "root",
+          "dependencies": {
+            "0": "art_0",
+            "1": "art_2",
+            "2": "art_1"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_6",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_0",
+            "target": "art_2"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "e2"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_7",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_1",
+            "target": "art_3"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f1"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_8",
+          "sortName": "Edge",
+          "layerId": "root",
+          "dependencies": {
+            "source": "art_2",
+            "target": "art_3"
+          },
+          "data": {
+            "width": 2,
+            "bend": 0,
+            "label": "f2"
+          },
+          "visible": true
+        },
+        {
+          "id": "art_9",
+          "sortName": "isMono",
+          "layerId": "layer-mu44pm11",
+          "dependencies": {
+            "arrow": "art_7"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_10",
+          "sortName": "isId",
+          "layerId": "root",
+          "dependencies": {
+            "arrow": "art_4"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_11",
+          "sortName": "isId",
+          "layerId": "root",
+          "dependencies": {
+            "arrow": "art_6"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_12",
+          "sortName": "Pullback",
+          "layerId": "root",
+          "dependencies": {
+            "p1": "art_4",
+            "p2": "art_6",
+            "q1": "art_8",
+            "q2": "art_7"
+          },
+          "data": {},
+          "visible": true
+        },
+        {
+          "id": "art_13",
+          "sortName": "Equality",
+          "layerId": "root",
+          "dependencies": {
+            "0": "art_7",
+            "1": "art_8"
+          },
+          "data": {},
+          "visible": true
+        }
+      ],
+      "isRule": true,
+      "isFirstOrder": true,
+      "isReversible": false,
+      "rocqProof": "Lemma category_MonoFromPullback_rule : forall (a a_2 a_3 d : Vertex)(eq_a_a_a : a = a_3)(eq_a_a_a_2 : a_3 = a_2), ltac:(subst_all_in (forall (e1 : Edge a a_2)(e2 : Edge a a_3)(f1 : Edge a_2 d)(f2 : Edge a_3 d)(eq_f1_f2 : f1 = f2), ltac:(subst_all_in (forall (Pullback_2 : Pullback e1 e2 f2 f1)(isId_2 : isId e1)(isId_3 : isId e2), isMono f1)))).\nintros_sigma_named a a_2 a_3 d _ _ e1 e2 f1 f2 _ Pullback_2 isId_2 isId_3.\ndestruct_sigma (@category_MonoDef_rule a_2 d f1 _) as isMono_3.\n{\n  intros_sigma_named x f g h fm gm.\n  set (g_2 := g : Edge x a_3).\n  set (gm_2 := gm : Triangle g_2 f1 h).\n  destruct_sigma (@category_Square_rule x a_2 a_3 d f g_2 f2 f1 _) as Square_2.\n  {\n    intros_sigma_named.\n    exact (h, fm, gm).\n  }\n  destruct_sigma (@category_Pullback___Exist__reverse__rule a a_2 a_3 d x e1 e2 f2 f1 g_2 f Pullback_2 Square_2) as Edge_2 Triangle_2 Triangle_3.\n  destruct_sigma (@category_IdRightComp_rule x a a_2 eq_refl Edge_2 e1 isId_2) as f_2 _ Triangle_4.\n  destruct_sigma (@category_UniqueCompo_rule x a a Edge_2 e1 f Edge_2 Triangle_3 Triangle_4) as _ _.\n  destruct_sigma (@category_IdRightComp_rule x a a_3 eq_refl Edge_2 e2 isId_3) as f_3 _ Triangle_5.\n  destruct_sigma (@category_UniqueCompo_rule x a a f e2 g f Triangle_2 Triangle_5) as _ _.\n  exact eq_refl.\n}\nexact isMono_3.\nQed.\n",
+      "proofTrace": {
+        "version": 2,
+        "drawingName": "MonoFromPullback",
+        "usedRuleNames": [
+          "MonoDef",
+          "Square",
+          "Pullback",
+          "IdRightComp",
+          "UniqueCompo"
+        ],
+        "steps": [
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "MonoFromPullback",
+            "ruleName": "MonoDef",
+            "matched": {
+              "art_2": "art_7",
+              "art_0": "art_1",
+              "art_1": "art_3"
+            },
+            "created": {
+              "art_10": "a1"
+            },
+            "derived": [
+              {
+                "name": "category.MonoFromPullback > category.MonoDef > Premise",
+                "created": {
+                  "art_3": "a14",
+                  "art_4": "a15",
+                  "art_5": "a16",
+                  "art_6": "a17",
+                  "art_7": "a18",
+                  "art_8": "a19",
+                  "art_9": "a20"
+                }
+              }
+            ]
+          },
+          {
+            "kind": "prove",
+            "hostActiveName": "category.MonoFromPullback",
+            "match": {
+              "art_9": "a1"
+            }
+          },
+          {
+            "kind": "dataChange",
+            "hostActiveName": "category.MonoFromPullback > category.MonoDef > Premise",
+            "changes": {
+              "a14": {
+                "position": [
+                  254,
+                  105
+                ]
+              }
+            }
+          },
+          {
+            "kind": "duplicate",
+            "hostActiveName": "category.MonoFromPullback > category.MonoDef > Premise",
+            "originalId": "a16",
+            "createdId": "a21",
+            "dependencies": {
+              "source": "a14",
+              "target": "a3"
+            },
+            "data": {
+              "width": 2,
+              "bend": 50,
+              "label": "g"
+            },
+            "layerId": "root"
+          },
+          {
+            "kind": "duplicate",
+            "hostActiveName": "category.MonoFromPullback > category.MonoDef > Premise",
+            "originalId": "a19",
+            "createdId": "a23",
+            "dependencies": {
+              "1": "a21",
+              "2": "a7",
+              "o": "a17"
+            },
+            "data": {
+              "label": "gm",
+              "bend": 0
+            },
+            "layerId": "root"
+          },
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "MonoFromPullback > category.MonoDef > Premise",
+            "ruleName": "Square",
+            "matched": {
+              "art_0": "a14",
+              "art_4": "a15",
+              "art_1": "a2",
+              "art_7": "a7",
+              "art_3": "a4",
+              "art_6": "a8",
+              "art_2": "a3",
+              "art_5": "a21"
+            },
+            "created": {
+              "art_11": "a25"
+            },
+            "derived": [
+              {
+                "name": "category.MonoFromPullback > category.MonoDef > Premise > category.Square > Premise",
+                "created": {
+                  "art_8": "a24",
+                  "art_9": "a25",
+                  "art_10": "a26"
+                }
+              }
+            ]
+          },
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "MonoFromPullback > category.MonoDef > Premise",
+            "ruleName": "Pullback",
+            "reversePremiseName": "Exist",
+            "matched": {
+              "a13": "a25",
+              "a9": "a11",
+              "a5": "a5",
+              "a6": "a6",
+              "a7": "a8",
+              "a8": "a7",
+              "a11": "a21",
+              "a12": "a15",
+              "a1": "a1",
+              "a2": "a2",
+              "a3": "a3",
+              "a4": "a4",
+              "a10": "a14"
+            },
+            "created": {
+              "a14": "a26",
+              "a15": "a27",
+              "a16": "a28"
+            },
+            "derived": []
+          },
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "MonoFromPullback > category.MonoDef > Premise",
+            "ruleName": "IdRightComp",
+            "matched": {
+              "art_9": "a9",
+              "art_4": "a5",
+              "art_1": "a1",
+              "art_3": "a26",
+              "art_0": "a14",
+              "art_2": "a2"
+            },
+            "created": {
+              "art_5": "a29",
+              "art_6": "a30",
+              "art_8": "a31"
+            },
+            "derived": []
+          },
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "MonoFromPullback > category.MonoDef > Premise",
+            "ruleName": "UniqueCompo",
+            "matched": {
+              "art_0": "a14",
+              "art_1": "a1",
+              "art_4": "a5",
+              "art_7": "a28",
+              "art_5": "a15",
+              "art_8": "a30",
+              "art_3": "a26",
+              "art_6": "a26",
+              "art_2": "a1"
+            },
+            "created": {
+              "art_9": "a32",
+              "art_10": "a33"
+            },
+            "derived": []
+          },
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "MonoFromPullback > category.MonoDef > Premise",
+            "ruleName": "IdRightComp",
+            "matched": {
+              "art_9": "a10",
+              "art_4": "a6",
+              "art_1": "a1",
+              "art_3": "a26",
+              "art_0": "a14",
+              "art_2": "a3"
+            },
+            "created": {
+              "art_5": "a34",
+              "art_6": "a35",
+              "art_8": "a36"
+            },
+            "derived": []
+          },
+          {
+            "kind": "ruleApply",
+            "hostActiveName": "MonoFromPullback > category.MonoDef > Premise",
+            "ruleName": "UniqueCompo",
+            "matched": {
+              "art_0": "a14",
+              "art_1": "a1",
+              "art_4": "a6",
+              "art_7": "a27",
+              "art_8": "a35",
+              "art_5": "a16",
+              "art_2": "a1",
+              "art_3": "a15",
+              "art_6": "a15"
+            },
+            "created": {
+              "art_9": "a37",
+              "art_10": "a38"
+            },
+            "derived": []
+          },
+          {
+            "kind": "prove",
+            "hostActiveName": "category.MonoFromPullback > category.MonoDef > Premise",
+            "match": {}
+          },
+          {
+            "kind": "prove",
+            "hostActiveName": "category.MonoFromPullback > category.MonoDef > Premise > category.Square > Premise",
+            "match": {
+              "a25": "a16",
+              "a24": "a15",
+              "a26": "a17"
+            }
+          }
+        ]
+      },
+      "structureName": "category"
+    }
+  ]
+}
