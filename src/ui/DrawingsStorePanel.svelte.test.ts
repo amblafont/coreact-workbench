@@ -93,6 +93,33 @@ describe('DrawingsStorePanel reversible checkbox', () => {
         ]);
     });
 
+    it('folds Axioms, Definitions, and Derived by default but keeps other categories open', () => {
+        drawingStore.setStructure({
+            name: 'category',
+            sorts: [
+                { name: 'Vertex', data: { position: 'position' }, deps: {} },
+                { name: 'Edge', deps: { source: 'Vertex', target: 'Vertex' } }
+            ]
+        }, sortStore);
+        ui.selectedStructure = 'category';
+
+        const { rule } = buildComposableEdgesRule();
+        drawingStore.addDrawing('Comp', rule, 'category');
+        render();
+
+        const groups = [...document.querySelectorAll<HTMLDetailsElement>('.drawing-category-group')];
+        const byTitle = new Map(groups.map(group => [
+            group.querySelector('.drawing-category-title')?.textContent?.trim() ?? '',
+            group
+        ]));
+
+        expect(byTitle.get('Axioms (0)')?.open).toBe(false);
+        expect(byTitle.get('Additional assumptions (0)')?.open).toBe(true);
+        expect(byTitle.get('Definitions (0)')?.open).toBe(false);
+        expect(byTitle.get('Derived (0)')?.open).toBe(false);
+        expect(byTitle.get('Other drawings (1)')?.open).toBe(true);
+    });
+
     it('marking as axiom moves the drawing to Axioms section', () => {
         drawingStore.setStructure({ name: 'category' }, sortStore);
         ui.selectedStructure = 'category';

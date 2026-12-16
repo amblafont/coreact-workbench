@@ -39,6 +39,9 @@
     }
 
     let hasAnyItems = $derived(items.length > 0 || (substructures?.some(hasItemsInSub) ?? false));
+    let defaultOpen = $derived(
+        categoryKey !== 'axioms' && categoryKey !== 'definitions' && categoryKey !== 'derived'
+    );
 </script>
 
 {#if isNested}
@@ -69,7 +72,7 @@
         {/each}
     {/if}
 {:else}
-    <details open class="drawing-category-group">
+    <details open={defaultOpen} class="drawing-category-group">
         <summary class="drawing-category-title">
             <span>{title} ({items.length + (substructures ? substructures.reduce((acc, s) => acc + s[categoryKey].length, 0) : 0)})</span>
         </summary>
