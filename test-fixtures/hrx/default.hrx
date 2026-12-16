@@ -106,6 +106,40 @@
     ]
   },
   {
+    "name": "chain_category",
+    "sorts": [
+      {
+        "name": "Vertex",
+        "copyOf": "category.Vertex"
+      },
+      {
+        "name": "Edge",
+        "copyOf": "category.Edge"
+      },
+      {
+        "name": "Path",
+        "chain": {
+          "content": "Edge",
+          "left": "source",
+          "right": "target"
+        }
+      },
+      {
+        "name": "PathTriangle",
+        "deps": {
+          "f": "Path",
+          "g": "Path",
+          "h": "Path"
+        },
+        "equations": [
+          "f.left = h.left",
+          "f.right = g.left",
+          "g.right = h.right"
+        ]
+      }
+    ]
+  },
+  {
     "name": "doublecategory",
     "sorts": [
       {

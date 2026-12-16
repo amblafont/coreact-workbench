@@ -34,7 +34,7 @@
 
         const result: CanvasHeaderGroup[] = [];
         for (const sortDef of sortStore.getAllSorts()) {
-            if (sortHasDrawingImplementation(sortDef)) continue;
+            if (sortHasDrawingImplementation(sortDef, (name) => sortStore.getSort(name))) continue;
             const artefacts = bySort[sortDef.name];
             if (!artefacts || artefacts.length === 0) continue;
             result.push({

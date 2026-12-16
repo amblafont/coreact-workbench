@@ -5,6 +5,7 @@ import {
     isEqualityConnected, processWhenReady, tryResolveDependencyPath
 } from './artefact.svelte.ts';
 import type { Artefact, Layer } from './artefact.svelte.ts';
+import { isChainPath, enumerateChainPaths, type ChainPath } from './chainPaths';
 import { Drawing } from './drawing.svelte.ts';
 import { generateReverseRules } from './rules/reverse';
 import type { ReverseRule } from './rules/reverse';
@@ -32,6 +33,7 @@ export function orderPatternBySort(pattern: Artefact[], rank: Map<string, number
 export interface RuleApplication {
     matchedArtefacts: Map<Artefact, Artefact>;
     hostArtefacts: Set<Artefact>;
+    matchedChains?: Map<Artefact, ChainPath>;
 }
 
 function extractEqualityConstraints(rule: Drawing): Array<{ children: Artefact[] }> {
@@ -88,7 +90,13 @@ function findRuleApplicationsInternal(
         }
         list.push(cand);
     }
-    const candidatesOf = (a: Artefact): Artefact[] => candidatesBySort.get(a.sortName) ?? [];
+    const candidatesOf = (a: Artefact): Artefact[] => {
+        const def = sortStore.getSort(a.sortName);
+        if (def?.chain) {
+            return hostCandidates.filter(c => c.sortName === def.chain!.contentSortName || c.sortName === def.name);
+        }
+        return candidatesBySort.get(a.sortName) ?? [];
+    };
 
     // Push the artefact filter into the search. A result's `hostArtefacts` is
     // exactly the union, over assigned slots, of the candidate itself and the
@@ -110,6 +118,9 @@ function findRuleApplicationsInternal(
             if (ri !== undefined && !out.includes(ri)) out.push(ri);
         };
         add(cand);
+        if (isChainPath(cand)) {
+            for (const el of cand.elements) add(el);
+        }
         for (const k of Object.keys(a.dependencies)) add(cand.dependencies[k]);
     };
 
@@ -157,8 +168,25 @@ function findRuleApplicationsInternal(
         return isEqualityConnected(adj, a, b);
     };
 
-    const matchesHost = (cand: Artefact, required: Artefact, layerId: string): boolean =>
-        cand === required || (flexible && hostAreEqual(cand, required, layerId));
+    const chainPathsEqual = (p1: ChainPath, p2: ChainPath): boolean => {
+        if (p1.elements.length !== p2.elements.length) return false;
+        for (let i = 0; i < p1.elements.length; i++) {
+            if (flexible) {
+                if (!hostAreEqual(p1.elements[i], p2.elements[i], p1.elements[i].layerId)) return false;
+            } else if (p1.elements[i] !== p2.elements[i]) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    const matchesHost = (cand: Artefact, required: Artefact, layerId: string): boolean => {
+        if (cand === required) return true;
+        if (isChainPath(cand) && isChainPath(required)) {
+            return chainPathsEqual(cand, required);
+        }
+        return flexible && hostAreEqual(cand, required, layerId);
+    };
 
     // Sort equations are semantic constraints, so they are checked for every
     // candidate regardless of the flexible-matching option.
@@ -203,7 +231,10 @@ function findRuleApplicationsInternal(
     };
 
     const candidateIsAllowed = (a: Artefact, cand: Artefact): boolean => {
-        if (injective && used.has(cand)) return false;
+        if (injective) {
+            if (used.has(cand)) return false;
+            if (isChainPath(cand) && cand.elements.some(el => used.has(el))) return false;
+        }
         for (const constraint of constraints.get(a) ?? []) {
             if (!matchesHost(cand, constraint.required, cand.layerId)) return false;
         }
@@ -220,7 +251,27 @@ function findRuleApplicationsInternal(
     interface Choice { cand: Artefact; cov: number[] }
     const feasibleChoices = (a: Artefact): Choice[] => {
         const choices: Choice[] = [];
-        for (const cand of candidatesOf(a)) {
+        const sortDef = sortStore.getSort(a.sortName);
+        let cands: Artefact[];
+        if (sortDef?.chain) {
+            const leftDep = a.dependencies.left;
+            const rightDep = a.dependencies.right;
+            const leftImg = assignment.get(leftDep);
+            const rightImg = assignment.get(rightDep);
+            if (!leftImg || !rightImg) return [];
+            cands = enumerateChainPaths(
+                hostCandidates,
+                sortDef.chain,
+                leftImg,
+                rightImg,
+                (actual, expected) => matchesHost(actual, expected, actual.layerId),
+                (x, y) => hostAreEqual(x, y, x.layerId),
+                cand => !injective || !used.has(cand)
+            );
+        } else {
+            cands = candidatesOf(a);
+        }
+        for (const cand of cands) {
             if (!candidateIsAllowed(a, cand)) continue;
             let cov: number[] = [];
             if (hasRequirements) {
@@ -297,6 +348,16 @@ function findRuleApplicationsInternal(
         let bestScore = -Infinity;
         for (const a of patternArts) {
             if (assignment.has(a)) continue;
+            const sortDef = sortStore.getSort(a.sortName);
+            if (sortDef?.chain) {
+                const leftDep = a.dependencies.left;
+                const rightDep = a.dependencies.right;
+                const leftAssigned = !patternSet.has(leftDep) || assignment.has(leftDep);
+                const rightAssigned = !patternSet.has(rightDep) || assignment.has(rightDep);
+                if (!leftAssigned || !rightAssigned) {
+                    continue;
+                }
+            }
             const choices = feasibleChoices(a);
             if (choices.length === 0) return;
             let depCount = 0;
@@ -311,18 +372,46 @@ function findRuleApplicationsInternal(
         }
 
         if (!next) {
+            const unassigned = patternArts.filter(a => !assignment.has(a));
+            if (unassigned.length > 0) {
+                const a = unassigned[0];
+                const choices = feasibleChoices(a);
+                if (choices.length === 0) return;
+                next = a;
+                nextChoices = choices;
+            }
+        }
+
+        if (!next) {
             if (checkEqualityConstraints()) {
                 const hostArtefacts = new Set<Artefact>();
-                for (const cand of assignment.values()) hostArtefacts.add(cand);
+                const matchedChains = new Map<Artefact, ChainPath>();
+                for (const cand of assignment.values()) {
+                    hostArtefacts.add(cand);
+                    if (isChainPath(cand)) {
+                        for (const el of cand.elements) hostArtefacts.add(el);
+                    }
+                }
                 for (const [a, cand] of assignment) {
+                    if (isChainPath(cand)) {
+                        matchedChains.set(a, cand);
+                    }
                     for (const [k] of Object.entries(a.dependencies)) {
                         const hostDep = cand.dependencies[k];
                         if (hostDep !== undefined) {
                             hostArtefacts.add(hostDep);
+                            if (isChainPath(hostDep)) {
+                                for (const el of hostDep.elements) hostArtefacts.add(el);
+                            }
                         }
                     }
                 }
-                if (addUniqueResult({ matchedArtefacts: new Map(assignment), hostArtefacts })) {
+                const app: RuleApplication = {
+                    matchedArtefacts: new Map(assignment),
+                    hostArtefacts,
+                    ...(matchedChains.size > 0 ? { matchedChains } : {})
+                };
+                if (addUniqueResult(app)) {
                     limitReached = true;
                 }
             }
@@ -408,6 +497,9 @@ function findRuleApplicationsInternal(
 
             assignment.set(a, cand);
             used.add(cand);
+            if (isChainPath(cand)) {
+                for (const el of cand.elements) used.add(el);
+            }
             if (hasRequirements) {
                 for (const ri of aCoverage) covererCount[ri]--;
                 for (const ri of cov) coveredCount[ri]++;
@@ -418,6 +510,9 @@ function findRuleApplicationsInternal(
                 for (const ri of aCoverage) covererCount[ri]++;
             }
             used.delete(cand);
+            if (isChainPath(cand)) {
+                for (const el of cand.elements) used.delete(el);
+            }
             assignment.delete(a);
             for (const { dep, constraint } of added) {
                 const list = constraints.get(dep)!;
@@ -444,7 +539,18 @@ function applicationsEquivalent(
         const img1 = a.matchedArtefacts.get(p);
         const img2 = b.matchedArtefacts.get(p);
         if (!img1 || !img2) return false;
-        if (flexible ? img1 !== img2 && !areEqual(img1, img2, img1.layerId) : img1 !== img2) return false;
+        if (isChainPath(img1) && isChainPath(img2)) {
+            if (img1.elements.length !== img2.elements.length) return false;
+            for (let i = 0; i < img1.elements.length; i++) {
+                const el1 = img1.elements[i];
+                const el2 = img2.elements[i];
+                if (flexible ? el1 !== el2 && !areEqual(el1, el2, el1.layerId) : el1 !== el2) return false;
+            }
+        } else if (isChainPath(img1) || isChainPath(img2)) {
+            return false;
+        } else if (flexible ? img1 !== img2 && !areEqual(img1, img2, img1.layerId) : img1 !== img2) {
+            return false;
+        }
     }
     return true;
 }
@@ -510,7 +616,11 @@ export function filterRedundantRuleApplications(rule: Drawing, host: Drawing, ap
             const resolve = (a: Artefact): string | null => {
                 if (a.layerId === ruleRoot.id) {
                     const img = app.matchedArtefacts.get(a);
-                    return img ? getHostKey(img) : null;
+                    if (!img) return null;
+                    if (isChainPath(img)) {
+                        return `chain:[${img.elements.map(el => getHostKey(el)).join(",")}]`;
+                    }
+                    return getHostKey(img);
                 }
                 const cached = memo.get(a);
                 if (cached !== undefined) return cached;
@@ -1117,6 +1227,9 @@ export function applyRuleConclusion(rule: Drawing, host: Drawing, application: R
         }
 
         const uniqueChildren = Array.from(new Set(resolvedChildren));
+        if (uniqueChildren.some(c => host.sortStore.getSort(c.sortName)?.chain !== undefined || isChainPath(c))) {
+            throw new Error(`Consistency Check Failed: Equalities involving chain artefacts or chain paths are disallowed.`);
+        }
         if (uniqueChildren.length >= 2) {
             const eqData = JSON.parse(JSON.stringify(eq.data));
             if (typeof eqData.label === "string") {

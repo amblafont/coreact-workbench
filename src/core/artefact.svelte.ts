@@ -138,6 +138,14 @@ export class Artefact {
             const depSortDef = getSortDef ? getSortDef(depArtefact.sortName) : undefined;
             result[key] = depArtefact.getResolvedData(isLayerVisible, reverseInfo, depSortDef, getSortDef);
         }
+        if (sortDef?.chain) {
+            if (result.left !== undefined) {
+                result[sortDef.chain.leftDepKey] = result.left;
+            }
+            if (result.right !== undefined) {
+                result[sortDef.chain.rightDepKey] = result.right;
+            }
+        }
         // Resolve relativePosition fields: add offset to the dependency's position
         if (sortDef) {
             for (const [attrName, attrType] of Object.entries(sortDef.attributes)) {
@@ -170,7 +178,8 @@ export class Artefact {
     }
 
     draw(context: D3Context, isLayerVisible?: (layerId: string) => boolean, reverseInfo?: ReverseDependencyInfo, sortDef?: SortDefinition, getSortDef?: (sortName: string) => SortDefinition | undefined): void {
-        this.svgElement = this.drawFunction(this.getResolvedData(isLayerVisible, reverseInfo, sortDef, getSortDef), context);
+        const drawFn = (sortDef && sortDef.drawFunction) ? sortDef.drawFunction : this.drawFunction;
+        this.svgElement = drawFn(this.getResolvedData(isLayerVisible, reverseInfo, sortDef, getSortDef), context);
     }
 }
 

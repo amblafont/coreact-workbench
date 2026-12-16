@@ -7,6 +7,7 @@ import {
     type DataAttributeValue,
     type SortDefinition
 } from '../../../index.svelte.ts';
+import { isChainPath } from '../../../core/chainPaths';
 import {
     ui,
     sortStore,
@@ -339,7 +340,9 @@ export function isDuplicateEligible(art: Artefact): boolean {
 export function autoSelectLayerFromDependencies(): void {
     const draft = ui.draftArtefact;
     if (!draft) return;
-    const depLayerIds = Object.values(draft.dependencies).map(d => d.layerId);
+    const depLayerIds = Object.values(draft.dependencies).flatMap(d =>
+        isChainPath(d) ? d.elements.map(el => el.layerId) : [d.layerId]
+    );
     if (depLayerIds.length === 0) return;
     const best = getDrawing().getBestLayerForDependencies(depLayerIds);
     if (best && best !== draft.layerId) {

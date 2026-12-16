@@ -1,5 +1,6 @@
 import { DrawingStore, applyFirstOrderRule, applySecondOrderRule, generateFirstOrderReverseRules, getFirstOrderStatementChildLayer, reverseRuleEntryName } from "./index.svelte.ts";
 import type { Artefact, Drawing, RuleApplication, SortStore } from "./index.svelte.ts";
+import { createChainPath } from "./core/chainPaths";
 import { RocqRecorder } from "./rocq_recording.svelte.ts";
 import { drawingExportNames, fieldNameSnapshot, planFieldRenames } from "./rocq_export";
 import { isSafeDataField, proofTracesEqual } from "./proof_trace.ts";
@@ -136,10 +137,20 @@ export function replayRocqProofTrace(
                 const hostDrawing = requireHost(hosts, step.hostActiveName, index);
                 const matched = new Map<Artefact, Artefact>();
                 for (const [ruleId, hostId] of Object.entries(step.matched)) {
-                    matched.set(
-                        requireArtefact(rule, ruleId, index, "rule"),
-                        requireArtefact(hostDrawing, hostId, index, "host")
-                    );
+                    const ruleArt = requireArtefact(rule, ruleId, index, "rule");
+                    if (Array.isArray(hostId)) {
+                        const elements = hostId.map(id => requireArtefact(hostDrawing, id, index, "host"));
+                        const sortDef = sortStore.getSort(ruleArt.sortName);
+                        if (!sortDef?.chain) {
+                            throw new Error(`Replay step ${index + 1}: rule artefact '${ruleId}' is not of chain sort, but trace provided list of IDs.`);
+                        }
+                        matched.set(ruleArt, createChainPath(elements, sortDef.chain));
+                    } else {
+                        matched.set(
+                            ruleArt,
+                            requireArtefact(hostDrawing, hostId, index, "host")
+                        );
+                    }
                 }
                 const application: RuleApplication = {
                     matchedArtefacts: matched,
@@ -215,7 +226,18 @@ export function replayRocqProofTrace(
                 const original = requireArtefact(hostDrawing, step.originalId, index, "original");
                 const dependencies: Record<string, Artefact> = {};
                 for (const [key, id] of Object.entries(step.dependencies)) {
-                    dependencies[key] = requireArtefact(hostDrawing, id, index, `dependency '${key}'`);
+                    if (Array.isArray(id)) {
+                        const elements = id.map(elId => requireArtefact(hostDrawing, elId, index, `dependency '${key}' element`));
+                        const sortDef = sortStore.getSort(original.sortName);
+                        const depSortName = sortDef?.dependencies[key];
+                        const depSortDef = depSortName ? sortStore.getSort(depSortName) : undefined;
+                        if (!depSortDef?.chain) {
+                            throw new Error(`Replay step ${index + 1}: dependency '${key}' is not of chain sort, but trace provided list of IDs.`);
+                        }
+                        dependencies[key] = createChainPath(elements, depSortDef.chain);
+                    } else {
+                        dependencies[key] = requireArtefact(hostDrawing, id, index, `dependency '${key}'`);
+                    }
                 }
                 const result = hostDrawing.duplicateArtefact(
                     original,
@@ -306,10 +328,20 @@ export function replayRocqProofTrace(
                 if (step.match) {
                     match = new Map();
                     for (const [liveId, parentId] of Object.entries(step.match)) {
-                        match.set(
-                            requireArtefact(hostDrawing, liveId, index, "conclusion"),
-                            requireArtefact(hostDrawing, parentId, index, "matched parent")
-                        );
+                        const concArt = requireArtefact(hostDrawing, liveId, index, "conclusion");
+                        if (Array.isArray(parentId)) {
+                            const elements = parentId.map(id => requireArtefact(hostDrawing, id, index, "matched parent element"));
+                            const sortDef = sortStore.getSort(concArt.sortName);
+                            if (!sortDef?.chain) {
+                                throw new Error(`Replay step ${index + 1}: conclusion artefact '${liveId}' is not of chain sort, but trace provided list of IDs.`);
+                            }
+                            match.set(concArt, createChainPath(elements, sortDef.chain));
+                        } else {
+                            match.set(
+                                concArt,
+                                requireArtefact(hostDrawing, parentId, index, "matched parent")
+                            );
+                        }
                     }
                 }
                 const conclusionLayerId = getFirstOrderStatementChildLayer(hostDrawing)?.id ?? null;

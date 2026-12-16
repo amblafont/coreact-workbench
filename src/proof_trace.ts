@@ -28,8 +28,8 @@ export interface RuleApplyTraceStep {
      * `generateFirstOrderReverseRules(ruleName's drawing)` and reapplies it.
      */
     reversePremiseName?: string;
-    /** Map from rule artefact id to matched host artefact id. */
-    matched: Record<string, string>;
+    /** Map from rule artefact id to matched host artefact id, or list of ids for chain paths. */
+    matched: Record<string, string | string[]>;
     /** Map from rule artefact id to newly created host artefact id. */
     created: Record<string, string>;
     /**
@@ -45,7 +45,7 @@ export interface DuplicateTraceStep {
     hostActiveName: string;
     originalId: string;
     createdId: string;
-    dependencies: Record<string, string>;
+    dependencies: Record<string, string | string[]>;
     data: Record<string, unknown>;
     layerId: string;
 }
@@ -75,8 +75,8 @@ export interface DataChangeTraceStep {
 export interface ProveTraceStep {
     kind: "prove";
     hostActiveName: string;
-    /** Map from conclusion artefact id to matched host artefact id. */
-    match: Record<string, string> | null;
+    /** Map from conclusion artefact id to matched host artefact id or chain element ids. */
+    match: Record<string, string | string[]> | null;
 }
 
 export type ProofTraceStep =
@@ -104,6 +104,10 @@ function isStringArray(value: unknown): value is string[] {
 
 function isStringMap(value: unknown): value is Record<string, string> {
     return isRecord(value) && Object.values(value).every(item => typeof item === "string");
+}
+
+function isStringOrStringArrayMap(value: unknown): value is Record<string, string | string[]> {
+    return isRecord(value) && Object.values(value).every(item => typeof item === "string" || isStringArray(item));
 }
 
 function isDerivedDrawingTraceArray(value: unknown): value is DerivedDrawingTraceStep[] {
@@ -160,15 +164,15 @@ function isDataChangeMap(
 function normalizeMatch(
     value: unknown,
     allowNull: boolean
-): { ok: true; value: Record<string, string> | null } | { ok: false } {
+): { ok: true; value: Record<string, string | string[]> | null } | { ok: false } {
     if (value === null && allowNull) {
         return { ok: true, value: null };
     }
-    if (isStringMap(value)) {
+    if (isStringOrStringArrayMap(value)) {
         return { ok: true, value: { ...value } };
     }
     if (isPairArray(value)) {
-        const record: Record<string, string> = Object.create(null);
+        const record: Record<string, string | string[]> = Object.create(null);
         for (const [key, item] of value) {
             record[key] = item;
         }
@@ -186,7 +190,7 @@ function isProofTraceStep(value: unknown): value is ProofTraceStep {
             return typeof value.hostActiveName === "string" &&
                 typeof value.ruleName === "string" &&
                 (value.reversePremiseName === undefined || typeof value.reversePremiseName === "string") &&
-                isStringMap(value.matched) &&
+                isStringOrStringArrayMap(value.matched) &&
                 isStringMap(value.created) &&
                 isDerivedDrawingTraceArray(value.derived);
         case "duplicate":
@@ -194,7 +198,7 @@ function isProofTraceStep(value: unknown): value is ProofTraceStep {
                 typeof value.originalId === "string" &&
                 typeof value.createdId === "string" &&
                 isRecord(value.dependencies) &&
-                Object.values(value.dependencies).every(id => typeof id === "string") &&
+                Object.values(value.dependencies).every(id => typeof id === "string" || isStringArray(id)) &&
                 isRecord(value.data) &&
                 typeof value.layerId === "string";
         case "merge":

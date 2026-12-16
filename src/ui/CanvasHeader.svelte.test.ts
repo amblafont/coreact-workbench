@@ -114,4 +114,24 @@ describe('Canvas header box', () => {
         expect(document.querySelector('.canvas-header-box')).toBeNull();
         expect(bullets()).toHaveLength(0);
     });
+
+    it('does not list chain sorts whose content sort has a drawing implementation', () => {
+        const v0 = makeVertex(getDrawing(), 'v0');
+        const v1 = makeVertex(getDrawing(), 'v1');
+        sortStore.newSort(
+            'category.Path',
+            { left: 'category.Vertex', right: 'category.Vertex' },
+            {},
+            () => null,
+            undefined,
+            [],
+            { contentSortName: 'category.Edge', leftDepKey: 'source', rightDepKey: 'target' }
+        );
+        getDrawing().newArtefact('category.Path', { left: v0, right: v1 }, {}, 'root');
+
+        render();
+
+        expect(document.querySelector('.canvas-header-box')).toBeNull();
+        expect(bullets()).toHaveLength(0);
+    });
 });

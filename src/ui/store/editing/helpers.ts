@@ -43,5 +43,8 @@ export function sortFilterMatches(name: string, query: string, hasArtefacts: boo
 // no dependencies (including the built-in Equality sort) are always
 // constructible.
 export function isSortConstructible(sortDef: SortDefinition, presentSorts: Set<string>): boolean {
+    if (sortDef.chain) {
+        return presentSorts.has(sortDef.chain.contentSortName);
+    }
     return Object.values(sortDef.dependencies).every(dep => presentSorts.has(dep));
 }

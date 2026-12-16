@@ -54,6 +54,11 @@ export {
     duplicateArtefactNode,
     finalizeDraftIfComplete,
     pickDraftDependency,
+    startPathPicking,
+    clearPathPicking,
+    cancelPathPicking,
+    commitPathPicking,
+    clearDraftDependency,
     resetInteractionState,
     onArtefactNodeClick,
     toggleRuleFilterPicking

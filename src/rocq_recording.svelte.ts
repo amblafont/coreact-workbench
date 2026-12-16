@@ -1,7 +1,8 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { Artefact, Drawing, DrawingStore, SortStore } from "./index.svelte.ts";
 import type { DataAttributeValue, DerivedRule } from "./index.svelte.ts";
-import { drawingExportNames, ruleTypeInfo, newExportRegistry, NameRegistry, planFieldRenames, renderExactTerm, renderForallChain, renderSigma, sanitizeIdent, rocqSortIdent, findSharedStructurePrefix } from "./rocq_export";
+import { isChainPath } from "./core/chainPaths";
+import { drawingExportNames, ruleTypeInfo, newExportRegistry, NameRegistry, planFieldRenames, renderExactTerm, renderForallChain, renderSigma, sanitizeIdent, rocqSortIdent, findSharedStructurePrefix, renderChainPathRocq } from "./rocq_export";
 import type { FieldNameSnapshot, LayerElement, RuleTypeInfo } from "./rocq_export";
 import { isSafeDataField, isTraceDataValue, PROOF_TRACE_VERSION } from "./proof_trace";
 import type { DataChangeTraceStep, DerivedDrawingTraceStep, ProofTrace, ProofTraceStep } from "./proof_trace";
@@ -602,12 +603,17 @@ export class RocqRecorder {
 
         const hostNames = drawingExportNames(hostDrawing, hostActiveName, sortStore);
 
-        // Map pattern artefact ID -> matched host artefact ID
-        const matchMap = new Map<string, string>();
+        // Map pattern artefact ID -> matched host artefact ID or ID list
+        const matchMap = new Map<string, string | string[]>();
+        const matchedArtMap = new Map<string, Artefact>();
         for (const [pArt, hArt] of application.matchedArtefacts.entries()) {
             const pId = pArt.id;
-            const hId = hArt.id;
-            matchMap.set(pId, hId);
+            matchedArtMap.set(pId, hArt);
+            if (isChainPath(hArt)) {
+                matchMap.set(pId, hArt.elements.map(el => el.id));
+            } else {
+                matchMap.set(pId, hArt.id);
+            }
         }
         const createdIds = traceCreatedIds(applicationResult.created);
 
@@ -641,15 +647,19 @@ export class RocqRecorder {
             if (!artefactId) {
                 throw new Error(`Consistency Check Failed: Rule element '${el.name}' in '${savedRuleName}' has no artefact id.`);
             }
-            const matchedHostId = matchMap.get(artefactId);
-            if (!matchedHostId) {
+            const matchedHostArt = matchedArtMap.get(artefactId);
+            if (!matchedHostArt) {
                 throw new Error(`Consistency Check Failed: Pattern artefact '${artefactId}' was not matched in rule application.`);
             }
-            const hostFieldName = hostNames.fieldNames.get(matchedHostId);
-            if (!hostFieldName) {
-                throw new Error(`Consistency Check Failed: No field name assigned for matched host artefact '${matchedHostId}'.`);
+            if (isChainPath(matchedHostArt)) {
+                tupleValues.push(renderChainPathRocq(hostNames.model, sortStore, hostNames.model.layerOrder[0].id, matchedHostArt));
+            } else {
+                const hostFieldName = hostNames.fieldNames.get(matchedHostArt.id);
+                if (!hostFieldName) {
+                    throw new Error(`Consistency Check Failed: No field name assigned for matched host artefact '${matchedHostArt.id}'.`);
+                }
+                tupleValues.push(hostFieldName);
             }
-            tupleValues.push(hostFieldName);
         }
 
         const argsStr = tupleValues.join(" ");

@@ -1,4 +1,4 @@
-import type { AttributeType, SortDefinition, SortStore } from '../sorts';
+import type { AttributeType, SortDefinition, SortStore, ChainSortDecl } from '../sorts';
 import type { StructureDefinition } from './types';
 import { structureSortName, substructureSortName } from './naming';
 import { buildModuleApi, compileDrawFunction, parseRequires, topologicalOrder } from '../../hrx/moduleRuntime';
@@ -40,6 +40,12 @@ export function orderStructuresByDependency(structures: StructureDefinition[]): 
                 for (const sortDecl of s.sorts) {
                     if (sortDecl.copyOf && sortDecl.copyOf.includes('.')) {
                         const targetStruct = sortDecl.copyOf.split('.')[0];
+                        if (targetStruct !== name && structMap.has(targetStruct)) {
+                            visit(targetStruct);
+                        }
+                    }
+                    if (sortDecl.chain && sortDecl.chain.content.includes('.')) {
+                        const targetStruct = sortDecl.chain.content.split('.')[0];
                         if (targetStruct !== name && structMap.has(targetStruct)) {
                             visit(targetStruct);
                         }
@@ -209,6 +215,8 @@ export function materializeStructures(
                 initContext: ((context: any) => void) | undefined;
                 sortSource: { drawBody: string; requires: string[] } | undefined;
                 copyOf?: string;
+                chain?: ChainSortDecl;
+                topoDeps?: string[];
             }
             | {
                 kind: 'sub';
@@ -219,6 +227,8 @@ export function materializeStructures(
                 remappedDeps: Record<string, string>;
                 equations?: string[];
                 displayedOver?: string;
+                chain?: ChainSortDecl;
+                topoDeps?: string[];
             };
 
         const pendingItems: PendingItem[] = [];
@@ -231,11 +241,27 @@ export function materializeStructures(
             let drawFunction: (data: any, context: any) => any = () => null;
             let initContext: ((context: any) => void) | undefined = undefined;
             let sortSource: { drawBody: string; requires: string[] } | undefined = undefined;
+            let chainDecl: ChainSortDecl | undefined = decl.chain
+                ? {
+                    contentSortName: sortResolutionMap.get(decl.chain.content) ?? (sortStore.getSort(decl.chain.content)?.name ?? decl.chain.content),
+                    leftDepKey: decl.chain.left,
+                    rightDepKey: decl.chain.right
+                }
+                : undefined;
 
             if (decl.copyOf) {
                 const sourceDef = sortStore.getSort(decl.copyOf);
                 if (sourceDef) {
                     attributes = { ...sourceDef.attributes, ...attributes };
+                    if (sourceDef.chain && !chainDecl) {
+                        const parsed = tParseSortName(sourceDef.chain.contentSortName);
+                        const targetLocal = parsed ? parsed.localName : sourceDef.chain.contentSortName;
+                        chainDecl = {
+                            contentSortName: sortResolutionMap.get(targetLocal) ?? sourceDef.chain.contentSortName,
+                            leftDepKey: sourceDef.chain.leftDepKey,
+                            rightDepKey: sourceDef.chain.rightDepKey
+                        };
+                    }
                     if (sourceDef.source) {
                         sortSource = { drawBody: sourceDef.source.drawBody, requires: [...sourceDef.source.requires] };
                         drawFunction = sourceDef.drawFunction;
@@ -269,6 +295,8 @@ export function materializeStructures(
                 sortSource = { drawBody: customBody, requires: parseRequires(customBody) };
             }
 
+            if (chainDecl) equations = [];
+
             pendingItems.push({
                 kind: 'own',
                 canonicalName,
@@ -279,7 +307,11 @@ export function materializeStructures(
                 drawFunction,
                 initContext,
                 sortSource,
-                copyOf: decl.copyOf
+                copyOf: decl.copyOf,
+                chain: chainDecl,
+                topoDeps: chainDecl
+                    ? [...new Set([...Object.values(dependencies), chainDecl.contentSortName])]
+                    : undefined
             });
         }
 
@@ -304,13 +336,26 @@ export function materializeStructures(
                         for (const [depKey, depSort] of Object.entries(tSort.dependencies)) {
                             remappedDeps[depKey] = subRemap.get(depSort) ?? sortResolutionMap.get(depSort) ?? depSort;
                         }
+                        let subChain: ChainSortDecl | undefined;
+                        let subTopoDeps: string[] | undefined;
+                        if (tSort.chain) {
+                            const remappedContent = subRemap.get(tSort.chain.contentSortName) ?? sortResolutionMap.get(tSort.chain.contentSortName) ?? tSort.chain.contentSortName;
+                            subChain = {
+                                contentSortName: remappedContent,
+                                leftDepKey: tSort.chain.leftDepKey,
+                                rightDepKey: tSort.chain.rightDepKey
+                            };
+                            subTopoDeps = [...new Set([...Object.values(remappedDeps), remappedContent])];
+                        }
                         pendingItems.push({
                             kind: 'sub',
                             canonicalName,
                             localName: `${subKey}.${tLocal}`,
                             subKey,
                             sourceSort: tSort,
-                            remappedDeps
+                            remappedDeps,
+                            chain: subChain,
+                            topoDeps: subTopoDeps
                         });
                     }
                 } else {
@@ -361,7 +406,7 @@ export function materializeStructures(
             orderedPending = topologicalOrder(pendingNames, name => {
                 const item = pendingByName.get(name);
                 if (!item) return [];
-                const deps = item.kind === 'own' ? Object.values(item.dependencies) : Object.values(item.remappedDeps);
+                const deps = item.topoDeps ?? (item.kind === 'own' ? Object.values(item.dependencies) : Object.values(item.remappedDeps));
                 return deps.filter(dep => pendingNames.has(dep));
             }).map(name => pendingByName.get(name)!);
         } catch (err) {
@@ -373,6 +418,26 @@ export function materializeStructures(
 
         for (const item of orderedPending) {
             allMaterializedSortNames.add(item.canonicalName);
+            if (item.chain) {
+                const contentDef = sortStore.getSort(item.chain.contentSortName);
+                if (!contentDef) {
+                    throw new Error(`Consistency Check Failed: Content sort '${item.chain.contentSortName}' for chain sort '${item.canonicalName}' is not defined.`);
+                }
+                const leftSort = contentDef.dependencies[item.chain.leftDepKey];
+                const rightSort = contentDef.dependencies[item.chain.rightDepKey];
+                if (!leftSort || !rightSort) {
+                    throw new Error(`Consistency Check Failed: Content sort '${item.chain.contentSortName}' is missing dependency '${!leftSort ? item.chain.leftDepKey : item.chain.rightDepKey}' required by chain sort '${item.canonicalName}'.`);
+                }
+                if (leftSort !== rightSort) {
+                    throw new Error(`Consistency Check Failed: Chain sort '${item.canonicalName}' requires content dependencies '${item.chain.leftDepKey}' and '${item.chain.rightDepKey}' to have the same extremal sort, got '${leftSort}' and '${rightSort}'.`);
+                }
+                if (item.kind === 'own') {
+                    item.dependencies = { left: leftSort, right: rightSort };
+                } else {
+                    item.remappedDeps = { left: leftSort, right: rightSort };
+                }
+            }
+
             if (item.kind === 'own') {
                 const existing = sortStore.getSort(item.canonicalName);
                 if (existing && existing.name === item.canonicalName) {
@@ -387,6 +452,7 @@ export function materializeStructures(
                     if (item.copyOf) existing.copyOf = item.copyOf;
                     if (item.sortSource) existing.source = item.sortSource;
                     sortStore.setSortEquations(item.canonicalName, item.equations);
+                    if (item.chain) sortStore.setSortChain(item.canonicalName, item.chain);
                 } else {
                     sortStore.newSort(
                         item.canonicalName,
@@ -394,7 +460,8 @@ export function materializeStructures(
                         item.attributes,
                         item.drawFunction,
                         item.initContext,
-                        item.equations
+                        item.equations,
+                        item.chain
                     );
                     const created = sortStore.getSort(item.canonicalName)!;
                     created.structure = s.name;
@@ -439,6 +506,7 @@ export function materializeStructures(
                     };
                     if (sortSource) existing.source = sortSource;
                     sortStore.setSortEquations(item.canonicalName, finalEquations);
+                    if (item.chain) sortStore.setSortChain(item.canonicalName, item.chain);
                 } else {
                     sortStore.newSort(
                         item.canonicalName,
@@ -446,7 +514,8 @@ export function materializeStructures(
                         JSON.parse(JSON.stringify(item.sourceSort.attributes)),
                         drawFunction,
                         initContext,
-                        finalEquations
+                        finalEquations,
+                        item.chain
                     );
                     const created = sortStore.getSort(item.canonicalName)!;
                     created.structure = s.name;

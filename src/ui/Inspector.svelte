@@ -1,6 +1,7 @@
 <script lang="ts">
     import type { Artefact } from '../index.svelte.ts';
     import { getAttributeType, getRelativePositionMeta } from '../index.svelte.ts';
+    import { isChainPath, chainPathSummary } from '../core/chainPaths';
     import DataAttributeFields from './DataAttributeFields.svelte';
     import { getDrawing, sortStore, allLayers, ui } from './store.svelte.ts';
     import {
@@ -29,7 +30,11 @@
         includeTransitiveDuplicateDependants,
         canCreateDependencyOnTheFly,
         canCreateEqualityDependencyOnTheFly,
-        startNestedDependencyDraft
+        startNestedDependencyDraft,
+        startPathPicking,
+        clearPathPicking,
+        cancelPathPicking,
+        commitPathPicking
     } from './store.svelte.ts';
 
     // --- Merge view helpers ---
@@ -297,34 +302,83 @@
                 <h4 style="margin: 10px 0 5px 0; font-size: 0.95rem; color: #444;">Dependencies</h4>
                 {#each allDeps as [depKey, expectedSort] (depKey)}
                     {@const picked = draft.dependencies[depKey]}
+                    {@const depSortDef = sortStore.getSort(expectedSort)}
+                    {@const isChain = depSortDef?.chain !== undefined}
                     <div class="form-group">
                         <label for="draft-dep-{depKey}">{depKey} ({expectedSort})</label>
-                        <div class="dep-action-row">
-                            <button
-                                id="draft-dep-{depKey}"
-                                type="button"
-                                class="pick-dep-btn {ui.dependencyPickingFor === depKey ? 'active' : ''}"
-                                onclick={() => toggleDepPicking(depKey)}
-                            >
-                                {#if picked}
-                                    ✓ {picked.data.label || '(unnamed)'}
-                                {:else if ui.dependencyPickingFor === depKey}
-                                    Select in tree...
-                                {:else}
-                                    Pick {depKey}
-                                {/if}
-                            </button>
-                            {#if canCreateDependencyOnTheFly(draft, depKey)}
+                        {#if isChain && ui.pathPickingFor === depKey}
+                            <div class="chain-path-box">
+                                <div class="chain-path-summary">
+                                    Path: {ui.pathAccumulator.length > 0 ? ui.pathAccumulator.map(el => el.data.label || el.sortName).join(' → ') : '(click elements in tree/canvas)'}
+                                </div>
+                                <div class="dep-action-row" style="margin-top: 4px;">
+                                    <button
+                                        type="button"
+                                        class="pick-dep-btn"
+                                        disabled={ui.pathAccumulator.length === 0}
+                                        onclick={() => commitPathPicking(depKey)}
+                                    >
+                                        Done
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="pick-dep-btn"
+                                        disabled={ui.pathAccumulator.length === 0}
+                                        onclick={() => clearPathPicking()}
+                                    >
+                                        Clear
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="pick-dep-btn"
+                                        onclick={() => cancelPathPicking()}
+                                    >
+                                        Cancel
+                                    </button>
+                                </div>
+                            </div>
+                        {:else}
+                            <div class="dep-action-row">
                                 <button
+                                    id="draft-dep-{depKey}"
                                     type="button"
-                                    class="pick-dep-btn new-dep-btn"
-                                    title={`Create new ${expectedSort} on the fly`}
-                                    onclick={() => startNestedDependencyDraft({ kind: 'dependency', depKey })}
+                                    class="pick-dep-btn {ui.dependencyPickingFor === depKey && ui.pathPickingFor !== depKey ? 'active' : ''}"
+                                    onclick={() => toggleDepPicking(depKey)}
                                 >
-                                    + New {expectedSort}
+                                    {#if picked}
+                                        {#if isChainPath(picked)}
+                                            ✓ {chainPathSummary(picked)}
+                                        {:else}
+                                            ✓ {picked.data.label || '(unnamed)'}
+                                        {/if}
+                                    {:else if ui.dependencyPickingFor === depKey}
+                                        Select in tree...
+                                    {:else}
+                                        Pick {depKey}
+                                    {/if}
                                 </button>
-                            {/if}
-                        </div>
+                                {#if isChain && depSortDef?.chain}
+                                    <button
+                                        type="button"
+                                        class="pick-dep-btn pick-path-btn"
+                                        title={`Pick a path of ${depSortDef.chain.contentSortName}s`}
+                                        onclick={() => startPathPicking(depKey)}
+                                    >
+                                        {picked && isChainPath(picked) ? 'Re-pick path' : 'Pick path'}
+                                    </button>
+                                {/if}
+                                {#if canCreateDependencyOnTheFly(draft, depKey)}
+                                    <button
+                                        type="button"
+                                        class="pick-dep-btn new-dep-btn"
+                                        title={`Create new ${expectedSort} on the fly`}
+                                        onclick={() => startNestedDependencyDraft({ kind: 'dependency', depKey })}
+                                    >
+                                        + New {expectedSort}
+                                    </button>
+                                {/if}
+                            </div>
+                        {/if}
                     </div>
                 {/each}
             {/if}

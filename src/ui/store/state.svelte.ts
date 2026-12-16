@@ -138,6 +138,8 @@ export const ui = $state({
     draftArtefact: null as DraftArtefact | null,
     draftStack: [] as DraftStackFrame[],
     dependencyPickingFor: null as string | null,
+    pathPickingFor: null as string | null,
+    pathAccumulator: [] as Artefact[],
     equalityExtendTarget: null as Artefact | null,
     positionPicker: null as PositionPicker | null,
     focusedLayerId: null as string | null,

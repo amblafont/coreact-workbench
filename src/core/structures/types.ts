@@ -1,11 +1,19 @@
 import type { AttributeType } from '../sorts';
 
+/** Declaration of a chain sort: the extremal sort is deduced, not declared. */
+export interface StructureChainDecl {
+    content: string;
+    left: string;
+    right: string;
+}
+
 export interface StructureSortDecl {
     name: string;
     copyOf?: string;
     data?: Record<string, AttributeType>;
     deps?: Record<string, string>;
     equations?: string[];
+    chain?: StructureChainDecl;
 }
 
 export interface StructureSubstructureDecl {
@@ -93,6 +101,27 @@ export function normalizeStructureDefinition(def: StructureDefinition): Structur
             }
             seenSorts.add(sortName);
 
+            let chain: StructureChainDecl | undefined;
+            if (rawSort.chain !== undefined) {
+                for (const forbidden of ['deps', 'equations', 'data', 'copyOf'] as const) {
+                    if (rawSort[forbidden] !== undefined) {
+                        throw new Error(`Consistency Check Failed: Chain sort '${sortName}' in structure '${name}' cannot declare '${forbidden}'; only 'name' and 'chain' are allowed.`);
+                    }
+                }
+                if (!rawSort.chain || typeof rawSort.chain !== 'object' || Array.isArray(rawSort.chain)) {
+                    throw new Error(`Consistency Check Failed: Chain sort '${sortName}' in structure '${name}' chain must be an object.`);
+                }
+                const rawChain = rawSort.chain as unknown as Record<string, unknown>;
+                const content = typeof rawChain.content === 'string' ? rawChain.content.trim() : '';
+                const left = typeof rawChain.left === 'string' ? rawChain.left.trim() : '';
+                const right = typeof rawChain.right === 'string' ? rawChain.right.trim() : '';
+                if (!content || !left || !right) {
+                    throw new Error(`Consistency Check Failed: Chain sort '${sortName}' in structure '${name}' requires non-empty 'content', 'left' and 'right' fields.`);
+                }
+                const prefix = `${name}.`;
+                chain = { content: content.startsWith(prefix) ? content.slice(prefix.length) : content, left, right };
+            }
+
             if (rawSort.data !== undefined && (typeof rawSort.data !== 'object' || rawSort.data === null || Array.isArray(rawSort.data))) {
                 throw new Error(`Consistency Check Failed: Sort '${sortName}' in structure '${name}' data must be an object.`);
             }
@@ -128,7 +157,8 @@ export function normalizeStructureDefinition(def: StructureDefinition): Structur
                 ...(copyOf ? { copyOf } : {}),
                 ...(data ? { data } : {}),
                 ...(deps ? { deps } : {}),
-                ...(equations ? { equations } : {})
+                ...(equations ? { equations } : {}),
+                ...(chain ? { chain } : {})
             });
         }
     }

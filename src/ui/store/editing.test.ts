@@ -42,8 +42,7 @@ import {
     canCreateEqualityDependencyOnTheFly,
     startNestedDependencyDraft,
     cancelDraft,
-    startDraftForSort,
-    clearDraftStack
+    startDraftForSort
 } from './editing';
 
 describe('setArtefactLayer toasts', () => {

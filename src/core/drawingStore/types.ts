@@ -14,7 +14,7 @@ export interface ArtefactData {
     id: string;
     sortName: string;
     layerId: string;
-    dependencies: Record<string, string>;
+    dependencies: Record<string, string | string[]>;
     data: Record<string, any>;
     visible?: boolean;
 }

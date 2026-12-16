@@ -1,5 +1,6 @@
 import { generateFirstOrderReverseRules, reverseRuleEntryName } from "./index.svelte.ts";
 import type { Artefact, Drawing, DrawingStore, Layer, SortDefinition, SortStore } from "./index.svelte.ts";
+import { isChainPath, flattenChainPath, type ChainPath } from "./core/chainPaths";
 import {
     PathUnifier,
     collectEquationClasses,
@@ -376,18 +377,44 @@ function stringDepEntries(dependencies: Record<string, Artefact>): Array<[string
         .map(([key, art]) => [key, art.id] as [string, string]);
 }
 
+export function renderChainPathRocq(model: DrawingModel, sortStore: SortStore, fromLayerId: string, path: ChainPath): string {
+    const sharedPrefix = findSharedStructurePrefix(sortStore.getSortNames());
+    const sortId = rocqSortIdent(path.sortName, sharedPrefix);
+    const flat = flattenChainPath(path);
+    const renderElement = (el: Artefact): string => {
+        const elRef = refFrom(model, fromLayerId, el.id);
+        if (el.sortName === path.chainMeta.contentSortName) {
+            return `(${sortId}_step ${elRef})`;
+        }
+        return elRef;
+    };
+    if (flat.length === 1) {
+        return renderElement(flat[0]);
+    }
+    let term = renderElement(flat[flat.length - 1]);
+    for (let i = flat.length - 2; i >= 0; i--) {
+        term = `(${sortId}_concat ${renderElement(flat[i])} ${term})`;
+    }
+    return term;
+}
+
 function fieldType(model: DrawingModel, sortStore: SortStore, art: Artefact): string {
     const sharedPrefix = findSharedStructurePrefix(sortStore.getSortNames());
     const def = getSort(sortStore, art.sortName);
     const depRefs: string[] = [];
-    for (const [depKey] of Object.entries(def.dependencies)) {
+    for (const [depKey, depSortName] of Object.entries(def.dependencies)) {
         const depValue = art.dependencies[depKey];
         if (!depValue) {
             throw new Error(
                 `Consistency Check Failed: Missing artefact dependency '${depKey}' for artefact '${labelOf(art, sharedPrefix)}' (sort '${art.sortName}').`
             );
         }
-        depRefs.push(refFrom(model, art.layerId, depValue.id));
+        const depSortDef = sortStore.getSort(depSortName);
+        if (isChainPath(depValue) && depSortDef?.chain) {
+            depRefs.push(renderChainPathRocq(model, sortStore, art.layerId, depValue));
+        } else {
+            depRefs.push(refFrom(model, art.layerId, depValue.id));
+        }
     }
     const ident = rocqSortIdent(art.sortName, sharedPrefix);
     return depRefs.length === 0 ? ident : `${ident} ${depRefs.join(" ")}`;
@@ -569,11 +596,23 @@ export function buildLayerElements(
                 if (!depValue) {
                     continue;
                 }
-                const depArt = model.artefactById.get(depValue.id);
-                if (depArt && depArt.layerId === layerId) {
-                    const depFieldName = model.fieldNames.get(depValue.id);
-                    if (depFieldName) {
-                        depFieldNames.push(depFieldName);
+                if (isChainPath(depValue)) {
+                    for (const el of depValue.elements) {
+                        const depArt = model.artefactById.get(el.id);
+                        if (depArt && depArt.layerId === layerId) {
+                            const depFieldName = model.fieldNames.get(el.id);
+                            if (depFieldName && !depFieldNames.includes(depFieldName)) {
+                                depFieldNames.push(depFieldName);
+                            }
+                        }
+                    }
+                } else {
+                    const depArt = model.artefactById.get(depValue.id);
+                    if (depArt && depArt.layerId === layerId) {
+                        const depFieldName = model.fieldNames.get(depValue.id);
+                        if (depFieldName) {
+                            depFieldNames.push(depFieldName);
+                        }
                     }
                 }
             }
@@ -821,7 +860,22 @@ export function exportDrawingsToRocq(
     const sharedPrefix = findSharedStructurePrefix(sortStore.getSortNames());
     for (const sortName of sortStore.getSortNames()) {
         const def = getSort(sortStore, sortName);
-        lines.push(`Parameter ${rocqSortIdent(def.name, sharedPrefix)} : ${sortHeaderType(sortStore, def)}.`);
+        if (def.chain) {
+            const sortId = rocqSortIdent(def.name, sharedPrefix);
+            const contentId = rocqSortIdent(def.chain.contentSortName, sharedPrefix);
+            const extremalId = rocqSortIdent(def.chain.extremalSortName, sharedPrefix);
+            lines.push(`Inductive ${sortId} : ${extremalId} -> ${extremalId} -> Type :=`);
+            lines.push(`| ${sortId}_step : forall (x y : ${extremalId}), ${contentId} x y -> ${sortId} x y`);
+            lines.push(`| ${sortId}_cons : forall (x y z : ${extremalId}), ${contentId} x y -> ${sortId} y z -> ${sortId} x z.`);
+            lines.push("");
+            lines.push(`Fixpoint ${sortId}_concat {x y z : ${extremalId}} (p1 : ${sortId} x y) : ${sortId} y z -> ${sortId} x z :=`);
+            lines.push(`  match p1 in ${sortId} a b return ${sortId} b z -> ${sortId} a z with`);
+            lines.push(`  | ${sortId}_step e => fun p2 => ${sortId}_cons e p2`);
+            lines.push(`  | ${sortId}_cons e p1' => fun p2 => ${sortId}_cons e (${sortId}_concat p1' p2)`);
+            lines.push(`  end.`);
+        } else {
+            lines.push(`Parameter ${rocqSortIdent(def.name, sharedPrefix)} : ${sortHeaderType(sortStore, def)}.`);
+        }
     }
 
     const rules = drawings.filter(ref => ref.drawing.isRule);

@@ -5,6 +5,7 @@ import {
     isEqualityConnected,
     resolveDependencyPath
 } from '../artefact.svelte.ts';
+import { isChainPath } from '../chainPaths';
 
 /**
  * Check an artefact's sort equations against the given artefact list.
@@ -73,6 +74,10 @@ export function validateEqualityDependencies(drawing: Drawing, artefacts: Artefa
     // 1. Validate sort uniformity & layer hierarchy
     const firstSort = uniqueArtefacts[0].sortName;
     for (const art of uniqueArtefacts) {
+        const sDef = drawing.sortStore.getSort(art.sortName);
+        if (sDef?.chain || isChainPath(art)) {
+            throw new Error(`Consistency Check Failed: Equalities involving chain artefacts or chain paths of sort '${art.sortName}' are disallowed.`);
+        }
         if (art.sortName !== firstSort) {
             throw new Error(`Consistency Check Failed: All artefacts in an equality artefact must be of the same sort. Found '${firstSort}' and '${art.sortName}'.`);
         }

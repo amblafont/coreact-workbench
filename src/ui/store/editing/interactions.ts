@@ -9,6 +9,12 @@ import {
     type SortDefinition
 } from '../../../index.svelte.ts';
 import {
+    createChainPath,
+    isChainPath,
+    isContiguousPath,
+    pathElementEndpoints
+} from '../../../core/chainPaths';
+import {
     ui,
     sortStore,
     getDrawing,
@@ -20,7 +26,6 @@ import {
 } from '../state.svelte.ts';
 import {
     autoSelectLayerFromDependencies,
-    beginDraft,
     clearDraftStack,
     createDraftArtefact,
     findNextUnfilledDependency,
@@ -226,6 +231,11 @@ export function pickDraftDependency(artefact: Artefact): void {
     if (!draft || !picking) return;
 
     if (draft.sortName === 'Equality') {
+        const sDef = sortStore.getSort(artefact.sortName);
+        if (sDef?.chain || isChainPath(artefact)) {
+            pushToast('error', `Equalities involving chain artefacts or chain paths are disallowed.`);
+            return;
+        }
         const existingItems = Object.values(draft.dependencies);
         if (existingItems.length > 0 && existingItems[0].sortName !== artefact.sortName) {
             pushToast('error', `Equality artefact requires all elements to be of sort '${existingItems[0].sortName}', but selected '${artefact.sortName}'.`);
@@ -235,6 +245,36 @@ export function pickDraftDependency(artefact: Artefact): void {
         ui.draftArtefact = { ...draft, dependencies: { ...draft.dependencies, [`${nextIdx}`]: artefact } };
 
         autoSelectLayerFromDependencies();
+        return;
+    }
+
+    if (ui.pathPickingFor === picking) {
+        const sortDef = sortStore.getSort(draft.sortName);
+        const expectedSort = sortDef?.dependencies[picking];
+        const depSortDef = expectedSort ? sortStore.getSort(expectedSort) : undefined;
+        if (!depSortDef?.chain) {
+            pushToast('error', `Dependency '${picking}' is not a chain sort.`);
+            return;
+        }
+
+        const isContent = artefact.sortName === depSortDef.chain.contentSortName;
+        const isChain = artefact.sortName === depSortDef.name;
+        if (!isContent && !isChain) {
+            pushToast('error', `Path elements must be of content sort '${depSortDef.chain.contentSortName}' or chain sort '${depSortDef.name}', but selected '${artefact.sortName}'.`);
+            return;
+        }
+
+        const currentSeq = [...ui.pathAccumulator];
+        if (currentSeq.length > 0) {
+            const last = currentSeq[currentSeq.length - 1];
+            const lastEnd = pathElementEndpoints(last, depSortDef.chain).right;
+            const nextStart = pathElementEndpoints(artefact, depSortDef.chain).left;
+            if (lastEnd !== nextStart && !getDrawing().areEqual(lastEnd, nextStart, draft.layerId)) {
+                pushToast('error', `Selected artefact does not connect to the previous element in the path.`);
+                return;
+            }
+        }
+        ui.pathAccumulator = [...currentSeq, artefact];
         return;
     }
 
@@ -274,6 +314,77 @@ export function pickDraftDependency(artefact: Artefact): void {
     }
 }
 
+export function startPathPicking(depKey: string): void {
+    cancelMergeMode();
+    ui.equalityExtendTarget = null;
+    stopPositionPicker();
+    ui.dependencyPickingFor = depKey;
+    ui.pathPickingFor = depKey;
+    ui.pathAccumulator = [];
+}
+
+export function clearPathPicking(): void {
+    ui.pathAccumulator = [];
+}
+
+export function cancelPathPicking(): void {
+    ui.pathPickingFor = null;
+    ui.pathAccumulator = [];
+    ui.dependencyPickingFor = null;
+}
+
+export function commitPathPicking(depKey: string): void {
+    const draft = ui.draftArtefact;
+    if (!draft) return;
+    const sortDef = sortStore.getSort(draft.sortName);
+    const expectedSort = sortDef?.dependencies[depKey];
+    const depSortDef = expectedSort ? sortStore.getSort(expectedSort) : undefined;
+    if (!depSortDef?.chain) return;
+
+    if (ui.pathAccumulator.length === 0) {
+        pushToast('error', 'Path cannot be empty.');
+        return;
+    }
+
+    if (!isContiguousPath(ui.pathAccumulator, depSortDef.chain, (a, b) => a === b || getDrawing().areEqual(a, b, draft.layerId))) {
+        pushToast('error', 'Path is not contiguous.');
+        return;
+    }
+
+    const path = createChainPath(
+        ui.pathAccumulator,
+        depSortDef.chain,
+        undefined,
+        draft.layerId,
+        true,
+        (a, b) => a === b || getDrawing().areEqual(a, b, draft.layerId)
+    );
+
+    ui.draftArtefact = {
+        ...draft,
+        dependencies: {
+            ...draft.dependencies,
+            [depKey]: path
+        }
+    };
+
+    ui.pathPickingFor = null;
+    ui.pathAccumulator = [];
+    ui.dependencyPickingFor = findNextUnfilledDependency(ui.draftArtefact as DraftArtefact);
+    autoSelectLayerFromDependencies();
+}
+
+export function clearDraftDependency(depKey: string): void {
+    const draft = ui.draftArtefact;
+    if (!draft) return;
+    const nextDeps = { ...draft.dependencies };
+    delete nextDeps[depKey];
+    ui.draftArtefact = { ...draft, dependencies: nextDeps };
+    if (ui.pathPickingFor === depKey) {
+        ui.pathAccumulator = [];
+    }
+}
+
 export function toggleRuleFilterPicking(): void {
     ui.ruleFilterPicking = !ui.ruleFilterPicking;
     if (ui.ruleFilterPicking) {
@@ -294,6 +405,8 @@ export function resetInteractionState(): void {
     ui.draftArtefact = null;
     clearDraftStack();
     ui.dependencyPickingFor = null;
+    ui.pathPickingFor = null;
+    ui.pathAccumulator = [];
     ui.equalityExtendTarget = null;
     ui.mergeMode = false;
     ui.mergeFirstArtefact = null;

@@ -2,6 +2,7 @@ import { normalizeProofTrace, proofTracesEqual } from '../../proof_trace';
 import { SortStore } from '../sorts';
 import { processWhenReady } from '../artefact.svelte.ts';
 import type { Artefact } from '../artefact.svelte.ts';
+import { isChainPath, createChainPath } from '../chainPaths';
 import { Drawing, checkRuleStructure } from '../drawing.svelte.ts';
 import type { DrawingStoreState } from './state';
 import { firstOrderFromLayers, requireStructureName } from './state';
@@ -28,10 +29,14 @@ export function drawingToSavedDrawing(name: string, drawing: Drawing): SavedDraw
     }));
 
     const artefactsData: ArtefactData[] = artefacts.map(art => {
-        const serializedDeps: Record<string, string> = {};
+        const serializedDeps: Record<string, string | string[]> = {};
         for (const [key, val] of Object.entries(art.dependencies)) {
             if (val) {
-                serializedDeps[key] = val.id;
+                if (isChainPath(val)) {
+                    serializedDeps[key] = val.elements.map(el => el.id);
+                } else {
+                    serializedDeps[key] = val.id;
+                }
             }
         }
 
@@ -77,11 +82,35 @@ export function hydrateDrawing(savedDrawing: SavedDrawing, sortStore: SortStore)
 
     const resolveDeps = (artData: ArtefactData): Record<string, Artefact> | null => {
         const resolvedDeps: Record<string, Artefact> = {};
+        const sortDef = sortStore.getSort(artData.sortName);
         for (const [depKey, depVal] of Object.entries(artData.dependencies)) {
-            if (!createdArtefacts.has(depVal)) {
-                return null;
+            if (Array.isArray(depVal)) {
+                const elements: Artefact[] = [];
+                for (const id of depVal) {
+                    if (!createdArtefacts.has(id)) {
+                        return null;
+                    }
+                    elements.push(createdArtefacts.get(id)!);
+                }
+                const depSortName = sortDef?.dependencies[depKey];
+                const depSortDef = depSortName ? sortStore.getSort(depSortName) : undefined;
+                if (!depSortDef?.chain) {
+                    throw new Error(`Consistency Check Failed: Array dependency '${depKey}' provided for non-chain sort '${depSortName}'.`);
+                }
+                resolvedDeps[depKey] = createChainPath(elements, depSortDef.chain);
+            } else {
+                if (!createdArtefacts.has(depVal)) {
+                    return null;
+                }
+                const depArt = createdArtefacts.get(depVal)!;
+                const depSortName = sortDef?.dependencies[depKey];
+                const depSortDef = depSortName ? sortStore.getSort(depSortName) : undefined;
+                if (depSortDef?.chain) {
+                    resolvedDeps[depKey] = createChainPath([depArt], depSortDef.chain);
+                } else {
+                    resolvedDeps[depKey] = depArt;
+                }
             }
-            resolvedDeps[depKey] = createdArtefacts.get(depVal)!;
         }
         return resolvedDeps;
     };
@@ -174,6 +203,11 @@ export function validateAndBuildDrawing(parsed: unknown): SavedDrawing {
     for (const art of p.artefacts) {
         if (!art || typeof art.id !== "string" || typeof art.sortName !== "string" || typeof art.layerId !== "string" || !art.dependencies || typeof art.dependencies !== "object" || !art.data || typeof art.data !== "object") {
             throw new Error("Consistency Check Failed: Invalid artefact structure in imported drawing.");
+        }
+        for (const [depKey, depVal] of Object.entries((art as Record<string, unknown>).dependencies as Record<string, unknown>)) {
+            if (typeof depVal !== "string" && (!Array.isArray(depVal) || depVal.some(id => typeof id !== "string"))) {
+                throw new Error(`Consistency Check Failed: Dependency '${depKey}' in artefact '${(art as Record<string, unknown>).id}' must be a string or array of strings.`);
+            }
         }
     }
 

@@ -264,9 +264,12 @@ export function analyseHrxArchive(
         for (const sDecl of (st.sorts ?? [])) {
             const canonicalName = `${st.name}.${sDecl.name}`;
             const existing = sortStore.getSort(canonicalName);
-            const deps = sDecl.deps
+            let deps = sDecl.deps
                 ? Object.values(sDecl.deps).map(depName => canonicalDependencyName(st.name, depName))
                 : [];
+            if (sDecl.chain) {
+                deps = [canonicalDependencyName(st.name, sDecl.chain.content)];
+            }
             const equations = sDecl.equations ?? [];
             const body = sortSources.get(`${st.name}/${sDecl.name}`);
 
@@ -303,6 +306,21 @@ export function analyseHrxArchive(
                 if (sDecl.deps) {
                     for (const [k, v] of Object.entries(sDecl.deps)) {
                         expectedDeps[k] = canonicalDependencyName(st.name, v);
+                    }
+                }
+                if (sDecl.chain) {
+                    if (!existing.chain) {
+                        row.error = `Consistency Check Failed: Sort '${canonicalName}' already exists with different dependencies, data fields, or equations.`;
+                    } else {
+                        const contentName = canonicalDependencyName(st.name, sDecl.chain.content);
+                        const contentDef = sortStore.getSort(contentName);
+                        if (contentDef) {
+                            const left = contentDef.dependencies[sDecl.chain.left];
+                            const right = contentDef.dependencies[sDecl.chain.right];
+                            expectedDeps = { left, right };
+                        } else {
+                            expectedDeps = { ...existing.dependencies };
+                        }
                     }
                 }
 

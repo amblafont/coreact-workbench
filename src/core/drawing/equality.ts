@@ -6,6 +6,7 @@ import {
     buildEqualityAdjacency,
     isEqualityConnected
 } from '../artefact.svelte.ts';
+import { isChainPath } from '../chainPaths';
 import { validateEqualityDependencies } from './validation';
 
 export function areEqual(drawing: Drawing, a: Artefact, b: Artefact, layerId: string): boolean {
@@ -20,6 +21,11 @@ export function addEqualityArtefactUnchecked(
     data: Record<string, any> = {},
     visible: boolean = true
 ): EqualityArtefact {
+    for (const child of children) {
+        if (drawing.sortStore.getSort(child.sortName)?.chain !== undefined || isChainPath(child)) {
+            throw new Error(`Consistency Check Failed: Equalities involving chain artefacts or chain paths of sort '${child.sortName}' are disallowed.`);
+        }
+    }
     const eq = new EqualityArtefact(drawing.mintId(), children, data, layerId, visible);
     drawing.getArtefacts().push(eq);
     consolidateEqualities(drawing, layerId, new Set([eq]));
@@ -42,6 +48,11 @@ export function newEqualityArtefact(
     const inputSet = new Set(artefacts);
     if (inputSet.size < 2) {
         throw new Error("Consistency Check Failed: An equality artefact must connect at least two distinct artefacts.");
+    }
+    for (const art of inputSet) {
+        if (drawing.sortStore.getSort(art.sortName)?.chain !== undefined || isChainPath(art)) {
+            throw new Error(`Consistency Check Failed: Equalities involving chain artefacts or chain paths of sort '${art.sortName}' are disallowed.`);
+        }
     }
 
     // Search for overlapping equality artefacts on the exact SAME layer

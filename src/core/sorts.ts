@@ -47,6 +47,23 @@ export interface SortEquation {
     raw: string;
 }
 
+/** Metadata deduced from a chain sort declaration. */
+export interface ChainSortMetadata {
+    /** Canonical name of the chain sort itself. */
+    chainSortName: string;
+    /** Canonical name of the sort whose artefacts form paths. */
+    contentSortName: string;
+    /** Sort of the derived `left` and `right` endpoints. */
+    extremalSortName: string;
+    /** Dependency key on a content artefact giving its left endpoint. */
+    leftDepKey: string;
+    /** Dependency key on a content artefact giving its right endpoint. */
+    rightDepKey: string;
+}
+
+/** Declared part of chain metadata, before the extremal sort is deduced. */
+export type ChainSortDecl = Omit<ChainSortMetadata, 'chainSortName' | 'extremalSortName'>;
+
 /** Parse and validate the equations declared by a sort. */
 export function parseSortEquations(
     sortName: string,
@@ -108,6 +125,8 @@ export interface SortDefinition {
     initContext?: (context: D3Context) => void;
     /** Equalities that the artefact's dependency paths must satisfy. */
     equations: SortEquation[];
+    /** Present when this sort is a chain sort. */
+    chain?: ChainSortMetadata;
     /** Source text for HRX export; absent for sorts without a known source. */
     source?: SortSource;
     /** Owning structure name, if declared within an algebraic structure. */
@@ -138,7 +157,17 @@ export interface SortDefinition {
  * are recorded in drawings and export no `sorts/<Name>.js` section, so they
  * produce no visible geometry on the canvas.
  */
-export function sortHasDrawingImplementation(sortDef: SortDefinition): boolean {
+export function sortHasDrawingImplementation(
+    sortDef: SortDefinition,
+    getSort?: (sortName: string) => SortDefinition | undefined
+): boolean {
+    if (sortDef.chain) {
+        if (getSort) {
+            const content = getSort(sortDef.chain.contentSortName);
+            return !!content && sortHasDrawingImplementation(content, getSort);
+        }
+        return true;
+    }
     return !!sortDef.source && sortDef.source.drawBody.trim().length > 0;
 }
 
@@ -165,6 +194,50 @@ export function withSliderDefaults(sortDef: SortDefinition, data: Record<string,
         filled[attrName] = meta.default;
     }
     return filled ?? data;
+}
+
+/**
+ * Validate a chain declaration against an already-resolved content sort.
+ * The extremal sort is deduced from the content sort's left/right dependencies;
+ * both must exist and point at the same sort.
+ */
+export function validateChainSort(
+    name: string,
+    dependencies: Record<string, string>,
+    decl: ChainSortDecl,
+    getSort: (sortName: string) => SortDefinition | undefined
+): ChainSortMetadata {
+    if (!decl || typeof decl !== 'object') {
+        throw new Error(`Consistency Check Failed: Chain sort '${name}' has no chain declaration.`);
+    }
+    if (typeof decl.contentSortName !== 'string' || !decl.contentSortName) {
+        throw new Error(`Consistency Check Failed: Chain sort '${name}' must name a content sort.`);
+    }
+    if (typeof decl.leftDepKey !== 'string' || !decl.leftDepKey || typeof decl.rightDepKey !== 'string' || !decl.rightDepKey) {
+        throw new Error(`Consistency Check Failed: Chain sort '${name}' must name its 'left' and 'right' dependency keys.`);
+    }
+    const contentSort = getSort(decl.contentSortName);
+    if (!contentSort) {
+        throw new Error(`Consistency Check Failed: Content sort '${decl.contentSortName}' for chain sort '${name}' is not defined.`);
+    }
+    const leftSort = contentSort.dependencies[decl.leftDepKey];
+    const rightSort = contentSort.dependencies[decl.rightDepKey];
+    if (!leftSort || !rightSort) {
+        throw new Error(`Consistency Check Failed: Content sort '${decl.contentSortName}' is missing dependency '${!leftSort ? decl.leftDepKey : decl.rightDepKey}' required by chain sort '${name}'.`);
+    }
+    if (leftSort !== rightSort) {
+        throw new Error(`Consistency Check Failed: Chain sort '${name}' requires content dependencies '${decl.leftDepKey}' and '${decl.rightDepKey}' to have the same extremal sort, got '${leftSort}' and '${rightSort}'.`);
+    }
+    if (dependencies.left !== leftSort || dependencies.right !== rightSort) {
+        throw new Error(`Consistency Check Failed: Chain sort '${name}' must declare derived dependencies 'left' and 'right' of sort '${leftSort}'.`);
+    }
+    return {
+        chainSortName: name,
+        contentSortName: contentSort.name,
+        extremalSortName: leftSort,
+        leftDepKey: decl.leftDepKey,
+        rightDepKey: decl.rightDepKey
+    };
 }
 
 export class SortStore {
@@ -204,16 +277,59 @@ export class SortStore {
             .map(def => def.name);
     }
 
+    private makeChainDrawFunction(meta: ChainSortMetadata): (data: any, context: D3Context) => D3Context | null {
+        return (data: any, context: D3Context): D3Context | null => {
+            const contentSort = this.getSort(meta.contentSortName);
+            if (!contentSort) return null;
+            const leftData = data.left ?? data[meta.leftDepKey];
+            const rightData = data.right ?? data[meta.rightDepKey];
+            if (!leftData || !rightData) return null;
+            const contentData = withSliderDefaults(contentSort, {
+                ...data,
+                [meta.leftDepKey]: leftData,
+                [meta.rightDepKey]: rightData
+            });
+            return contentSort.drawFunction(contentData, context);
+        };
+    }
+
+    private makeChainInitContext(meta: ChainSortMetadata): (context: D3Context) => void {
+        return (context: D3Context): void => {
+            const contentSort = this.getSort(meta.contentSortName);
+            if (contentSort?.initContext) {
+                contentSort.initContext(context);
+            }
+        };
+    }
+
     newSort(
         name: string,
         dependencies: Record<string, string>,
         attributes: Record<string, AttributeType>,
         drawFunction: (data: any, context: D3Context) => D3Context | null,
         initContext?: (context: D3Context) => void,
-        equations: string[] = []
+        equations: string[] = [],
+        chain?: ChainSortDecl
     ): this {
         if (this.sorts.has(name)) {
             throw new Error(`Consistency Check Failed: Sort '${name}' is already defined.`);
+        }
+
+        let chainMetadata: ChainSortMetadata | undefined;
+        if (chain) {
+            if (equations.length > 0) {
+                throw new Error(`Consistency Check Failed: Chain sort '${name}' cannot declare equations.`);
+            }
+            chainMetadata = validateChainSort(name, dependencies, chain, key => this.getSort(key));
+        }
+
+        let effectiveDrawFunction = drawFunction;
+        let effectiveInitContext = initContext;
+        if (chainMetadata) {
+            effectiveDrawFunction = this.makeChainDrawFunction(chainMetadata);
+            if (!effectiveInitContext) {
+                effectiveInitContext = this.makeChainInitContext(chainMetadata);
+            }
         }
 
         // Consistency check: all dependencies must be already defined sorts.
@@ -273,9 +389,10 @@ export class SortStore {
             name,
             dependencies,
             attributes,
-            drawFunction,
-            initContext,
-            equations: parsedEquations
+            drawFunction: effectiveDrawFunction,
+            initContext: effectiveInitContext,
+            equations: parsedEquations,
+            ...(chainMetadata ? { chain: chainMetadata } : {})
         });
 
         return this; // Enable chaining
@@ -304,7 +421,23 @@ export class SortStore {
         if (!def) {
             throw new Error(`Consistency Check Failed: Cannot set equations for unknown sort '${name}'.`);
         }
+        if (def.chain && equations.length > 0) {
+            throw new Error(`Consistency Check Failed: Chain sort '${name}' cannot declare equations.`);
+        }
         def.equations = parseSortEquations(name, def.dependencies, equations, key => this.getSort(key));
+    }
+
+    /** Set or refresh the chain metadata of an existing sort. */
+    setSortChain(name: string, decl: ChainSortDecl): void {
+        const def = this.getSort(name);
+        if (!def) {
+            throw new Error(`Consistency Check Failed: Cannot set chain metadata for unknown sort '${name}'.`);
+        }
+        def.chain = validateChainSort(name, def.dependencies, decl, key => this.getSort(key));
+        def.drawFunction = this.makeChainDrawFunction(def.chain);
+        if (!def.initContext) {
+            def.initContext = this.makeChainInitContext(def.chain);
+        }
     }
 
     getSortSource(name: string): SortSource | undefined {

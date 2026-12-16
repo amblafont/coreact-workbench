@@ -4,6 +4,7 @@ import {
     EqualityArtefact,
     artefactChildren
 } from '../artefact.svelte.ts';
+import { isChainPath } from '../chainPaths';
 import { getAttributeType, withSliderDefaults } from '../sorts';
 import { newEqualityArtefact, areEqual } from './equality';
 import { validateSortEquations } from './validation';
@@ -38,6 +39,9 @@ export function newArtefact(
 
     // A slider left out of `data` falls back to its declared default.
     const resolvedData = withSliderDefaults(sortDef, data);
+    if (sortDef.chain && (resolvedData.label === undefined || resolvedData.label === '')) {
+        resolvedData.label = '...';
+    }
 
     const layers = drawing.getLayersMap();
     const targetLayerId = layerId || (layers.size > 0 ? Array.from(layers.keys())[0] : "root");
@@ -58,7 +62,15 @@ export function newArtefact(
             throw new Error(`Consistency Check Failed: Dependency '${depKey}' expected sort '${expectedSortName}', but got '${providedValue.sortName}'.`);
         }
         // Hierarchy validation: dependency layer must be in allowedAncestors
-        if (!allowedAncestors.has(providedValue.layerId)) {
+        if (isChainPath(providedValue)) {
+            for (const el of providedValue.elements) {
+                if (!allowedAncestors.has(el.layerId)) {
+                    const elLayerName = drawing.getLayer(el.layerId)?.name || el.layerId;
+                    const targetLayerName = drawing.getLayer(targetLayerId)?.name || targetLayerId;
+                    throw new Error(`Consistency Check Failed: Dependency '${depKey}' element '${el.data.label || el.sortName}' (in layer '${elLayerName}') is not in layer '${targetLayerName}' or any of its lower ancestor layers.`);
+                }
+            }
+        } else if (!allowedAncestors.has(providedValue.layerId)) {
             const depLayerName = drawing.getLayer(providedValue.layerId)?.name || providedValue.layerId;
             const targetLayerName = drawing.getLayer(targetLayerId)?.name || targetLayerId;
             throw new Error(`Consistency Check Failed: Dependency '${depKey}' (in layer '${depLayerName}') is not in layer '${targetLayerName}' or any of its lower ancestor layers.`);
@@ -137,7 +149,11 @@ export function adoptArtefact(
         }
         // A slider absent from a persisted artefact (e.g. saved before the
         // sort declared it) falls back to its default rather than loading undefined.
-        art = new Artefact(id, sortDef.name, { ...dependencies }, withSliderDefaults(sortDef, data), sortDef.drawFunction, layerId, visible);
+        const resolvedData = withSliderDefaults(sortDef, data);
+        if (sortDef.chain && (resolvedData.label === undefined || resolvedData.label === '')) {
+            resolvedData.label = '...';
+        }
+        art = new Artefact(id, sortDef.name, { ...dependencies }, resolvedData, sortDef.drawFunction, layerId, visible);
     }
     drawing.getArtefacts().push(art);
     return art;
