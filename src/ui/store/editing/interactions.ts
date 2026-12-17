@@ -105,6 +105,22 @@ export function applyPickedPosition(x: number, y: number): void {
     stopPositionPicker();
 }
 
+/**
+ * Moves the currently inspected artefact to (x, y) when it has exactly one
+ * ordinary `position` field. Returns true when a move was applied.
+ */
+export function moveInspectedArtefactTo(x: number, y: number): boolean {
+    const art = ui.inspectedArtefact;
+    if (!art) return false;
+    if (!getDrawing().getArtefacts().includes(art)) return false;
+    const sortDef = sortStore.getSort(art.sortName);
+    if (!sortDef) return false;
+    const attrName = getSinglePositionAttr(sortDef);
+    if (!attrName) return false;
+    setArtefactDataField(art, attrName, [x, y]);
+    return true;
+}
+
 export function startDraftForSort(sortDef: SortDefinition): void {
     ui.inspectedArtefact = null;
     ui.equalityExtendTarget = null;

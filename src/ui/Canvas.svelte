@@ -8,6 +8,7 @@
         sortStore,
         ui,
         applyPickedPosition,
+        moveInspectedArtefactTo,
         mergeBaseOpacityFor
     } from './store.svelte.ts';
     import CanvasHeader from './CanvasHeader.svelte';
@@ -226,6 +227,26 @@
         }
     }
 
+    function onSvgContextMenu(event: MouseEvent): void {
+        if (!worldGroup) return;
+        const coords = d3.pointer(event, worldGroup);
+        const x = Math.round(coords[0]);
+        const y = Math.round(coords[1]);
+
+        let moved = false;
+        if (ui.positionPicker) {
+            applyPickedPosition(x, y);
+            moved = true;
+        } else {
+            moved = moveInspectedArtefactTo(x, y);
+        }
+
+        if (moved) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
     function onCanvasPointerEnter(): void {
         canvasHovered = true;
     }
@@ -248,6 +269,7 @@
         // Disable double-click zoom so it does not surprise the position picker.
         svgContext.on('dblclick.zoom', null);
         svgContext.on('click', onSvgClick);
+        svgContext.on('contextmenu', onSvgContextMenu);
         svgContext.on('pointerenter', onCanvasPointerEnter);
         svgContext.on('pointerleave', onCanvasPointerLeave);
 

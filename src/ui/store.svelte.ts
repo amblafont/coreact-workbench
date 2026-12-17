@@ -38,6 +38,7 @@ export {
 
 export {
     applyPickedPosition,
+    moveInspectedArtefactTo,
     getSinglePositionAttr,
     isPositionPickerActive,
     isDraftPickerActive,

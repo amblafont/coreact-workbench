@@ -49,6 +49,7 @@ export {
 
 export {
     applyPickedPosition,
+    moveInspectedArtefactTo,
     startDraftForSort,
     startDuplicateArtefact,
     duplicateArtefactNode,

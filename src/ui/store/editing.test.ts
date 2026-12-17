@@ -19,6 +19,7 @@ import {
     isPositionPickerActive,
     isDraftPickerActive,
     applyPickedPosition,
+    moveInspectedArtefactTo,
     selectArtefactToInspect,
     removeArtefactNode,
     toggleEqualityExtend,
@@ -1009,5 +1010,75 @@ describe('create dependency on the fly', () => {
         startDraftForSort(vertexSort);
         expect(ui.draftStack).toHaveLength(0);
         expect(ui.draftArtefact?.sortName).toBe('category.Vertex');
+    });
+});
+
+describe('moveInspectedArtefactTo', () => {
+    beforeEach(() => {
+        registerDefaultSorts(sortStore);
+        getDrawing().clear(true);
+        drawingStore.clear();
+        ui.activeDrawingName = null;
+        ui.toasts = [];
+        resetInteractionState();
+        sortStore.newSort('TwoPos', {}, { p1: 'position', p2: 'position' }, () => null);
+    });
+
+    afterEach(() => {
+        resetInteractionState();
+        sortStore.removeSort('TwoPos');
+        ui.toasts = [];
+    });
+
+    it('moves a selected single-position artefact to the given coordinates', () => {
+        const v = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v' }, 'root');
+        selectArtefactToInspect(v);
+
+        const moved = moveInspectedArtefactTo(123, 456);
+
+        expect(moved).toBe(true);
+        expect(v.data.position).toEqual([123, 456]);
+    });
+
+    it('returns false when there is no selection', () => {
+        const v = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v' }, 'root');
+
+        const moved = moveInspectedArtefactTo(10, 20);
+
+        expect(moved).toBe(false);
+        expect(v.data.position).toEqual([0, 0]);
+    });
+
+    it('returns false for a selected artefact whose sort has no position field', () => {
+        const v0 = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v0' }, 'root');
+        const v1 = getDrawing().newArtefact('category.Vertex', {}, { position: [10, 0], label: 'v1' }, 'root');
+        const e = getDrawing().newArtefact('category.Edge', { source: v0, target: v1 }, { width: 2, bend: 0, label: 'e' }, 'root');
+        selectArtefactToInspect(e);
+
+        const moved = moveInspectedArtefactTo(10, 20);
+
+        expect(moved).toBe(false);
+        expect(e.data.bend).toBe(0);
+    });
+
+    it('returns false for a selected artefact with two position fields', () => {
+        const a = getDrawing().newArtefact('TwoPos', {}, { p1: [0, 0], p2: [1, 1] }, 'root');
+        selectArtefactToInspect(a);
+
+        const moved = moveInspectedArtefactTo(10, 20);
+
+        expect(moved).toBe(false);
+        expect(a.data.p1).toEqual([0, 0]);
+        expect(a.data.p2).toEqual([1, 1]);
+    });
+
+    it('returns false when the inspected artefact was removed from the drawing', () => {
+        const v = getDrawing().newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v' }, 'root');
+        selectArtefactToInspect(v);
+        getDrawing().removeArtefact(v);
+
+        const moved = moveInspectedArtefactTo(10, 20);
+
+        expect(moved).toBe(false);
     });
 });
