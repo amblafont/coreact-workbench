@@ -5,6 +5,8 @@ import {
     SortStore,
     findFirstOrderRuleApplications,
     applyFirstOrderRule,
+    filterNoProgressRuleApplications,
+    filterRedundantRuleApplications,
     type Artefact
 } from '../index.svelte.ts';
 import { normalizeStructureDefinition, materializeStructures } from './structures';
@@ -291,6 +293,32 @@ describe('chain sorts', () => {
             return rule;
         }
 
+        function setupCompChainSortStore(): SortStore {
+            const sortStore = new SortStore();
+            const structure = normalizeStructureDefinition({
+                name: 'category',
+                sorts: [
+                    { name: 'Vertex', data: { position: 'position' }, deps: {} },
+                    { name: 'Edge', deps: { source: 'Vertex', target: 'Vertex' } },
+                    {
+                        name: 'Path',
+                        chain: {
+                            content: 'Edge',
+                            left: 'source',
+                            right: 'target'
+                        }
+                    },
+                    {
+                        name: 'Comp',
+                        deps: { source: 'Path', target: 'Edge' },
+                        equations: ['target.source = source.left', 'target.target = source.right']
+                    }
+                ]
+            });
+            materializeStructures([structure], sortStore);
+            return sortStore;
+        }
+
         it('returns no applications when no content path connects the endpoints', () => {
             const sortStore = setupChainSortStore();
             const host = new Drawing(sortStore);
@@ -354,6 +382,40 @@ describe('chain sorts', () => {
             expect(appAC!.hostArtefacts.has(e2)).toBe(true);
         });
 
+        it('includes internal content artefact dependencies in hostArtefacts for a matched chain path', () => {
+            const sortStore = setupChainSortStore();
+            const host = new Drawing(sortStore);
+            const a = host.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'a' }, 'root');
+            const b = host.newArtefact('category.Vertex', {}, { position: [100, 0], label: 'b' }, 'root');
+            const c = host.newArtefact('category.Vertex', {}, { position: [200, 0], label: 'c' }, 'root');
+            const e1 = host.newArtefact('category.Edge', { source: a, target: b }, { label: 'e1' }, 'root');
+            const e2 = host.newArtefact('category.Edge', { source: b, target: c }, { label: 'e2' }, 'root');
+
+            const rule = buildChainRule(sortStore);
+            const apps = findFirstOrderRuleApplications(rule, host);
+            const rx = rule.getArtefacts().find(art => art.data.label === 'x')!;
+            const ry = rule.getArtefacts().find(art => art.data.label === 'y')!;
+            const appAC = apps.find(app =>
+                app.matchedArtefacts.get(rx) === a &&
+                app.matchedArtefacts.get(ry) === c
+            );
+            expect(appAC).toBeDefined();
+
+            const ruleP = rule.getArtefacts().find(art => art.sortName === 'category.Path')!;
+            const bound = appAC!.matchedArtefacts.get(ruleP)!;
+            expect(isChainPath(bound)).toBe(true);
+            expect((bound as any).elements).toEqual([e1, e2]);
+
+            // Path elements are present.
+            expect(appAC!.hostArtefacts.has(e1)).toBe(true);
+            expect(appAC!.hostArtefacts.has(e2)).toBe(true);
+            // Internal content artefact dependency (middle vertex) must also be present.
+            expect(appAC!.hostArtefacts.has(b)).toBe(true);
+            // Endpoints are also dependencies of the path.
+            expect(appAC!.hostArtefacts.has(a)).toBe(true);
+            expect(appAC!.hostArtefacts.has(c)).toBe(true);
+        });
+
         it('enumerates multiple alternative paths between the endpoints', () => {
             const sortStore = setupChainSortStore();
             const host = new Drawing(sortStore);
@@ -372,6 +434,127 @@ describe('chain sorts', () => {
             const rule = buildChainRule(sortStore);
             const apps = findFirstOrderRuleApplications(rule, host, { injective: false });
             expect(apps.length).toBeGreaterThanOrEqual(2);
+        });
+
+        it('applies a conclusion that depends on a matched chain path wrapper', () => {
+            const sortStore = setupCompChainSortStore();
+            const rule = new Drawing(sortStore);
+            const rx = rule.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'x' }, 'root');
+            const ry = rule.newArtefact('category.Vertex', {}, { position: [100, 0], label: 'y' }, 'root');
+            const p = rule.newArtefact('category.Path', { left: rx, right: ry }, { label: 'p' }, 'root');
+
+            rule.addLayer('conclusion', 'Conclusion', 'root');
+            const f = rule.newArtefact('category.Edge', { source: rx, target: ry }, { label: 'f' }, 'conclusion');
+            const pathMeta = sortStore.getSort('category.Path')!.chain!;
+            rule.newArtefact('category.Comp', {
+                source: createChainPath([p], pathMeta),
+                target: f
+            }, { label: 'c' }, 'conclusion');
+            rule.setIsRule(true);
+
+            const host = new Drawing(sortStore);
+            const a = host.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'a' }, 'root');
+            const b = host.newArtefact('category.Vertex', {}, { position: [100, 0], label: 'b' }, 'root');
+            const c = host.newArtefact('category.Vertex', {}, { position: [200, 0], label: 'c' }, 'root');
+            const e1 = host.newArtefact('category.Edge', { source: a, target: b }, { label: 'e1' }, 'root');
+            const e2 = host.newArtefact('category.Edge', { source: b, target: c }, { label: 'e2' }, 'root');
+
+            const apps = findFirstOrderRuleApplications(rule, host);
+            const rxArt = rule.getArtefacts().find(art => art.data.label === 'x')!;
+            const ryArt = rule.getArtefacts().find(art => art.data.label === 'y')!;
+            const appAC = apps.find(app =>
+                app.matchedArtefacts.get(rxArt) === a &&
+                app.matchedArtefacts.get(ryArt) === c
+            );
+            expect(appAC).toBeDefined();
+
+            const result = applyFirstOrderRule(rule, host, appAC!);
+            const comp = result.artefacts.find(art => art.sortName === 'category.Comp');
+            const edge = result.artefacts.find(art => art.sortName === 'category.Edge');
+            expect(comp).toBeDefined();
+            expect(edge).toBeDefined();
+            expect(isChainPath(comp!.dependencies.source)).toBe(true);
+            expect((comp!.dependencies.source as any).elements).toEqual([e1, e2]);
+            expect(comp!.dependencies.target).toBe(edge);
+            expect(edge!.dependencies.source).toBe(a);
+            expect(edge!.dependencies.target).toBe(c);
+        });
+
+        it('filters no-progress and redundant Comp matches by chain-path source identity', () => {
+            const sortStore = setupCompChainSortStore();
+            // Rule: for a path p : a -> b, conclude Edge f : a -> b and Comp(source=p, target=f).
+            const rule = new Drawing(sortStore);
+            const ra = rule.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'a' }, 'root');
+            const rb = rule.newArtefact('category.Vertex', {}, { position: [100, 0], label: 'b' }, 'root');
+            const p = rule.newArtefact('category.Path', { left: ra, right: rb }, { label: 'p' }, 'root');
+            rule.addLayer('conclusion', 'Conclusion', 'root');
+            const fRule = rule.newArtefact('category.Edge', { source: ra, target: rb }, { label: 'f' }, 'conclusion');
+            const pathMeta = sortStore.getSort('category.Path')!.chain!;
+            rule.newArtefact('category.Comp', {
+                source: createChainPath([p], pathMeta),
+                target: fRule
+            }, { label: 'comp' }, 'conclusion');
+            rule.setIsRule(true);
+
+            // Host (chaincat "test" shape): u:a1->a2, v:a2->a4, f:a1->a4, w:a4->a14,
+            // and an existing Comp(source=[u,v], target=f).
+            const host = new Drawing(sortStore);
+            const a1 = host.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'a1' }, 'root');
+            const a2 = host.newArtefact('category.Vertex', {}, { position: [100, 0], label: 'a2' }, 'root');
+            const a4 = host.newArtefact('category.Vertex', {}, { position: [200, 0], label: 'a4' }, 'root');
+            const a14 = host.newArtefact('category.Vertex', {}, { position: [300, 0], label: 'a14' }, 'root');
+            const u = host.newArtefact('category.Edge', { source: a1, target: a2 }, { label: 'u' }, 'root');
+            const v = host.newArtefact('category.Edge', { source: a2, target: a4 }, { label: 'v' }, 'root');
+            const f = host.newArtefact('category.Edge', { source: a1, target: a4 }, { label: 'f' }, 'root');
+            const w = host.newArtefact('category.Edge', { source: a4, target: a14 }, { label: 'w' }, 'root');
+            host.newArtefact('category.Comp', {
+                source: createChainPath([u, v], pathMeta),
+                target: f
+            }, { label: 'existingComp' }, 'root');
+
+            const apps = findFirstOrderRuleApplications(rule, host, { injective: false, flexible: true, mustInvolve: [] });
+            const pathOf = (app: typeof apps[number]): Artefact[] => {
+                const img = app.matchedArtefacts.get(p);
+                expect(isChainPath(img)).toBe(true);
+                return [...(img as any).elements] as Artefact[];
+            };
+            const hasPath = (list: typeof apps, elems: Artefact[]) =>
+                list.some(app => {
+                    const got = pathOf(app);
+                    return got.length === elems.length && got.every((e, i) => e === elems[i]);
+                });
+
+            // Sanity: the reported matches are present.
+            expect(hasPath(apps, [u, v])).toBe(true);
+            expect(hasPath(apps, [f, w])).toBe(true);
+            expect(hasPath(apps, [f])).toBe(true);
+            expect(hasPath(apps, [u, v, w])).toBe(true);
+
+            // No-progress: [u,v] is already witnessed by existing Comp; [f,w] is new.
+            const noProgress = filterNoProgressRuleApplications(rule, host, apps);
+            expect(hasPath(noProgress, [u, v])).toBe(false);
+            expect(hasPath(noProgress, [f, w])).toBe(true);
+            expect(hasPath(noProgress, [f])).toBe(true);
+            expect(hasPath(noProgress, [u, v, w])).toBe(true);
+
+            // Redundant: distinct source paths must NOT collapse, even when endpoints agree.
+            const redundant = filterRedundantRuleApplications(rule, host, apps);
+            expect(hasPath(redundant, [u, v])).toBe(true);
+            expect(hasPath(redundant, [f])).toBe(true);      // must not be collapsed with [u,v]
+            expect(hasPath(redundant, [u, v, w])).toBe(true);
+            expect(hasPath(redundant, [f, w])).toBe(true);   // must not be collapsed with [u,v,w]
+
+            // Guard: applying a chain-path match still succeeds (apply resolves chain deps).
+            const fwApp = apps.find(app => {
+                const got = pathOf(app);
+                return got.length === 2 && got[0] === f && got[1] === w;
+            })!;
+            expect(fwApp).toBeDefined();
+            const result = applyFirstOrderRule(rule, host, fwApp);
+            const newComp = result.artefacts.find(art => art.sortName === 'category.Comp');
+            expect(newComp).toBeDefined();
+            expect(isChainPath(newComp!.dependencies.source)).toBe(true);
+            expect((newComp!.dependencies.source as any).elements).toEqual([f, w]);
         });
     });
 
@@ -525,7 +708,6 @@ describe('chain sorts', () => {
         it('reports drawing implementation availability based on content sort', () => {
             const sortStore = setupChainSortStore();
             const pathDef = sortStore.getSort('category.Path')!;
-            const edgeDef = sortStore.getSort('category.Edge')!;
 
             // Edge has no draw body yet
             expect(sortHasDrawingImplementation(pathDef, n => sortStore.getSort(n))).toBe(false);

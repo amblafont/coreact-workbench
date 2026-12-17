@@ -339,32 +339,36 @@
                             </div>
                         {:else}
                             <div class="dep-action-row">
-                                <button
-                                    id="draft-dep-{depKey}"
-                                    type="button"
-                                    class="pick-dep-btn {ui.dependencyPickingFor === depKey && ui.pathPickingFor !== depKey ? 'active' : ''}"
-                                    onclick={() => toggleDepPicking(depKey)}
-                                >
-                                    {#if picked}
-                                        {#if isChainPath(picked)}
-                                            ✓ {chainPathSummary(picked)}
-                                        {:else}
-                                            ✓ {picked.data.label || '(unnamed)'}
-                                        {/if}
-                                    {:else if ui.dependencyPickingFor === depKey}
-                                        Select in tree...
-                                    {:else}
-                                        Pick {depKey}
-                                    {/if}
-                                </button>
                                 {#if isChain && depSortDef?.chain}
                                     <button
+                                        id="draft-dep-{depKey}"
                                         type="button"
-                                        class="pick-dep-btn pick-path-btn"
+                                        class="pick-dep-btn pick-path-btn {ui.dependencyPickingFor === depKey && ui.pathPickingFor !== depKey ? 'active' : ''}"
                                         title={`Pick a path of ${depSortDef.chain.contentSortName}s`}
                                         onclick={() => startPathPicking(depKey)}
                                     >
-                                        {picked && isChainPath(picked) ? 'Re-pick path' : 'Pick path'}
+                                        {#if picked && isChainPath(picked)}
+                                            ✓ {chainPathSummary(picked)} (re-pick)
+                                        {:else if picked}
+                                            ✓ {picked.data.label || '(unnamed)'} (re-pick)
+                                        {:else}
+                                            Pick path
+                                        {/if}
+                                    </button>
+                                {:else}
+                                    <button
+                                        id="draft-dep-{depKey}"
+                                        type="button"
+                                        class="pick-dep-btn {ui.dependencyPickingFor === depKey ? 'active' : ''}"
+                                        onclick={() => toggleDepPicking(depKey)}
+                                    >
+                                        {#if picked}
+                                            ✓ {picked.data.label || '(unnamed)'}
+                                        {:else if ui.dependencyPickingFor === depKey}
+                                            Select in tree...
+                                        {:else}
+                                            Pick {depKey}
+                                        {/if}
                                     </button>
                                 {/if}
                                 {#if canCreateDependencyOnTheFly(draft, depKey)}

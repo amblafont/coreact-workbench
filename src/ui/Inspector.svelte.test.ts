@@ -163,7 +163,7 @@ describe('Inspector draft dependency on-the-fly UI', () => {
         const buttonText = document.querySelector('#draft-dep-f')?.textContent;
         expect(buttonText).toContain('e1 → e2');
 
-        // Button now offers "Re-pick path"
-        expect(document.querySelector('.pick-path-btn')?.textContent?.trim()).toBe('Re-pick path');
+        // Button now offers re-pick
+        expect(document.querySelector('.pick-path-btn')?.textContent?.trim()).toContain('re-pick');
     });
 });

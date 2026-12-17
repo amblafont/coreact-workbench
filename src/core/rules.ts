@@ -5,7 +5,7 @@ import {
     isEqualityConnected, processWhenReady, tryResolveDependencyPath
 } from './artefact.svelte.ts';
 import type { Artefact, Layer } from './artefact.svelte.ts';
-import { isChainPath, enumerateChainPaths, type ChainPath } from './chainPaths';
+import { isChainPath, enumerateChainPaths, createChainPath, flattenChainPath, type ChainPath } from './chainPaths';
 import { Drawing } from './drawing.svelte.ts';
 import { generateReverseRules } from './rules/reverse';
 import type { ReverseRule } from './rules/reverse';
@@ -385,12 +385,16 @@ function findRuleApplicationsInternal(
         if (!next) {
             if (checkEqualityConstraints()) {
                 const hostArtefacts = new Set<Artefact>();
+                const addHostArtefact = (art: Artefact): void => {
+                    if (isChainPath(art)) {
+                        for (const nested of art.getSelfAndDependencies()) hostArtefacts.add(nested);
+                    } else {
+                        hostArtefacts.add(art);
+                    }
+                };
                 const matchedChains = new Map<Artefact, ChainPath>();
                 for (const cand of assignment.values()) {
-                    hostArtefacts.add(cand);
-                    if (isChainPath(cand)) {
-                        for (const el of cand.elements) hostArtefacts.add(el);
-                    }
+                    addHostArtefact(cand);
                 }
                 for (const [a, cand] of assignment) {
                     if (isChainPath(cand)) {
@@ -399,10 +403,7 @@ function findRuleApplicationsInternal(
                     for (const [k] of Object.entries(a.dependencies)) {
                         const hostDep = cand.dependencies[k];
                         if (hostDep !== undefined) {
-                            hostArtefacts.add(hostDep);
-                            if (isChainPath(hostDep)) {
-                                for (const el of hostDep.elements) hostArtefacts.add(el);
-                            }
+                            addHostArtefact(hostDep);
                         }
                     }
                 }
@@ -615,7 +616,7 @@ export function filterRedundantRuleApplications(rule: Drawing, host: Drawing, ap
             const memo = new Map<Artefact, string>();
             const resolve = (a: Artefact): string | null => {
                 if (a.layerId === ruleRoot.id) {
-                    const img = app.matchedArtefacts.get(a);
+                    const img = resolveMatchedDependency(a, d => app.matchedArtefacts.get(d));
                     if (!img) return null;
                     if (isChainPath(img)) {
                         return `chain:[${img.elements.map(el => getHostKey(el)).join(",")}]`;
@@ -777,6 +778,20 @@ function applicationMakesProgress(
     // search keeps backtracking until it finds a fully satisfying witness. Deciding
     // from whichever witness the search reached first would make the verdict depend
     // on the host's artefact order rather than on the rule and the host.
+    const depsMatch = (candDep: Artefact, expected: Artefact): boolean => {
+        if (candDep === expected) return true;
+        if (isChainPath(candDep) && isChainPath(expected)) {
+            if (candDep.elements.length !== expected.elements.length) return false;
+            for (let i = 0; i < candDep.elements.length; i++) {
+                const a = candDep.elements[i];
+                const b = expected.elements[i];
+                if (a !== b && !hostAreEqual(a, b, a.layerId)) return false;
+            }
+            return true;
+        }
+        return hostAreEqual(candDep, expected, candDep.layerId);
+    };
+
     const conclusionAlreadyHolds = (): boolean => {
         for (const eq of conclusionEqualities) {
             const resolved: Artefact[] = [];
@@ -785,7 +800,7 @@ function applicationMakesProgress(
                 if (patternSet.has(child)) {
                     img = assignment.get(child);
                 } else if (child.layerId === ruleRoot.id) {
-                    img = app.matchedArtefacts.get(child);
+                    img = resolveMatchedDependency(child, d => app.matchedArtefacts.get(d));
                 }
                 if (!img) {
                     return false;
@@ -825,7 +840,7 @@ function applicationMakesProgress(
                 if (patternSet.has(dep)) {
                     expected = assignment.get(dep);
                 } else if (dep.layerId === ruleRoot.id) {
-                    expected = app.matchedArtefacts.get(dep);
+                    expected = resolveMatchedDependency(dep, d => app.matchedArtefacts.get(d));
                 } else {
                     ok = false;
                     break;
@@ -834,7 +849,7 @@ function applicationMakesProgress(
                     ok = false;
                     break;
                 }
-                if (candDep !== expected && !hostAreEqual(candDep, expected, cand.layerId)) {
+                if (!depsMatch(candDep, expected)) {
                     ok = false;
                     break;
                 }
@@ -1101,6 +1116,46 @@ export function findSecondOrderRuleApplications(
     return findRootRuleApplications(rule, host, normalizeMatchOptions(options), maxApplications);
 }
 
+type DepLookup = (dep: Artefact) => Artefact | undefined;
+
+function resolveMatchedDependency(dep: Artefact, lookup: DepLookup): Artefact | undefined {
+    if (isChainPath(dep)) {
+        const elements: Artefact[] = [];
+        for (const element of dep.elements) {
+            const resolved = lookup(element);
+            if (!resolved) return undefined;
+            if (isChainPath(resolved)) {
+                elements.push(...flattenChainPath(resolved));
+            } else {
+                elements.push(resolved);
+            }
+        }
+        try {
+            return createChainPath(elements, dep.chainMeta);
+        } catch {
+            return undefined;
+        }
+    }
+    return lookup(dep);
+}
+
+function mapHostImageToDerived(img: Artefact, origToCopy: Map<Artefact, Artefact>): Artefact | undefined {
+    if (isChainPath(img)) {
+        const elements: Artefact[] = [];
+        for (const element of flattenChainPath(img)) {
+            const copy = origToCopy.get(element);
+            if (!copy) return undefined;
+            elements.push(copy);
+        }
+        try {
+            return createChainPath(elements, img.chainMeta);
+        } catch {
+            return undefined;
+        }
+    }
+    return origToCopy.get(img);
+}
+
 function resolveHostRootId(
     ruleRoot: Layer,
     ruleArts: Artefact[],
@@ -1110,8 +1165,10 @@ function resolveHostRootId(
     const anchorLayerIds = new Set<string>();
     for (const a of ruleArts) {
         for (const dep of Object.values(a.dependencies)) {
-            if (dep.layerId === ruleRoot.id && match.has(dep)) {
-                anchorLayerIds.add(match.get(dep)!.layerId);
+            if (dep.layerId !== ruleRoot.id) continue;
+            const resolved = resolveMatchedDependency(dep, d => match.get(d));
+            if (resolved) {
+                anchorLayerIds.add(resolved.layerId);
             }
         }
     }
@@ -1163,28 +1220,23 @@ export function applyRuleConclusion(rule: Drawing, host: Drawing, application: R
     const created = new Map<Artefact, Artefact>();
     const result: Artefact[] = [];
 
+    const lookupDep = (dep: Artefact): Artefact | undefined => {
+        if (dep.layerId === ruleRoot.id) return resolveMatchedDependency(dep, d => match.get(d));
+        if (dep.layerId === childLayer.id) return resolveMatchedDependency(dep, d => created.get(d));
+        return undefined;
+    };
+
     processWhenReady(
         childArts,
-        a => Object.values(a.dependencies).every(dep =>
-            (dep.layerId === ruleRoot.id && match.has(dep)) ||
-            (dep.layerId === childLayer.id && created.has(dep))
-        ),
+        a => Object.values(a.dependencies).every(dep => lookupDep(dep) !== undefined),
         a => {
             const newDeps: Record<string, Artefact> = {};
             for (const [key, dep] of Object.entries(a.dependencies)) {
-                if (dep.layerId === ruleRoot.id) {
-                    const img = match.get(dep);
-                    if (!img) {
-                        throw new Error(`Consistency Check Failed: No match found for rule artefact '${dep.data.label || dep.sortName}'.`);
-                    }
-                    newDeps[key] = img;
-                } else {
-                    const copy = created.get(dep);
-                    if (!copy) {
-                        throw new Error(`Consistency Check Failed: No copy created for rule artefact '${dep.data.label || dep.sortName}'.`);
-                    }
-                    newDeps[key] = copy;
+                const resolved = lookupDep(dep);
+                if (!resolved) {
+                    throw new Error(`Consistency Check Failed: No match found for rule artefact '${dep.data.label || dep.sortName}'.`);
                 }
+                newDeps[key] = resolved;
             }
 
             const copiedData = JSON.parse(JSON.stringify(a.data));
@@ -1211,19 +1263,11 @@ export function applyRuleConclusion(rule: Drawing, host: Drawing, application: R
     for (const eq of childEqualities) {
         const resolvedChildren: Artefact[] = [];
         for (const child of artefactChildren(eq)) {
-            if (child.layerId === ruleRoot.id) {
-                const img = match.get(child);
-                if (!img) {
-                    throw new Error(`Consistency Check Failed: No match found for rule equality child '${child.data.label || child.sortName}'.`);
-                }
-                resolvedChildren.push(img);
-            } else {
-                const copy = created.get(child);
-                if (!copy) {
-                    throw new Error(`Consistency Check Failed: No copy created for rule equality child '${child.data.label || child.sortName}'.`);
-                }
-                resolvedChildren.push(copy);
+            const resolved = lookupDep(child);
+            if (!resolved) {
+                throw new Error(`Consistency Check Failed: No match found for rule equality child '${child.data.label || child.sortName}'.`);
             }
+            resolvedChildren.push(resolved);
         }
 
         const uniqueChildren = Array.from(new Set(resolvedChildren));
@@ -1384,29 +1428,25 @@ export function applySecondOrderRule(rule: Drawing, host: Drawing, application: 
 
         // Instantiate the premise layer A's artefacts in the derived root layer
         const aCreated = new Map<Artefact, Artefact>();
+        const lookupPremiseDep = (dep: Artefact): Artefact | undefined => {
+            if (dep.layerId === ruleRoot.id) {
+                const resolved = resolveMatchedDependency(dep, d => match.get(d));
+                return resolved ? mapHostImageToDerived(resolved, origToCopy) : undefined;
+            }
+            if (dep.layerId === premise.id) return resolveMatchedDependency(dep, d => aCreated.get(d));
+            return undefined;
+        };
         processWhenReady(
             premiseArts,
-            a => Object.values(a.dependencies).every(dep =>
-                (dep.layerId === ruleRoot.id && match.has(dep) && origToCopy.has(match.get(dep)!)) ||
-                (dep.layerId === premise.id && aCreated.has(dep))
-            ),
+            a => Object.values(a.dependencies).every(dep => lookupPremiseDep(dep) !== undefined),
             a => {
                 const newDeps: Record<string, Artefact> = {};
                 for (const [key, dep] of Object.entries(a.dependencies)) {
-                    if (dep.layerId === ruleRoot.id) {
-                        const img = match.get(dep);
-                        const copy = img ? origToCopy.get(img) : undefined;
-                        if (!img || !copy) {
-                            throw new Error(`Consistency Check Failed: No copy found for matched rule artefact '${dep.data.label || dep.sortName}'.`);
-                        }
-                        newDeps[key] = copy;
-                    } else {
-                        const copy = aCreated.get(dep);
-                        if (!copy) {
-                            throw new Error(`Consistency Check Failed: No copy created for premise artefact '${dep.data.label || dep.sortName}'.`);
-                        }
-                        newDeps[key] = copy;
+                    const resolved = lookupPremiseDep(dep);
+                    if (!resolved) {
+                        throw new Error(`Consistency Check Failed: No copy found for matched rule artefact '${dep.data.label || dep.sortName}'.`);
                     }
+                    newDeps[key] = resolved;
                 }
                 const newArt = derived.newArtefact(a.sortName, newDeps, JSON.parse(JSON.stringify(a.data)), derivedRootId, false);
                 aCreated.set(a, newArt);
@@ -1423,20 +1463,11 @@ export function applySecondOrderRule(rule: Drawing, host: Drawing, application: 
         for (const eq of premiseEqualities) {
             const resolvedChildren: Artefact[] = [];
             for (const child of artefactChildren(eq)) {
-                if (child.layerId === ruleRoot.id) {
-                    const img = match.get(child);
-                    const copy = img ? origToCopy.get(img) : undefined;
-                    if (!img || !copy) {
-                        throw new Error(`Consistency Check Failed: No copy found for matched rule equality child '${child.data.label || child.sortName}'.`);
-                    }
-                    resolvedChildren.push(copy);
-                } else {
-                    const copy = aCreated.get(child);
-                    if (!copy) {
-                        throw new Error(`Consistency Check Failed: No copy created for premise equality child '${child.data.label || child.sortName}'.`);
-                    }
-                    resolvedChildren.push(copy);
+                const resolved = lookupPremiseDep(child);
+                if (!resolved) {
+                    throw new Error(`Consistency Check Failed: No copy found for matched rule equality child '${child.data.label || child.sortName}'.`);
                 }
+                resolvedChildren.push(resolved);
             }
             const uniqueChildren = Array.from(new Set(resolvedChildren));
             if (uniqueChildren.length >= 2) {
@@ -1457,36 +1488,26 @@ export function applySecondOrderRule(rule: Drawing, host: Drawing, application: 
         const bArts = rule.getArtefacts()
             .filter(a => a.layerId === childOfPremise.id && a.sortName !== "Equality");
         const bCreated = new Map<Artefact, Artefact>();
+        const lookupChildDep = (dep: Artefact): Artefact | undefined => {
+            if (dep.layerId === ruleRoot.id) {
+                const resolved = resolveMatchedDependency(dep, d => match.get(d));
+                return resolved ? mapHostImageToDerived(resolved, origToCopy) : undefined;
+            }
+            if (dep.layerId === premise.id) return resolveMatchedDependency(dep, d => aCreated.get(d));
+            if (dep.layerId === childOfPremise.id) return resolveMatchedDependency(dep, d => bCreated.get(d));
+            return undefined;
+        };
         processWhenReady(
             bArts,
-            a => Object.values(a.dependencies).every(dep =>
-                (dep.layerId === ruleRoot.id && match.has(dep) && origToCopy.has(match.get(dep)!)) ||
-                (dep.layerId === premise.id && aCreated.has(dep)) ||
-                (dep.layerId === childOfPremise.id && bCreated.has(dep))
-            ),
+            a => Object.values(a.dependencies).every(dep => lookupChildDep(dep) !== undefined),
             a => {
                 const newDeps: Record<string, Artefact> = {};
                 for (const [key, dep] of Object.entries(a.dependencies)) {
-                    if (dep.layerId === ruleRoot.id) {
-                        const img = match.get(dep);
-                        const copy = img ? origToCopy.get(img) : undefined;
-                        if (!img || !copy) {
-                            throw new Error(`Consistency Check Failed: No copy found for matched rule artefact '${dep.data.label || dep.sortName}'.`);
-                        }
-                        newDeps[key] = copy;
-                    } else if (dep.layerId === premise.id) {
-                        const copy = aCreated.get(dep);
-                        if (!copy) {
-                            throw new Error(`Consistency Check Failed: No copy created for premise artefact '${dep.data.label || dep.sortName}'.`);
-                        }
-                        newDeps[key] = copy;
-                    } else {
-                        const copy = bCreated.get(dep);
-                        if (!copy) {
-                            throw new Error(`Consistency Check Failed: No copy created for child layer artefact '${dep.data.label || dep.sortName}'.`);
-                        }
-                        newDeps[key] = copy;
+                    const resolved = lookupChildDep(dep);
+                    if (!resolved) {
+                        throw new Error(`Consistency Check Failed: No copy found for matched rule artefact '${dep.data.label || dep.sortName}'.`);
                     }
+                    newDeps[key] = resolved;
                 }
                 const newArt = derived.newArtefact(a.sortName, newDeps, JSON.parse(JSON.stringify(a.data)), childOfPremise.id, false);
                 bCreated.set(a, newArt);
@@ -1503,26 +1524,11 @@ export function applySecondOrderRule(rule: Drawing, host: Drawing, application: 
         for (const eq of childEqualities) {
             const resolvedChildren: Artefact[] = [];
             for (const child of artefactChildren(eq)) {
-                if (child.layerId === ruleRoot.id) {
-                    const img = match.get(child);
-                    const copy = img ? origToCopy.get(img) : undefined;
-                    if (!img || !copy) {
-                        throw new Error(`Consistency Check Failed: No copy found for matched rule equality child '${child.data.label || child.sortName}'.`);
-                    }
-                    resolvedChildren.push(copy);
-                } else if (child.layerId === premise.id) {
-                    const copy = aCreated.get(child);
-                    if (!copy) {
-                        throw new Error(`Consistency Check Failed: No copy created for premise equality child '${child.data.label || child.sortName}'.`);
-                    }
-                    resolvedChildren.push(copy);
-                } else {
-                    const copy = bCreated.get(child);
-                    if (!copy) {
-                        throw new Error(`Consistency Check Failed: No copy created for child layer equality child '${child.data.label || child.sortName}'.`);
-                    }
-                    resolvedChildren.push(copy);
+                const resolved = lookupChildDep(child);
+                if (!resolved) {
+                    throw new Error(`Consistency Check Failed: No copy found for matched rule equality child '${child.data.label || child.sortName}'.`);
                 }
+                resolvedChildren.push(resolved);
             }
             const uniqueChildren = Array.from(new Set(resolvedChildren));
             if (uniqueChildren.length >= 2) {

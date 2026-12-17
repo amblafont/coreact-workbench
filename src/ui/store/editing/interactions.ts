@@ -248,10 +248,18 @@ export function pickDraftDependency(artefact: Artefact): void {
         return;
     }
 
+    const sortDef = sortStore.getSort(draft.sortName);
+    const expectedSort = sortDef?.dependencies[picking];
+    const depSortDef = expectedSort ? sortStore.getSort(expectedSort) : undefined;
+
+    // Chain dependencies are filled by selecting a path of content/chain elements.
+    // If the user entered single-pick mode (e.g. via auto-advance), transparently
+    // switch to path-picking so content-sort elements can be selected.
+    if (depSortDef?.chain && ui.pathPickingFor !== picking) {
+        startPathPicking(picking);
+    }
+
     if (ui.pathPickingFor === picking) {
-        const sortDef = sortStore.getSort(draft.sortName);
-        const expectedSort = sortDef?.dependencies[picking];
-        const depSortDef = expectedSort ? sortStore.getSort(expectedSort) : undefined;
         if (!depSortDef?.chain) {
             pushToast('error', `Dependency '${picking}' is not a chain sort.`);
             return;
@@ -278,8 +286,6 @@ export function pickDraftDependency(artefact: Artefact): void {
         return;
     }
 
-    const sortDef = sortStore.getSort(draft.sortName);
-    const expectedSort = sortDef?.dependencies[picking];
     if (expectedSort && artefact.sortName === expectedSort) {
         if (draft.duplicateOf) {
             const origDep = draft.duplicateOf.dependencies[picking];
@@ -292,9 +298,7 @@ export function pickDraftDependency(artefact: Artefact): void {
                 return;
             }
         }
-        if (draft) {
-            ui.draftArtefact = { ...draft, dependencies: { ...draft.dependencies, [picking]: artefact } };
-        }
+        ui.draftArtefact = { ...draft, dependencies: { ...draft.dependencies, [picking]: artefact } };
         ui.dependencyPickingFor = findNextUnfilledDependency(ui.draftArtefact as DraftArtefact);
 
         // Auto-activate picker for relativePosition attrs targeting this dep key

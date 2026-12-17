@@ -42,7 +42,8 @@ import {
     canCreateEqualityDependencyOnTheFly,
     startNestedDependencyDraft,
     cancelDraft,
-    startDraftForSort
+    startDraftForSort,
+    pickDraftDependency
 } from './editing';
 
 describe('setArtefactLayer toasts', () => {
@@ -85,6 +86,54 @@ describe('setArtefactLayer toasts', () => {
 
         expect(ui.toasts).toHaveLength(0);
         expect(edge.layerId).toBe('root');
+    });
+});
+
+describe('chain dependency picking', () => {
+    beforeEach(() => {
+        registerDefaultSorts(sortStore);
+        getDrawing().clear(true);
+        ui.toasts = [];
+        resetInteractionState();
+        ui.draftArtefact = null;
+        ui.dependencyPickingFor = null;
+        ui.pathPickingFor = null;
+        ui.pathAccumulator = [];
+
+        sortStore.newSort('category.Path', { left: 'category.Vertex', right: 'category.Vertex' }, {}, () => null, undefined, [], {
+            contentSortName: 'category.Edge',
+            leftDepKey: 'source',
+            rightDepKey: 'target'
+        });
+        sortStore.newSort('category.PathTriangle', { f: 'category.Path', g: 'category.Path', h: 'category.Path' }, {}, () => null, undefined, [
+            'f.left = h.left',
+            'f.right = g.left',
+            'g.right = h.right'
+        ]);
+    });
+
+    it('accepts content-sort artefacts when auto-advanced to a chain dependency', () => {
+        const drawing = getDrawing();
+        const v1 = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
+        const v2 = drawing.newArtefact('category.Vertex', {}, { position: [100, 0], label: 'v2' }, 'root');
+        const v3 = drawing.newArtefact('category.Vertex', {}, { position: [200, 0], label: 'v3' }, 'root');
+        const e1 = drawing.newArtefact('category.Edge', { source: v1, target: v2 }, { width: 2, label: 'e1' }, 'root');
+        const e2 = drawing.newArtefact('category.Edge', { source: v2, target: v3 }, { width: 2, label: 'e2' }, 'root');
+
+        startDraftForSort(sortStore.getSort('category.PathTriangle')!);
+        // Simulate the bad entry point: single-pick mode (no path mode) on a chain dep.
+        ui.dependencyPickingFor = 'f';
+        ui.pathPickingFor = null;
+        ui.pathAccumulator = [];
+
+        pickDraftDependency(e1);
+
+        expect(ui.pathPickingFor).toBe('f');
+        expect(ui.pathAccumulator).toEqual([e1]);
+        expect(ui.toasts.some(t => t.message.includes("Expected sort"))).toBe(false);
+
+        pickDraftDependency(e2);
+        expect(ui.pathAccumulator).toEqual([e1, e2]);
     });
 });
 

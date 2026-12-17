@@ -9,6 +9,7 @@ import {
     setSelectedStructure,
     sortStore,
     startDraftForSort,
+    startPathPicking,
     toggleEqualityExtend,
     ui
 } from './store.svelte.ts';
@@ -266,6 +267,43 @@ describe('artefact menu sort filter', () => {
         typeInSortFilter('Square');
 
         expect(sortHeaders()).toEqual(['Equality', 'Vertex']);
+    });
+
+    it('shows the chain content sort during path picking so path elements can be selected', () => {
+        sortStore.newSort('category.Path', { left: 'category.Vertex', right: 'category.Vertex' }, {}, () => null, undefined, [], {
+            contentSortName: 'category.Edge',
+            leftDepKey: 'source',
+            rightDepKey: 'target'
+        });
+        sortStore.newSort('category.PathTriangle', { f: 'category.Path', g: 'category.Path', h: 'category.Path' }, {}, () => null, undefined, [
+            'f.left = h.left',
+            'f.right = g.left',
+            'g.right = h.right'
+        ]);
+
+        const drawing = getDrawing();
+        const v0 = makeVertex(drawing, 'v0');
+        const v1 = makeVertex(drawing, 'v1');
+        makeEdge(drawing, 'e', v0, v1);
+
+        const triSort = sortStore.getSort('category.PathTriangle')!;
+        startDraftForSort(triSort);
+        startPathPicking('f');
+        render();
+
+        // Path picking should expose the content sort (Edge) and the chain sort (Path),
+        // but not unrelated sorts like Vertex or Triangle.
+        const headers = sortHeaders();
+        expect(headers).toContain('Edge');
+        expect(headers.some(h => h === 'Path' || h.endsWith('.Path'))).toBe(true);
+        expect(headers).not.toContain('Vertex');
+        expect(headers).not.toContain('Triangle');
+
+        // The actual edge artefact is selectable in the menu.
+        expect(document.body.textContent).toContain('e (');
+
+        // A hint guides the user.
+        expect(document.querySelector('.path-picking-hint')?.textContent).toContain('Edge');
     });
 });
 

@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { Artefact, RuleApplication } from '../index.svelte.ts';
+    import { isChainPath, chainPathSummary } from '../core/chainPaths.ts';
     import {
         computeRuleApplications,
         applyRuleAt,
@@ -51,7 +52,7 @@
         for (const a of matchArtefacts) {
             const img = app.matchedArtefacts.get(a);
             if (img) {
-                labels.push(img.data.label || img.sortName);
+                labels.push(isChainPath(img) ? chainPathSummary(img) : (img.data.label || img.sortName));
             }
         }
         return labels;

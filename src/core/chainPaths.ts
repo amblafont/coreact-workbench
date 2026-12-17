@@ -201,7 +201,7 @@ export function flattenChainPath(path: ChainPath): Artefact[] {
 }
 
 export function chainPathSummary(path: ChainPath): string {
-    return path.elements.map(el => el.data.label || el.sortName).join(' → ');
+    return flattenChainPath(path).map(el => el.data.label || el.sortName).join(' → ');
 }
 
 /** All real artefacts referenced by a dependency value (paths expand to elements). */

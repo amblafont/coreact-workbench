@@ -56,6 +56,7 @@ A chain sort declaration contains **only** `name` and `chain`:
 
 ### Chain-Typed Dependencies and Path Picking
 - When an artefact depends on a chain sort (like `PathTriangle` depending on `f: Path`), the user can either pick an existing chain artefact or select a contiguous **path** made of content-sort artefacts and/or existing chain artefacts.
+- In the Inspector, click **Pick path** for the chain dependency. While path picking is active, the left artefact panel shows the chain sort and its **content sort** (e.g. `Edge` for a `Path` chain) so you can click content-sort artefacts to build the path. Click elements in order, then **Done** to commit (or **Clear** / **Cancel**).
 - No dummy chain artefact is inserted into the drawing during path selection; the path is stored directly as a `ChainPath` in `dependencies[key]`.
 - Endpoints (`left` and `right`) of the `ChainPath` are derived from the first and last elements in the sequence.
 - Equations on consuming sorts (such as `f.left = h.left`) resolve through the `ChainPath` directly to the extremal artefacts.

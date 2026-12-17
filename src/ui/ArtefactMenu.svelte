@@ -43,8 +43,30 @@
     let extendSortFilter: string | null = $derived(
         equalityExtend ? (equalityChildren(equalityExtend)[0]?.sortName ?? null) : null
     );
+    let pathPickingVisibleSorts: Set<string> = $derived.by(() => {
+        const picking = ui.pathPickingFor;
+        if (!picking || picking !== ui.dependencyPickingFor) return new Set();
+        const draft = ui.draftArtefact;
+        if (!draft || draft.sortName === 'Equality') return new Set();
+        const expectedSort = sortStore.getSort(draft.sortName)?.dependencies[picking];
+        if (!expectedSort) return new Set();
+        const depSortDef = sortStore.getSort(expectedSort);
+        if (!depSortDef?.chain) return new Set();
+        return new Set([expectedSort, depSortDef.chain.contentSortName]);
+    });
+    let pathPickingHint: string | null = $derived.by(() => {
+        if (pathPickingVisibleSorts.size === 0) return null;
+        const picking = ui.pathPickingFor;
+        if (!picking || !ui.draftArtefact) return null;
+        const expectedSort = sortStore.getSort(ui.draftArtefact.sortName)?.dependencies[picking];
+        const depSortDef = expectedSort ? sortStore.getSort(expectedSort) : undefined;
+        const content = depSortDef?.chain?.contentSortName;
+        if (!content) return null;
+        return `Pick ${displaySortName(content)} artefacts to build the path.`;
+    });
 
     function isSortVisible(sortDef: SortDefinition): boolean {
+        if (pathPickingVisibleSorts.has(sortDef.name)) return true;
         if (expectedSortFilter && sortDef.name === expectedSortFilter) return true;
         if (extendSortFilter && (sortDef.name === extendSortFilter || sortDef.name === 'Equality')) return true;
         if (expectedSortFilter || extendSortFilter) return false;
@@ -218,6 +240,9 @@
         <input type="checkbox" bind:checked={ui.constructibleSortsOnly} />
         Constructible only
     </label>
+    {#if pathPickingHint}
+        <div class="path-picking-hint">{pathPickingHint}</div>
+    {/if}
 </div>
 
 <style>
@@ -232,6 +257,15 @@
         font-size: 0.72rem;
         padding: 2px 6px;
         white-space: nowrap;
+    }
+    .path-picking-hint {
+        margin-top: 6px;
+        font-size: 0.78rem;
+        color: #8e5a00;
+        background: #fff8e6;
+        border: 1px solid #f0d98a;
+        border-radius: 4px;
+        padding: 4px 6px;
     }
 </style>
 
