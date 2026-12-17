@@ -1,4 +1,5 @@
 import type { AttributeType, SortDefinition, SortStore, ChainSortDecl } from '../sorts';
+import { deriveChainAttributes } from '../sorts';
 import type { StructureDefinition } from './types';
 import { structureSortName, substructureSortName } from './naming';
 import { buildModuleApi, compileDrawFunction, parseRequires, topologicalOrder } from '../../hrx/moduleRuntime';
@@ -228,6 +229,7 @@ export function materializeStructures(
                 equations?: string[];
                 displayedOver?: string;
                 chain?: ChainSortDecl;
+                chainAttributes?: Record<string, AttributeType>;
                 topoDeps?: string[];
             };
 
@@ -431,10 +433,21 @@ export function materializeStructures(
                 if (leftSort !== rightSort) {
                     throw new Error(`Consistency Check Failed: Chain sort '${item.canonicalName}' requires content dependencies '${item.chain.leftDepKey}' and '${item.chain.rightDepKey}' to have the same extremal sort, got '${leftSort}' and '${rightSort}'.`);
                 }
+                // Chain sorts do not declare `data`; their fields come from the
+                // resolved content sort (after substructure remapping).
+                const chainAttributes = deriveChainAttributes(contentDef, {
+                    chainSortName: item.canonicalName,
+                    contentSortName: item.chain.contentSortName,
+                    extremalSortName: leftSort,
+                    leftDepKey: item.chain.leftDepKey,
+                    rightDepKey: item.chain.rightDepKey
+                });
                 if (item.kind === 'own') {
                     item.dependencies = { left: leftSort, right: rightSort };
+                    item.attributes = chainAttributes;
                 } else {
                     item.remappedDeps = { left: leftSort, right: rightSort };
+                    item.chainAttributes = chainAttributes;
                 }
             }
 
@@ -490,7 +503,9 @@ export function materializeStructures(
                 const existing = sortStore.getSort(item.canonicalName);
                 if (existing && existing.name === item.canonicalName) {
                     existing.dependencies = item.remappedDeps;
-                    existing.attributes = JSON.parse(JSON.stringify(item.sourceSort.attributes));
+                    existing.attributes = item.chainAttributes
+                        ? item.chainAttributes
+                        : JSON.parse(JSON.stringify(item.sourceSort.attributes));
                     existing.drawFunction = drawFunction;
                     if (customBody || sortSource) {
                         existing.initContext = initContext;
@@ -511,7 +526,7 @@ export function materializeStructures(
                     sortStore.newSort(
                         item.canonicalName,
                         item.remappedDeps,
-                        JSON.parse(JSON.stringify(item.sourceSort.attributes)),
+                        item.chainAttributes ?? JSON.parse(JSON.stringify(item.sourceSort.attributes)),
                         drawFunction,
                         initContext,
                         finalEquations,
@@ -543,6 +558,10 @@ export function materializeStructures(
             }
         }
     }
+
+    // Content sorts may have been updated from another structure/import; make
+    // sure every chain sort still exposes its content sort's current fields.
+    sortStore.resyncChainAttributes();
 }
 
 function tParseSortName(fullName: string): { structure: string; localName: string } | null {

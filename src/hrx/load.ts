@@ -24,6 +24,7 @@ import {
     stable
 } from './parse';
 import { materializeStructures } from '../core/structures';
+import { deriveChainAttributes } from '../core/sorts';
 
 function collectSubstructureSortAliases(
     structures: StructureDefinition[],
@@ -318,6 +319,7 @@ export function analyseHrxArchive(
                             const left = contentDef.dependencies[sDecl.chain.left];
                             const right = contentDef.dependencies[sDecl.chain.right];
                             expectedDeps = { left, right };
+                            expectedAttributes = deriveChainAttributes(contentDef, existing.chain);
                         } else {
                             expectedDeps = { ...existing.dependencies };
                         }

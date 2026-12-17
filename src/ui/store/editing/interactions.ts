@@ -3,7 +3,6 @@ import {
     EqualityArtefact,
     getAttributeType,
     getRelativePositionMeta,
-    getSliderMeta,
     type Artefact,
     type DataAttributeValue,
     type SortDefinition
@@ -29,6 +28,7 @@ import {
     clearDraftStack,
     createDraftArtefact,
     findNextUnfilledDependency,
+    makeInitialDraftData,
     isDraftComplete,
     setDraftDataField
 } from './draft.ts';
@@ -129,24 +129,7 @@ export function startDraftForSort(sortDef: SortDefinition): void {
     cancelEqualityMerge();
     clearDraftStack();
 
-    const initialData: Record<string, DataAttributeValue> = {};
-    for (const [attrName, attrType] of Object.entries(sortDef.attributes)) {
-        const typeName = getAttributeType(attrType);
-        if (typeName === 'position') {
-            initialData[attrName] = [300, 300];
-        } else if (typeName === 'relativePosition') {
-            initialData[attrName] = [0, 0];
-        } else if (typeName === 'slider') {
-            const meta = getSliderMeta(attrType);
-            initialData[attrName] = meta ? meta.default : 0;
-        } else if (typeName === 'number') {
-            initialData[attrName] = attrName === 'bend' ? 0 : 2;
-        } else if (typeName === 'boolean') {
-            initialData[attrName] = false;
-        } else if (typeName === 'string') {
-            initialData[attrName] = '';
-        }
-    }
+    const initialData = makeInitialDraftData(sortDef);
 
     const focusedId = getDrawing().getFocusedLayerId();
     const allLayersList = getDrawing().getAllLayers();

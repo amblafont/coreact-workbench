@@ -15,6 +15,7 @@ import { sortHasDrawingImplementation } from './sorts';
 import { exportDrawingsToRocq } from '../rocq_export';
 import { exportHrx } from '../hrx/export';
 import { loadHrxArchive } from '../hrx/load';
+import { parseHrx } from '../hrx/codec';
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -28,6 +29,34 @@ const rocqAvailable = ((): boolean => {
         return false;
     }
 })();
+
+function setupAttributedChainSortStore(bendDefault = 0): SortStore {
+    const sortStore = new SortStore();
+    const structure = normalizeStructureDefinition({
+        name: 'category',
+        sorts: [
+            {
+                name: 'Vertex',
+                data: { position: 'position' },
+                deps: {}
+            },
+            {
+                name: 'Edge',
+                data: {
+                    width: 'number',
+                    bend: { type: 'slider', min: -500, max: 500, default: bendDefault }
+                },
+                deps: { source: 'Vertex', target: 'Vertex' }
+            },
+            {
+                name: 'Path',
+                chain: { content: 'Edge', left: 'source', right: 'target' }
+            }
+        ]
+    });
+    materializeStructures([structure], sortStore);
+    return sortStore;
+}
 
 function setupChainSortStore(): SortStore {
     const sortStore = new SortStore();
@@ -136,6 +165,126 @@ describe('chain sorts', () => {
             expect(pathDef!.equations).toEqual([]);
         });
 
+        it('gives a materialized chain sort the same data attributes as its content sort', () => {
+            const sortStore = setupAttributedChainSortStore(12);
+            const edgeDef = sortStore.getSort('category.Edge')!;
+            const pathDef = sortStore.getSort('category.Path')!;
+
+            expect(pathDef.attributes).toEqual(edgeDef.attributes);
+            expect(pathDef.attributes).toEqual({
+                width: 'number',
+                bend: { type: 'slider', min: -500, max: 500, default: 12 }
+            });
+            expect(pathDef.attributes.bend).not.toBe(edgeDef.attributes.bend);
+        });
+
+        it('derives attributes even when newSort is called directly with empty attributes', () => {
+            const sortStore = new SortStore();
+            sortStore.newSort('Vertex', {}, { position: 'position' }, () => null);
+            sortStore.newSort('Edge', { source: 'Vertex', target: 'Vertex' }, { width: 'number' }, () => null);
+            sortStore.newSort(
+                'Path',
+                { left: 'Vertex', right: 'Vertex' },
+                {},
+                () => null,
+                undefined,
+                [],
+                { contentSortName: 'Edge', leftDepKey: 'source', rightDepKey: 'target' }
+            );
+
+            expect(sortStore.getSort('Path')!.attributes).toEqual({ width: 'number' });
+        });
+
+        it('derives attributes for copyOf and substructure-remapped chain sorts from the resolved content sort', () => {
+            const sortStore = new SortStore();
+            const base = normalizeStructureDefinition({
+                name: 'category',
+                sorts: [
+                    { name: 'Vertex', data: { position: 'position' }, deps: {} },
+                    {
+                        name: 'Edge',
+                        data: { width: 'number', bend: { type: 'slider', min: -10, max: 10, default: 3 } },
+                        deps: { source: 'Vertex', target: 'Vertex' }
+                    },
+                    { name: 'Path', chain: { content: 'Edge', left: 'source', right: 'target' } }
+                ]
+            });
+            const copy = normalizeStructureDefinition({
+                name: 'copycat',
+                sorts: [
+                    { name: 'Vertex', copyOf: 'category.Vertex' },
+                    { name: 'Edge', copyOf: 'category.Edge' },
+                    { name: 'Path', copyOf: 'category.Path' }
+                ]
+            });
+            const wrapper = normalizeStructureDefinition({
+                name: 'wrapper',
+                substructures: { vertical: { structure: 'category' } }
+            });
+
+            materializeStructures([base, copy, wrapper], sortStore);
+
+            expect(sortStore.getSort('copycat.Path')!.chain!.contentSortName).toBe('copycat.Edge');
+            expect(sortStore.getSort('copycat.Path')!.attributes).toEqual(sortStore.getSort('copycat.Edge')!.attributes);
+            expect(sortStore.getSort('wrapper.vertical.Path')!.chain!.contentSortName).toBe('wrapper.vertical.Edge');
+            expect(sortStore.getSort('wrapper.vertical.Path')!.attributes)
+                .toEqual(sortStore.getSort('wrapper.vertical.Edge')!.attributes);
+        });
+
+        it('remaps inherited relativePosition targets to the derived left and right dependencies', () => {
+            const sortStore = new SortStore();
+            const structure = normalizeStructureDefinition({
+                name: 'category',
+                sorts: [
+                    { name: 'Vertex', data: { position: 'position' }, deps: {} },
+                    {
+                        name: 'Edge',
+                        data: {
+                            fromOffset: { type: 'relativePosition', target: 'source.position' },
+                            toOffset: { type: 'relativePosition', target: 'target.position' }
+                        },
+                        deps: { source: 'Vertex', target: 'Vertex' }
+                    },
+                    { name: 'Path', chain: { content: 'Edge', left: 'source', right: 'target' } }
+                ]
+            });
+            materializeStructures([structure], sortStore);
+
+            expect(sortStore.getSort('category.Path')!.attributes).toEqual({
+                fromOffset: { type: 'relativePosition', target: 'left.position' },
+                toOffset: { type: 'relativePosition', target: 'right.position' }
+            });
+        });
+
+        it('rejects inherited relativePosition attributes targeting other content dependencies', () => {
+            const sortStore = new SortStore();
+            const structure = normalizeStructureDefinition({
+                name: 'category',
+                sorts: [
+                    { name: 'Vertex', data: { position: 'position' }, deps: {} },
+                    {
+                        name: 'Edge',
+                        data: { offset: { type: 'relativePosition', target: 'middle.position' } },
+                        deps: { source: 'Vertex', target: 'Vertex', middle: 'Vertex' }
+                    },
+                    { name: 'Path', chain: { content: 'Edge', left: 'source', right: 'target' } }
+                ]
+            });
+
+            expect(() => materializeStructures([structure], sortStore))
+                .toThrow(/cannot inherit relativePosition attribute 'offset' targeting content dependency 'middle'/);
+        });
+
+        it('refreshes chain attributes when content sort attributes are replaced', () => {
+            const sortStore = setupAttributedChainSortStore();
+            const edgeDef = sortStore.getSort('category.Edge')!;
+            edgeDef.attributes = { width: 'string', extra: 'boolean' };
+
+            sortStore.resyncChainAttributes();
+
+            expect(sortStore.getSort('category.Path')!.attributes).toEqual({ width: 'string', extra: 'boolean' });
+        });
+
         it('disallows declaring equations on a chain sort', () => {
             const sortStore = setupChainSortStore();
             expect(() => {
@@ -161,6 +310,26 @@ describe('chain sorts', () => {
             const v2 = drawing.newArtefact('category.Vertex', {}, { position: [100, 0] }, 'root');
             const p = drawing.newArtefact('category.Path', { left: v1, right: v2 }, { label: 'myPath' }, 'root');
             expect(p.data.label).toBe('myPath');
+        });
+
+        it('requires inherited data fields and fills inherited slider defaults on chain artefacts', () => {
+            const sortStore = setupAttributedChainSortStore(9);
+            const drawing = new Drawing(sortStore);
+            const v1 = drawing.newArtefact('category.Vertex', {}, { position: [0, 0] }, 'root');
+            const v2 = drawing.newArtefact('category.Vertex', {}, { position: [100, 0] }, 'root');
+
+            expect(() => drawing.newArtefact('category.Path', { left: v1, right: v2 }, { label: 'p' }, 'root'))
+                .toThrow(/Missing data attribute 'width' for artefact of sort 'category.Path'/);
+
+            const path = drawing.newArtefact('category.Path', { left: v1, right: v2 }, { width: 3 }, 'root');
+            expect(path.data).toEqual({ width: 3, bend: 9, label: '...' });
+
+            expect(() => drawing.newArtefact(
+                'category.Path',
+                { left: v1, right: v2 },
+                { width: 3, unexpected: true },
+                'root'
+            )).toThrow(/Unexpected data attribute 'unexpected' provided for sort 'category.Path'/);
         });
     });
 
@@ -275,6 +444,59 @@ describe('chain sorts', () => {
             expect(isChainPath(reloadedTri!.dependencies.f)).toBe(true);
             const reloadedF = reloadedTri!.dependencies.f as any;
             expect(reloadedF.elements.map((el: Artefact) => el.data.label)).toEqual(['e1', 'e2']);
+        });
+
+        it('round-trips chain sort attributes and chain artefact data without data-field conflicts', () => {
+            const sortStore = setupAttributedChainSortStore(15);
+            const store = new DrawingStore();
+            store.setStructure(normalizeStructureDefinition({
+                name: 'category',
+                sorts: [
+                    { name: 'Vertex', data: { position: 'position' }, deps: {} },
+                    {
+                        name: 'Edge',
+                        data: { width: 'number', bend: { type: 'slider', min: -500, max: 500, default: 15 } },
+                        deps: { source: 'Vertex', target: 'Vertex' }
+                    },
+                    { name: 'Path', chain: { content: 'Edge', left: 'source', right: 'target' } }
+                ]
+            }));
+
+            const drawing = new Drawing(sortStore);
+            const v1 = drawing.newArtefact('category.Vertex', {}, { position: [0, 0] }, 'root');
+            const v2 = drawing.newArtefact('category.Vertex', {}, { position: [100, 0] }, 'root');
+            const pathArtefact = drawing.newArtefact(
+                'category.Path',
+                { left: v1, right: v2 },
+                { width: 4, bend: -25, label: 'p' },
+                'root'
+            );
+            expect(pathArtefact.data.width).toBe(4);
+            store.addDrawing('Main', drawing, 'category');
+
+            const exported = exportHrx(['Main'], sortStore, store);
+            const sections = parseHrx(exported).sections;
+            const structures = JSON.parse(sections.get('structures.json')!) as Array<{
+                sorts?: Array<{ name: string; data?: unknown }>;
+            }>;
+            expect(structures[0].sorts!.find(sort => sort.name === 'Path')!.data).toBeUndefined();
+
+            const freshSorts = new SortStore();
+            const freshStore = new DrawingStore();
+            expect(() => loadHrxArchive(exported, freshSorts, freshStore)).not.toThrow();
+
+            expect(freshSorts.getSort('category.Path')!.attributes)
+                .toEqual(freshSorts.getSort('category.Edge')!.attributes);
+            const reloadedPath = freshStore.getDrawing('Main')!.drawing.getArtefacts()
+                .find(a => a.sortName === 'category.Path')!;
+            expect(reloadedPath.data).toEqual({ width: 4, bend: -25, label: 'p' });
+
+            // Re-importing the same structure must not flag the chain's derived
+            // data fields as a change.
+            const reloadedStore = new DrawingStore();
+            const reloadedSorts = new SortStore();
+            loadHrxArchive(exported, reloadedSorts, reloadedStore);
+            expect(() => loadHrxArchive(exported, reloadedSorts, reloadedStore)).not.toThrow();
         });
     });
 
@@ -628,6 +850,32 @@ describe('chain sorts', () => {
             expect(edgeDrawCalls[0].data.target.position).toEqual([100, 200]);
             expect(edgeDrawCalls[0].data.label).toBe('...');
             expect(p.svgElement).toBe(mockElement);
+        });
+
+        it('forwards inherited data fields to the content draw function', () => {
+            const sortStore = setupAttributedChainSortStore(11);
+            const edgeDef = sortStore.getSort('category.Edge')!;
+            let receivedData: any = null;
+            edgeDef.drawFunction = (data) => {
+                receivedData = data;
+                return null;
+            };
+
+            const drawing = new Drawing(sortStore);
+            const v1 = drawing.newArtefact('category.Vertex', {}, { position: [0, 0] }, 'root');
+            const v2 = drawing.newArtefact('category.Vertex', {}, { position: [100, 0] }, 'root');
+            const path = drawing.newArtefact(
+                'category.Path',
+                { left: v1, right: v2 },
+                { width: 7, label: 'wide' },
+                'root'
+            );
+
+            path.draw({} as any, undefined, undefined, sortStore.getSort('category.Path'), n => sortStore.getSort(n));
+
+            expect(receivedData.width).toBe(7);
+            expect(receivedData.bend).toBe(11);
+            expect(receivedData.label).toBe('wide');
         });
 
         it('passes custom label when provided on chain artefact', () => {

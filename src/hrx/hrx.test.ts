@@ -10,6 +10,7 @@ import { exportHrx } from './export';
 import { PROOF_TRACE_VERSION } from '../proof_trace';
 
 const EXAMPLE = readFileSync(new URL('../../test-fixtures/hrx/newformat.hrx', import.meta.url), 'utf8');
+const DEFAULT_HRX = readFileSync(new URL('../../test-fixtures/hrx/default.hrx', import.meta.url), 'utf8');
 const FIBRATION_DISPLAYED_DEP = readFileSync(
     new URL('../../test-fixtures/hrx/fibration-displayed-dep.hrx', import.meta.url),
     'utf8'
@@ -77,6 +78,26 @@ describe('HRX archive support', () => {
             .edgeMidpoint([0, 0], [100, 0], 0, 2, false);
         expect(midpoint[0]).toBeCloseTo(47.5);
         expect(midpoint[1]).toBe(0);
+    });
+
+    it('materializes chain sorts with content sort attributes when loading default HRX', () => {
+        const sortStore = new SortStore();
+        const drawingStore = new DrawingStore();
+        loadHrxArchive(DEFAULT_HRX, sortStore, drawingStore);
+
+        const edgeAttrs = sortStore.getSort('category.Edge')?.attributes;
+        expect(edgeAttrs?.bend).toEqual({
+            type: 'slider', min: -500, max: 500, default: 0
+        });
+        expect(edgeAttrs?.width).toBe('number');
+
+        const pathAttrs = sortStore.getSort('chain_category.Path')?.attributes;
+        expect(pathAttrs).toBeDefined();
+        expect(pathAttrs).toEqual(edgeAttrs);
+        expect(pathAttrs?.width).toBe('number');
+        expect(pathAttrs?.bend).toEqual({
+            type: 'slider', min: -500, max: 500, default: 0
+        });
     });
 
     it('binds module APIs into imported draw functions', () => {

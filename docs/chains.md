@@ -61,6 +61,14 @@ A chain sort declaration contains **only** `name` and `chain`:
 - Endpoints (`left` and `right`) of the `ChainPath` are derived from the first and last elements in the sequence.
 - Equations on consuming sorts (such as `f.left = h.left`) resolve through the `ChainPath` directly to the extremal artefacts.
 
+## Data Attributes
+
+Chain sorts expose the same data attributes as their underlying content sort:
+
+- **Automatic Inheritance**: Chain sorts automatically inherit all data fields declared by their content sort (for example, if `Edge` defines `width: number` and `bend: slider`, `Path` inherits `width` and `bend`). Structure sort declarations still forbid explicit `data` blocks on chain sorts (`"data"` is rejected by structure normalization).
+- **Drafts and Artefacts**: Chain artefacts and drafts carry and edit these fields through the standard Inspector data controls and canvas pickers. When creating a chain artefact, inherited required attributes must be supplied, and missing slider attributes receive their content sort defaults automatically.
+- **`relativePosition` Remapping**: For `relativePosition` attributes, the target's dependency key is automatically remapped from the content sort's left or right dependency key (`leftDepKey` / `rightDepKey`, e.g. `source` or `target`) to the chain sort's derived `left` or `right` dependency. If a content sort declares a `relativePosition` attribute targeting any other dependency, declaration/materialization fails with a consistency error because a chain sort only possesses `left` and `right` dependencies.
+
 ## Rule Matching
 
 - A chain premise in a rule (e.g. `p : Path x y`) is satisfied by **any content path** between the images of the endpoints `x` and `y`.

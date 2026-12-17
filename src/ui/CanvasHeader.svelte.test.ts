@@ -127,7 +127,7 @@ describe('Canvas header box', () => {
             [],
             { contentSortName: 'category.Edge', leftDepKey: 'source', rightDepKey: 'target' }
         );
-        getDrawing().newArtefact('category.Path', { left: v0, right: v1 }, {}, 'root');
+        getDrawing().newArtefact('category.Path', { left: v0, right: v1 }, { width: 2, bend: 0 }, 'root');
 
         render();
 

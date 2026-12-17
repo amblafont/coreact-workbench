@@ -240,6 +240,44 @@ export function validateChainSort(
     };
 }
 
+/**
+ * Derive the data attributes of a chain sort from its content sort.
+ *
+ * A chain artefact is drawn as a content artefact, so it exposes the same data
+ * fields. `relativePosition` fields are the one exception: their target names a
+ * dependency of the content sort, while a chain sort only has `left` and
+ * `right`. Targets naming the content sort's left/right dependency keys are
+ * remapped accordingly; any other target is a consistency error.
+ */
+export function deriveChainAttributes(
+    contentSort: SortDefinition,
+    chainMeta: ChainSortMetadata
+): Record<string, AttributeType> {
+    const attributes: Record<string, AttributeType> = {};
+    for (const [attrName, attrType] of Object.entries(contentSort.attributes)) {
+        const relative = getRelativePositionMeta(attrType);
+        if (!relative) {
+            attributes[attrName] = typeof attrType === 'string' ? attrType : { ...attrType };
+            continue;
+        }
+        const parts = relative.target.split('.');
+        const depKey = parts[0];
+        let remappedDepKey: string;
+        if (depKey === chainMeta.leftDepKey) {
+            remappedDepKey = 'left';
+        } else if (depKey === chainMeta.rightDepKey) {
+            remappedDepKey = 'right';
+        } else {
+            throw new Error(`Consistency Check Failed: Chain sort '${chainMeta.chainSortName}' cannot inherit relativePosition attribute '${attrName}' targeting content dependency '${depKey}'; only '${chainMeta.leftDepKey}' and '${chainMeta.rightDepKey}' map to chain dependencies 'left' and 'right'.`);
+        }
+        attributes[attrName] = {
+            ...relative,
+            target: [remappedDepKey, ...parts.slice(1)].join('.')
+        };
+    }
+    return attributes;
+}
+
 export class SortStore {
     private sorts = new SvelteMap<string, SortDefinition>();
     private modules = new Map<string, HrxModuleSource>();
@@ -302,6 +340,50 @@ export class SortStore {
         };
     }
 
+    private validateAttributes(
+        name: string,
+        dependencies: Record<string, string>,
+        attributes: Record<string, AttributeType>
+    ): void {
+        const validTypeNames = ["number", "string", "boolean", "position", "slider", "relativePosition"];
+        for (const [attrName, attrType] of Object.entries(attributes)) {
+            const typeName = getAttributeType(attrType);
+            if (!validTypeNames.includes(typeName)) {
+                throw new Error(`Consistency Check Failed: Invalid attribute type '${typeName}' for attribute '${attrName}' in sort '${name}'.`);
+            }
+            if (typeName === "slider") {
+                const meta = getSliderMeta(attrType);
+                if (!meta || typeof meta.min !== "number" || typeof meta.max !== "number" || typeof meta.default !== "number") {
+                    throw new Error(`Consistency Check Failed: Slider attribute '${attrName}' in sort '${name}' must have numeric min, max, and default.`);
+                }
+            }
+            if (typeName === "relativePosition") {
+                const meta = getRelativePositionMeta(attrType);
+                if (!meta || typeof meta.target !== "string") {
+                    throw new Error(`Consistency Check Failed: relativePosition attribute '${attrName}' in sort '${name}' must have a string 'target' field.`);
+                }
+                const parts = meta.target.split(".");
+                if (parts.length !== 2 || !parts[0] || !parts[1]) {
+                    throw new Error(`Consistency Check Failed: relativePosition attribute '${attrName}' target '${meta.target}' must be in 'depKey.positionAttr' format.`);
+                }
+                const [depKey] = parts;
+                const depSortName = dependencies[depKey];
+                if (!depSortName) {
+                    throw new Error(`Consistency Check Failed: relativePosition attribute '${attrName}' target references unknown dependency '${depKey}' in sort '${name}'.`);
+                }
+                const depSortDef = this.sorts.get(depSortName);
+                if (!depSortDef) {
+                    throw new Error(`Consistency Check Failed: relativePosition attribute '${attrName}' target references dependency sort '${depSortName}' which is not defined.`);
+                }
+                const depAttrType = depSortDef.attributes[parts[1]];
+                const depTypeName = getAttributeType(depAttrType);
+                if (depTypeName !== "position" && depTypeName !== "relativePosition") {
+                    throw new Error(`Consistency Check Failed: relativePosition attribute '${attrName}' target field '${parts[1]}' in dependency sort '${depSortName}' is not of type 'position'.`);
+                }
+            }
+        }
+    }
+
     newSort(
         name: string,
         dependencies: Record<string, string>,
@@ -346,49 +428,17 @@ export class SortStore {
         // later artefact checks and the Rocq exporter can trust the shape.
         const parsedEquations = parseSortEquations(name, dependencies, equations, key => this.getSort(key));
 
-        // Validate attribute types
-        const validTypeNames = ["number", "string", "boolean", "position", "slider", "relativePosition"];
-        for (const [attrName, attrType] of Object.entries(attributes)) {
-            const typeName = getAttributeType(attrType);
-            if (!validTypeNames.includes(typeName)) {
-                throw new Error(`Consistency Check Failed: Invalid attribute type '${typeName}' for attribute '${attrName}' in sort '${name}'.`);
-            }
-            if (typeName === "slider") {
-                const meta = getSliderMeta(attrType);
-                if (!meta || typeof meta.min !== "number" || typeof meta.max !== "number" || typeof meta.default !== "number") {
-                    throw new Error(`Consistency Check Failed: Slider attribute '${attrName}' in sort '${name}' must have numeric min, max, and default.`);
-                }
-            }
-            if (typeName === "relativePosition") {
-                const meta = getRelativePositionMeta(attrType);
-                if (!meta || typeof meta.target !== "string") {
-                    throw new Error(`Consistency Check Failed: relativePosition attribute '${attrName}' in sort '${name}' must have a string 'target' field.`);
-                }
-                const parts = meta.target.split(".");
-                if (parts.length !== 2 || !parts[0] || !parts[1]) {
-                    throw new Error(`Consistency Check Failed: relativePosition attribute '${attrName}' target '${meta.target}' must be in 'depKey.positionAttr' format.`);
-                }
-                const [depKey] = parts;
-                const depSortName = dependencies[depKey];
-                if (!depSortName) {
-                    throw new Error(`Consistency Check Failed: relativePosition attribute '${attrName}' target references unknown dependency '${depKey}' in sort '${name}'.`);
-                }
-                const depSortDef = this.sorts.get(depSortName);
-                if (!depSortDef) {
-                    throw new Error(`Consistency Check Failed: relativePosition attribute '${attrName}' target references dependency sort '${depSortName}' which is not defined.`);
-                }
-                const depAttrType = depSortDef.attributes[parts[1]];
-                const depTypeName = getAttributeType(depAttrType);
-                if (depTypeName !== "position" && depTypeName !== "relativePosition") {
-                    throw new Error(`Consistency Check Failed: relativePosition attribute '${attrName}' target field '${parts[1]}' in dependency sort '${depSortName}' is not of type 'position'.`);
-                }
-            }
-        }
+        // Chain sorts inherit their data fields from the content sort. Keep the
+        // invariant here as well so direct `newSort` callers cannot bypass it.
+        const effectiveAttributes = chainMetadata
+            ? deriveChainAttributes(this.getSort(chainMetadata.contentSortName)!, chainMetadata)
+            : attributes;
+        this.validateAttributes(name, dependencies, effectiveAttributes);
 
         this.sorts.set(name, {
             name,
             dependencies,
-            attributes,
+            attributes: effectiveAttributes,
             drawFunction: effectiveDrawFunction,
             initContext: effectiveInitContext,
             equations: parsedEquations,
@@ -434,9 +484,25 @@ export class SortStore {
             throw new Error(`Consistency Check Failed: Cannot set chain metadata for unknown sort '${name}'.`);
         }
         def.chain = validateChainSort(name, def.dependencies, decl, key => this.getSort(key));
+        def.attributes = deriveChainAttributes(this.getSort(def.chain.contentSortName)!, def.chain);
+        this.validateAttributes(name, def.dependencies, def.attributes);
         def.drawFunction = this.makeChainDrawFunction(def.chain);
         if (!def.initContext) {
             def.initContext = this.makeChainInitContext(def.chain);
+        }
+    }
+
+    /** Refresh every chain sort's attributes from its content sort. */
+    resyncChainAttributes(): void {
+        for (const def of this.sorts.values()) {
+            if (!def.chain) continue;
+            const contentSort = this.getSort(def.chain.contentSortName);
+            if (!contentSort) {
+                throw new Error(`Consistency Check Failed: Content sort '${def.chain.contentSortName}' for chain sort '${def.name}' is not defined.`);
+            }
+            const attributes = deriveChainAttributes(contentSort, def.chain);
+            this.validateAttributes(def.name, def.dependencies, attributes);
+            def.attributes = attributes;
         }
     }
 

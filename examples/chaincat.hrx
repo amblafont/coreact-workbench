@@ -334,6 +334,8 @@
             "right": "a2"
           },
           "data": {
+            "width": 2,
+            "bend": 0,
             "label": "..."
           },
           "visible": true
@@ -711,6 +713,8 @@
             "right": "a2"
           },
           "data": {
+            "width": 2,
+            "bend": 0,
             "label": "..."
           },
           "visible": true
@@ -724,6 +728,8 @@
             "right": "a3"
           },
           "data": {
+            "width": 2,
+            "bend": 0,
             "label": "..."
           },
           "visible": true
