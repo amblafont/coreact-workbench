@@ -849,6 +849,24 @@ describe('constructible sorts', () => {
         expect(isSortConstructible(triangle, new Set(['category.Vertex']))).toBe(false);
         expect(isSortConstructible(triangle, new Set(['category.Edge']))).toBe(true);
     });
+
+    it('treats a chain sort as constructible when its extremal sort is present', () => {
+        registerDefaultSorts(sortStore);
+        const chainName = 'category.ChainPathTest';
+        if (!sortStore.getSort(chainName)) {
+            sortStore.newSort(chainName, { left: 'category.Vertex', right: 'category.Vertex' }, {}, () => null, undefined, [], {
+                contentSortName: 'category.Edge',
+                leftDepKey: 'source',
+                rightDepKey: 'target'
+            });
+        }
+        const path = sortStore.getSort(chainName)!;
+
+        expect(isSortConstructible(path, new Set())).toBe(false);
+        // A chain draft depends on left/right (extremal), not on existing content artefacts.
+        expect(isSortConstructible(path, new Set(['category.Vertex']))).toBe(true);
+        expect(isSortConstructible(path, new Set(['category.Edge']))).toBe(false);
+    });
 });
 
 describe('create dependency on the fly', () => {

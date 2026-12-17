@@ -41,10 +41,9 @@ export function sortFilterMatches(name: string, query: string, hasArtefacts: boo
 // A sort is constructible when each of its dependency sorts already has an
 // artefact in the drawing, so a draft can be filled by picking them. Sorts with
 // no dependencies (including the built-in Equality sort) are always
-// constructible.
+// constructible. Chain sorts' dependencies are their extremal endpoints
+// (left/right), so this naturally means a chain is constructible when the
+// extremal sort is present, even if no content-sort artefact exists yet.
 export function isSortConstructible(sortDef: SortDefinition, presentSorts: Set<string>): boolean {
-    if (sortDef.chain) {
-        return presentSorts.has(sortDef.chain.contentSortName);
-    }
     return Object.values(sortDef.dependencies).every(dep => presentSorts.has(dep));
 }
