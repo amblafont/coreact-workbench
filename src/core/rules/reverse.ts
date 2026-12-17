@@ -1,7 +1,7 @@
 import type { SortStore } from '../sorts';
 import { artefactChildren, processWhenReady } from '../artefact.svelte.ts';
 import type { Artefact } from '../artefact.svelte.ts';
-import type { Drawing } from '../drawing.svelte.ts';
+import { Drawing } from '../drawing.svelte.ts';
 
 export interface ReverseRule {
     premiseName: string;
@@ -193,4 +193,39 @@ export function generateReverseRules(rule: Drawing, createDrawing: (sortStore: S
     }
 
     return results;
+}
+
+export function reverseRuleEntryName(ruleName: string, premiseName: string): string {
+    return `${ruleName} > ${premiseName} (reverse)`;
+}
+
+/**
+ * Names of the premise layers a reversible second-order rule would generate a
+ * reverse rule for, read directly off the layer structure. Cheap: unlike
+ * `generateFirstOrderReverseRules`, it never copies artefacts, so it is safe
+ * to call on every keystroke of the rule-name filter.
+ */
+export function reversiblePremiseLayerNames(rule: Drawing): string[] {
+    const layers = rule.getAllLayers();
+    const rootLayers = layers.filter(l => l.parentId === null);
+    if (rootLayers.length !== 1) {
+        return [];
+    }
+    const root = rootLayers[0];
+    const childLayers = layers.filter(l => l.parentId === root.id);
+    const conclusion = childLayers.find(child => layers.filter(l => l.parentId === child.id).length === 0);
+    if (!conclusion) {
+        return [];
+    }
+    return childLayers.filter(child => child !== conclusion).map(child => child.name);
+}
+
+export type { ReverseRule } from './rules/reverse';
+
+/**
+ * Validate and generate the reverse rules of a reversible second-order rule,
+ * using a real `Drawing` for each derived premise drawing.
+ */
+export function generateFirstOrderReverseRules(rule: Drawing): ReverseRule[] {
+    return generateReverseRules(rule, sortStore => new Drawing(sortStore));
 }
