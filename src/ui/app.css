@@ -1,3 +1,26 @@
+/* app.css — table of contents (file order)
+   Search for a heading below to jump to its section.
+   - Page shell and panel layout
+   - Rules panel controls
+   - Rule filters
+   - Rule application groups and rows
+   - Canvas column, zoom, and header
+   - Resizable column splitters
+   - Tree View Styles
+   - Layer Tree Styles
+   - Selection Highlight Styles
+   - Inline equality merge selection, opened from the equality node's merge button.
+   - Canvas transitions for smooth fading
+   - Drawing rows and Rocq copy button
+   - Proof modal and prover tabs
+   - HRX import preview
+   - Badges and drawing children
+   - Inspector Forms
+   - Panel-specific tweaks for Svelte components
+   - Toasts
+*/
+
+/* Page shell and panel layout */
 body {
     margin: 0;
     display: flex;
@@ -77,6 +100,7 @@ body {
     color: #555;
     display: inline-flex;
 }
+/* Rules panel controls */
 .rules-title-row {
     display: inline-flex;
     align-items: center;
@@ -116,6 +140,7 @@ body {
     border-bottom: 1px solid #eee;
     margin: -10px -15px 10px -15px;
 }
+/* Rule filters */
 .rule-name-filter {
     display: flex;
     flex-direction: column;
@@ -235,6 +260,7 @@ body {
     margin-bottom: 8px;
     font-style: italic;
 }
+/* Rule application groups and rows */
 .rule-app-group {
     margin-top: 6px;
 }
@@ -369,6 +395,7 @@ body {
 .add-sort-btn:hover {
     background-color: #27ae60;
 }
+/* Canvas column, zoom, and header */
 #canvas-column {
     flex: 1 1 auto;
     min-width: 120px;
@@ -873,6 +900,7 @@ body {
     transition: opacity 0.3s ease;
 }
 
+/* Drawing rows and Rocq copy button */
 .drawing-row {
     display: flex;
     flex-direction: column;
@@ -941,6 +969,7 @@ body {
 .rocq-copy-btn-greyed .rocq-copy-img {
     filter: grayscale(1);
 }
+/* Proof modal and prover tabs */
 .modal-backdrop {
     position: fixed;
     inset: 0;
@@ -1167,6 +1196,7 @@ body {
     border-color: #95a5a6;
     color: #2c3e50;
 }
+/* Badges and drawing children */
 .first-order-badge {
     font-size: 0.7em;
     font-weight: bold;
@@ -1725,6 +1755,7 @@ body {
     padding-right: 60px;
 }
 
+/* Toasts */
 .toast-container {
     position: fixed;
     top: 16px;
