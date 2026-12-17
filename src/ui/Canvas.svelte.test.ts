@@ -174,3 +174,105 @@ describe('Canvas right-click move', () => {
         expect(event.defaultPrevented).toBe(false);
     });
 });
+
+describe('Canvas artefact click/hover selection', () => {
+    let component: ReturnType<typeof mount> | undefined;
+    let v0: Artefact;
+    let v1: Artefact;
+
+    function opacity(art: Artefact): string | null {
+        return art.svgElement?.node()?.getAttribute('opacity') ?? null;
+    }
+
+    function render(): void {
+        component = mount(Canvas, { target: document.body });
+        flushSync();
+    }
+
+    beforeEach(() => {
+        registerDefaultSorts(sortStore);
+        getDrawing().clear(true);
+        drawingStore.clear();
+        ui.activeDrawingName = null;
+        ui.ruleFilterArtefacts.clear();
+        ui.ruleFilterPicking = false;
+        ui.inspectedArtefact = null;
+        ui.positionPicker = null;
+        ui.focusedLayerId = null;
+        ui.menuHoverArtefact = null;
+        ui.ruleHoverArtefacts = null;
+        ui.mergeMode = false;
+        ui.mergeHoverArtefact = null;
+        v0 = makeVertex(getDrawing(), 'v0');
+        v1 = makeVertex(getDrawing(), 'v1');
+    });
+
+    afterEach(() => {
+        if (component) {
+            unmount(component);
+            component = undefined;
+        }
+        document.body.innerHTML = '';
+        getDrawing().clear(true);
+        drawingStore.clear();
+        ui.activeDrawingName = null;
+        ui.ruleFilterArtefacts.clear();
+        ui.ruleFilterPicking = false;
+        ui.inspectedArtefact = null;
+        ui.positionPicker = null;
+        ui.focusedLayerId = null;
+        ui.menuHoverArtefact = null;
+        ui.ruleHoverArtefacts = null;
+        ui.mergeMode = false;
+        ui.mergeHoverArtefact = null;
+    });
+
+    it('clicking a canvas artefact selects and deselects it', () => {
+        render();
+        const node = v0.svgElement!.node() as SVGGElement;
+        node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        flushSync();
+        expect(ui.inspectedArtefact).toBe(v0);
+
+        node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        flushSync();
+        expect(ui.inspectedArtefact).toBeNull();
+    });
+
+    it('hovering a canvas artefact previews it without redrawing selection', () => {
+        render();
+        const node0 = v0.svgElement!.node() as SVGGElement;
+        const node1 = v1.svgElement!.node() as SVGGElement;
+
+        node0.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false }));
+        flushSync();
+        expect(ui.menuHoverArtefact).toBe(v0);
+        expect(opacity(v0)).toBe('1');
+        expect(opacity(v1)).toBe('0.5');
+
+        node0.dispatchEvent(new PointerEvent('pointerleave', { bubbles: false }));
+        flushSync();
+        expect(ui.menuHoverArtefact).toBeNull();
+        // no inspected/hover -> overlay cleared back to default
+        expect(opacity(v0)).toBeNull();
+        expect(opacity(v1)).toBeNull();
+
+        // hovering a different artefact works too
+        node1.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false }));
+        flushSync();
+        expect(ui.menuHoverArtefact).toBe(v1);
+        expect(opacity(v0)).toBe('0.5');
+        expect(opacity(v1)).toBe('1');
+    });
+
+    it('canvas click participates in rule-filter picking mode', () => {
+        render();
+        ui.ruleFilterPicking = true;
+        flushSync();
+        const node = v0.svgElement!.node() as SVGGElement;
+        node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        flushSync();
+        expect(ui.ruleFilterArtefacts.has(v0)).toBe(true);
+        expect(ui.inspectedArtefact).toBeNull();
+    });
+});

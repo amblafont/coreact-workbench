@@ -99,6 +99,7 @@ export {
     moveArtefactUp,
     moveArtefactDown,
     onArtefactNodeClick,
+    onArtefactHover,
     addRootLayer,
     addChildLayer,
     renameLayer,

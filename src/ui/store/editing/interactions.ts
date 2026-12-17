@@ -441,6 +441,14 @@ export function resetInteractionState(): void {
     stopPositionPicker();
 }
 
+export function onArtefactHover(art: Artefact | null): void {
+    if (ui.mergeMode) {
+        ui.mergeHoverArtefact = art;
+    } else {
+        ui.menuHoverArtefact = art;
+    }
+}
+
 export function onArtefactNodeClick(art: Artefact): void {
     if (ui.ruleFilterPicking) {
         toggleRuleFilterArtefact(art);

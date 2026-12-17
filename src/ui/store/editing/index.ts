@@ -62,6 +62,7 @@ export {
     clearDraftDependency,
     resetInteractionState,
     onArtefactNodeClick,
+    onArtefactHover,
     toggleRuleFilterPicking
 } from './interactions.ts';
 

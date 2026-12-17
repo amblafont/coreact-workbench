@@ -9,7 +9,9 @@
         ui,
         applyPickedPosition,
         moveInspectedArtefactTo,
-        mergeBaseOpacityFor
+        mergeBaseOpacityFor,
+        onArtefactNodeClick,
+        onArtefactHover
     } from './store.svelte.ts';
     import CanvasHeader from './CanvasHeader.svelte';
 
@@ -43,31 +45,42 @@
     const inspected = $derived(ui.inspectedArtefact);
     const menuHover = $derived(ui.menuHoverArtefact);
     const ruleHover = $derived(ui.ruleHoverArtefacts);
-    const hasRuleHover = $derived(!!ruleHover && ruleHover.size > 0);
-
-    $effect(() => {
-        if (!svgReady) return;
-        void ui.visibilityTick;
-        if (mergeOn || hasFilterOverlay || hasRuleHover || menuHover || inspected || focusedId) {
-            redraw();
-            // Keep this tracked: swapping one selected artefact for another
-            // leaves the overlay booleans unchanged, but the contents must
-            // still repaint.
-            applyOverlays();
-        } else {
-            redraw();
-        }
-    });
 
     $effect(() => {
         if (!svgReady) return;
         const name = ui.activeDrawingName;
-        void name;
+        void ui.visibilityTick;
         redraw();
         untrack(applyOverlays);
         if (fitForDrawing !== name) {
             fitForDrawing = name;
             fitToContent();
+        }
+    });
+
+    // Hover/selection/overlay state changes must NOT redraw: redraw() removes and
+    // recreates the SVG nodes, which would destroy the element under the pointer and
+    // break canvas hover. Reapply opacities in place instead.
+    $effect(() => {
+        if (!svgReady) return;
+        void ui.visibilityTick;
+        void mergeOn;
+        void mergeHover;
+        void inspected;
+        void menuHover;
+        void ruleHover;
+        void focusedId;
+        // Track filter overlay contents (a SvelteSet) so toggling picked artefacts updates.
+        for (const a of filterArtefacts) void a;
+        void hasFilterOverlay;
+        void picking;
+        applyOverlays();
+        // Keep cursor in sync when picking mode toggles without a redraw.
+        for (const art of getDrawing().getArtefacts()) {
+            if (art.svgElement) {
+                if (picking) art.svgElement.style('cursor', null);
+                else art.svgElement.style('cursor', 'pointer');
+            }
         }
     });
 
@@ -106,6 +119,9 @@
             const opacity = canvasOpacity(art);
             if (opacity !== null) {
                 art.svgElement.attr('opacity', opacity);
+            } else {
+                // No active overlay: restore default appearance.
+                art.svgElement.attr('opacity', null);
             }
         }
     }
@@ -150,11 +166,34 @@
         }
     }
 
+    function bindArtefactInteractions(): void {
+        for (const art of getDrawing().getArtefacts()) {
+            if (!art.svgElement) continue;
+            if (picking) art.svgElement.style('cursor', null);
+            else art.svgElement.style('cursor', 'pointer');
+            art.svgElement.on('click.canvas-select', (event: MouseEvent) => {
+                // In position-picking mode, let the click bubble to the SVG handler
+                // which records the world coordinates.
+                if (ui.positionPicker) return;
+                event.stopPropagation();
+                onArtefactNodeClick(art);
+            });
+            art.svgElement.on('pointerenter.canvas-hover', () => {
+                if (ui.positionPicker) return;
+                onArtefactHover(art);
+            });
+            art.svgElement.on('pointerleave.canvas-hover', () => {
+                onArtefactHover(null);
+            });
+        }
+    }
+
     function redraw(): void {
         if (!contentSelection) return;
         contentSelection.selectAll('*').remove();
         getDrawing().draw(contentSelection as unknown as D3Context);
         drawDraftPreview();
+        bindArtefactInteractions();
     }
 
     function zoomBy(factor: number): void {

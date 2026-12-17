@@ -7,6 +7,7 @@
         mergeBaseOpacityFor,
         isProvablyEqualCandidate,
         onArtefactNodeClick,
+        onArtefactHover,
         removeArtefactNode,
         duplicateArtefactNode,
         startMergeMode,
@@ -85,19 +86,11 @@
     });
 
     function onHeaderMouseEnter(): void {
-        if (ui.mergeMode) {
-            ui.mergeHoverArtefact = artefact;
-        } else {
-            ui.menuHoverArtefact = artefact;
-        }
+        onArtefactHover(artefact);
     }
 
     function onHeaderMouseLeave(): void {
-        if (ui.mergeMode) {
-            ui.mergeHoverArtefact = null;
-        } else {
-            ui.menuHoverArtefact = null;
-        }
+        onArtefactHover(null);
     }
 
     function onHeaderClick(): void {
