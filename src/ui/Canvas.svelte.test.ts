@@ -2,9 +2,20 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { Artefact } from '../index.svelte.ts';
 import Canvas from './Canvas.svelte';
-import { drawingStore, getDrawing, selectArtefactToInspect, sortStore, ui, toggleRuleFilterArtefact } from './store.svelte.ts';
+import {
+    drawingStore,
+    getDrawing,
+    pickDraftDependency,
+    resetInteractionState,
+    selectArtefactToInspect,
+    sortStore,
+    startDraftForSort,
+    startPathPicking,
+    toggleRuleFilterArtefact,
+    ui
+} from './store.svelte.ts';
 import { registerDefaultSorts } from '../test-support/buildDemo';
-import { makeVertex } from '../test-support/helpers';
+import { makeEdge, makeVertex } from '../test-support/helpers';
 
 describe('Canvas artefact filter overlay', () => {
     let component: ReturnType<typeof mount> | undefined;
@@ -274,5 +285,86 @@ describe('Canvas artefact click/hover selection', () => {
         flushSync();
         expect(ui.ruleFilterArtefacts.has(v0)).toBe(true);
         expect(ui.inspectedArtefact).toBeNull();
+    });
+});
+
+describe('Canvas chain path picking contiguity', () => {
+    let component: ReturnType<typeof mount> | undefined;
+
+    function render(): void {
+        component = mount(Canvas, { target: document.body });
+        flushSync();
+    }
+
+    beforeEach(() => {
+        registerDefaultSorts(sortStore);
+        getDrawing().clear(true);
+        drawingStore.clear();
+        ui.activeDrawingName = null;
+        ui.positionPicker = null;
+        ui.focusedLayerId = null;
+        ui.menuHoverArtefact = null;
+        ui.inspectedArtefact = null;
+        ui.ruleFilterPicking = false;
+        ui.mergeMode = false;
+        ui.toasts = [];
+        sortStore.newSort('category.Path', { left: 'category.Vertex', right: 'category.Vertex' }, {}, () => null, undefined, [], {
+            contentSortName: 'category.Edge',
+            leftDepKey: 'source',
+            rightDepKey: 'target'
+        });
+        sortStore.newSort('category.PathTriangle', { f: 'category.Path', g: 'category.Path', h: 'category.Path' }, {}, () => null, undefined, [
+            'f.left = h.left',
+            'f.right = g.left',
+            'g.right = h.right'
+        ]);
+    });
+
+    afterEach(() => {
+        if (component) {
+            unmount(component);
+            component = undefined;
+        }
+        document.body.innerHTML = '';
+        resetInteractionState();
+        sortStore.removeSort('category.PathTriangle');
+        sortStore.removeSort('category.Path');
+        ui.toasts = [];
+    });
+
+    it('disables hover and click for non-contiguous path elements but keeps them visible', () => {
+        const drawing = getDrawing();
+        const v0 = makeVertex(drawing, 'v0');
+        const v1 = makeVertex(drawing, 'v1');
+        const v2 = makeVertex(drawing, 'v2');
+        const x0 = makeVertex(drawing, 'x0');
+        const e1 = makeEdge(drawing, 'e1', v0, v1);
+        const eBad = makeEdge(drawing, 'eBad', x0, v2);
+        const eOk = makeEdge(drawing, 'eOk', v1, v2);
+
+        startDraftForSort(sortStore.getSort('category.PathTriangle')!);
+        startPathPicking('f');
+        pickDraftDependency(e1);
+        render();
+
+        const badNode = eBad.svgElement!.node() as SVGGElement;
+        const okNode = eOk.svgElement!.node() as SVGGElement;
+        expect(badNode.style.cursor).toBe('not-allowed');
+        expect(badNode.getAttribute('opacity')).not.toBe('0');
+        badNode.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false }));
+        flushSync();
+        expect(ui.menuHoverArtefact).toBeNull();
+        badNode.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        flushSync();
+        expect(ui.pathAccumulator).toEqual([e1]);
+        expect(ui.inspectedArtefact).toBeNull();
+
+        expect(okNode.style.cursor).toBe('pointer');
+        okNode.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false }));
+        flushSync();
+        expect(ui.menuHoverArtefact).toBe(eOk);
+        okNode.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        flushSync();
+        expect(ui.pathAccumulator).toEqual([e1, eOk]);
     });
 });

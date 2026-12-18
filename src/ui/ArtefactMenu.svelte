@@ -1,5 +1,11 @@
 <script lang="ts">
+    import { SvelteMap, SvelteSet } from 'svelte/reactivity';
     import type { Artefact, SortDefinition } from '../index.svelte.ts';
+    import {
+        buildGlobalEqualityAdjacency,
+        getDraftDependencyEquationViolations,
+        isPathPickCandidateCompatible
+    } from '../core/drawing/validation.ts';
     import {
         sortStore,
         drawingStore,
@@ -45,14 +51,14 @@
     );
     let pathPickingVisibleSorts: Set<string> = $derived.by(() => {
         const picking = ui.pathPickingFor;
-        if (!picking || picking !== ui.dependencyPickingFor) return new Set();
+        if (!picking || picking !== ui.dependencyPickingFor) return new SvelteSet();
         const draft = ui.draftArtefact;
-        if (!draft || draft.sortName === 'Equality') return new Set();
+        if (!draft || draft.sortName === 'Equality') return new SvelteSet();
         const expectedSort = sortStore.getSort(draft.sortName)?.dependencies[picking];
-        if (!expectedSort) return new Set();
+        if (!expectedSort) return new SvelteSet();
         const depSortDef = sortStore.getSort(expectedSort);
-        if (!depSortDef?.chain) return new Set();
-        return new Set([expectedSort, depSortDef.chain.contentSortName]);
+        if (!depSortDef?.chain) return new SvelteSet();
+        return new SvelteSet([expectedSort, depSortDef.chain.contentSortName]);
     });
     let pathPickingHint: string | null = $derived.by(() => {
         if (pathPickingVisibleSorts.size === 0) return null;
@@ -63,6 +69,83 @@
         const content = depSortDef?.chain?.contentSortName;
         if (!content) return null;
         return `Pick ${displaySortName(content)} artefacts to build the path.`;
+    });
+
+    const pathPickMeta = $derived.by(() => {
+        const picking = ui.pathPickingFor;
+        if (!picking || picking !== ui.dependencyPickingFor) return undefined;
+        const draft = ui.draftArtefact;
+        if (!draft || draft.sortName === 'Equality') return undefined;
+        const expectedSort = sortStore.getSort(draft.sortName)?.dependencies[picking];
+        return sortStore.getSort(expectedSort ?? '')?.chain;
+    });
+    const pathPickActive = $derived(!!pathPickMeta);
+
+    const pathAdjacency = $derived.by(() => {
+        if (!pathPickActive) return null;
+        // Depend on artefacts/layers so this recomputes when equalities change.
+        getDrawing().getAllLayers();
+        getDrawing().getArtefacts();
+        return buildGlobalEqualityAdjacency(getDrawing());
+    });
+
+    function isPathCompatible(art: Artefact): boolean {
+        if (!pathPickMeta) return true;
+        if (art.sortName !== pathPickMeta.contentSortName && art.sortName !== pathPickMeta.chainSortName) {
+            return true;
+        }
+        return isPathPickCandidateCompatible(getDrawing(), pathPickMeta, ui.pathAccumulator, art, {
+            adjacency: pathAdjacency ?? undefined
+        });
+    }
+
+    const noCompatiblePathElements = $derived.by(() => {
+        if (!pathPickActive || ui.pathAccumulator.length === 0) return false;
+        const candidates = [...pathPickingVisibleSorts]
+            .flatMap(name => grouped[name] ?? [])
+            .filter(a => !focusedId || a.layerId === focusedId);
+        if (candidates.length === 0) return false;
+        return !candidates.some(isPathCompatible);
+    });
+
+    const equationPickActive = $derived.by(() => {
+        const picking = ui.dependencyPickingFor;
+        const draft = ui.draftArtefact;
+        if (!picking || !draft || draft.sortName === 'Equality') return false;
+        if (ui.pathPickingFor === picking) return false;
+        const sortDef = sortStore.getSort(draft.sortName);
+        const expectedSort = picking ? sortDef?.dependencies[picking] : undefined;
+        const depSortDef = expectedSort ? sortStore.getSort(expectedSort) : undefined;
+        if (depSortDef?.chain) return false; // path elements selected; equation applies on commit
+        return !!expectedSort;
+    });
+
+    const equationAdjacency = $derived.by(() => {
+        if (!equationPickActive) return null;
+        // Depend on artefacts/layers so this recomputes when equalities change.
+        getDrawing().getAllLayers();
+        getDrawing().getArtefacts();
+        return buildGlobalEqualityAdjacency(getDrawing());
+    });
+
+    function isEquationCompatible(art: Artefact): boolean {
+        const picking = ui.dependencyPickingFor;
+        const draft = ui.draftArtefact;
+        if (!picking || !draft || draft.sortName === 'Equality') return true;
+        if (ui.pathPickingFor === picking) return true; // path picking has its own contiguity rules
+        const sortDef = sortStore.getSort(draft.sortName);
+        const expectedSort = sortDef?.dependencies[picking];
+        if (!expectedSort || art.sortName !== expectedSort) return true;
+        return getDraftDependencyEquationViolations(getDrawing(), draft.sortName, draft.dependencies, picking, art, {
+            adjacency: equationAdjacency ?? undefined
+        }).length === 0;
+    }
+
+    const noCompatibleEquationCandidates = $derived.by(() => {
+        if (!equationPickActive || !expectedSortFilter || !ui.draftArtefact || !ui.dependencyPickingFor) return false;
+        const candidates = (grouped[expectedSortFilter] ?? []).filter(a => !focusedId || a.layerId === focusedId);
+        if (candidates.length === 0) return false;
+        return !candidates.some(isEquationCompatible);
     });
 
     function isSortVisible(sortDef: SortDefinition): boolean {
@@ -98,7 +181,7 @@
         } else {
             list = sortDefs.filter(s => s.name === 'Equality' || (!s.substructureOf && !s.structure));
         }
-        const seen = new Set<string>();
+        const seen = new SvelteSet<string>();
         const deduped: SortDefinition[] = [];
         for (const s of list) {
             const key = s.localName ?? s.name;
@@ -114,7 +197,7 @@
     let inStructureGroups: SubstructureSortGroup[] = $derived.by(() => {
         const curStructure = ui.selectedStructure;
         if (!curStructure) return [];
-        const map = new Map<string, SortDefinition[]>();
+        const map = new SvelteMap<string, SortDefinition[]>();
         for (const s of sortDefs) {
             if (s.substructureOf && s.substructureOf.structure === curStructure) {
                 const sub = s.substructureOf.substructure;
@@ -132,8 +215,8 @@
     // Global structure groups (when ui.selectedStructure is null)
     let globalStructureGroups: StructureSortGroup[] = $derived.by(() => {
         if (ui.selectedStructure) return [];
-        const activeStructures = new Set(drawingStore.getStructures().map(st => st.name));
-        const structMap = new Map<string, { ownSorts: SortDefinition[]; subMap: Map<string, SortDefinition[]> }>();
+        const activeStructures = new SvelteSet(drawingStore.getStructures().map(st => st.name));
+        const structMap = new SvelteMap<string, { ownSorts: SortDefinition[]; subMap: SvelteMap<string, SortDefinition[]> }>();
         for (const s of sortDefs) {
             if (s.name === 'Equality') continue;
             const structName = s.structure ?? (s.substructureOf ? s.substructureOf.structure : null);
@@ -141,7 +224,7 @@
 
             let group = structMap.get(structName);
             if (!group) {
-                group = { ownSorts: [], subMap: new Map() };
+                group = { ownSorts: [], subMap: new SvelteMap() };
                 structMap.set(structName, group);
             }
             if (s.substructureOf) {
@@ -170,9 +253,15 @@
         {@const topLevelArtefacts = focusedId
             ? artefacts.filter(a => a.layerId === focusedId)
             : artefacts}
+        {@const pathFiltered = pathPickActive && pathPickingVisibleSorts.has(sortDef.name)
+            ? topLevelArtefacts.filter(isPathCompatible)
+            : topLevelArtefacts}
+        {@const eqFiltered = (equationPickActive && expectedSortFilter === sortDef.name)
+            ? pathFiltered.filter(isEquationCompatible)
+            : pathFiltered}
         {@const shownArtefacts = equalityExtend && sortDef.name === 'Equality'
             ? artefacts.filter(a => a === equalityExtend)
-            : topLevelArtefacts}
+            : eqFiltered}
         {@const allHidden = shownArtefacts.length > 0 && shownArtefacts.every(a => !a.visible)}
         <h3 title={fullTitle}>
             <span>{conciseLabel} ({shownArtefacts.length})</span>
@@ -209,7 +298,7 @@
                 <button class="add-sort-btn" title={`Add new ${fullTitle}`} onclick={() => startDraftForSort(sortDef)}>+</button>
             </span>
         </h3>
-        {#each shownArtefacts as art}
+        {#each shownArtefacts as art (art.id)}
             <ArtefactNode artefact={art} rootNode />
         {/each}
     {/if}
@@ -242,6 +331,12 @@
     </label>
     {#if pathPickingHint}
         <div class="path-picking-hint">{pathPickingHint}</div>
+    {/if}
+    {#if noCompatibleEquationCandidates && expectedSortFilter}
+        <div class="path-picking-hint equation-picking-hint">No compatible '{displaySortName(expectedSortFilter)}' artefacts (sort equations).</div>
+    {/if}
+    {#if noCompatiblePathElements}
+        <div class="path-picking-hint">No compatible path elements (must connect to the previous endpoint).</div>
     {/if}
 </div>
 

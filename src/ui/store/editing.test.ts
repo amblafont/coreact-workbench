@@ -44,6 +44,7 @@ import {
     startNestedDependencyDraft,
     cancelDraft,
     startDraftForSort,
+    startPathPicking,
     pickDraftDependency
 } from './editing';
 
@@ -113,6 +114,13 @@ describe('chain dependency picking', () => {
         ]);
     });
 
+    afterEach(() => {
+        sortStore.removeSort('category.PathTriangle');
+        sortStore.removeSort('category.Path');
+        resetInteractionState();
+        ui.toasts = [];
+    });
+
     it('accepts content-sort artefacts when auto-advanced to a chain dependency', () => {
         const drawing = getDrawing();
         const v1 = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
@@ -133,6 +141,54 @@ describe('chain dependency picking', () => {
         expect(ui.pathAccumulator).toEqual([e1]);
         expect(ui.toasts.some(t => t.message.includes("Expected sort"))).toBe(false);
 
+        pickDraftDependency(e2);
+        expect(ui.pathAccumulator).toEqual([e1, e2]);
+    });
+
+    it('rejects a non-contiguous element while picking a chain path', () => {
+        const drawing = getDrawing();
+        const v1 = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v1' }, 'root');
+        const v2 = drawing.newArtefact('category.Vertex', {}, { position: [100, 0], label: 'v2' }, 'root');
+        const v3 = drawing.newArtefact('category.Vertex', {}, { position: [200, 0], label: 'v3' }, 'root');
+        const x1 = drawing.newArtefact('category.Vertex', {}, { position: [0, 100], label: 'x1' }, 'root');
+        const x2 = drawing.newArtefact('category.Vertex', {}, { position: [100, 100], label: 'x2' }, 'root');
+        const e1 = drawing.newArtefact('category.Edge', { source: v1, target: v2 }, { width: 2, label: 'e1' }, 'root');
+        const eBad = drawing.newArtefact('category.Edge', { source: x1, target: x2 }, { width: 2, label: 'eBad' }, 'root');
+        const eOk = drawing.newArtefact('category.Edge', { source: v2, target: v3 }, { width: 2, label: 'eOk' }, 'root');
+
+        startDraftForSort(sortStore.getSort('category.PathTriangle')!);
+        startPathPicking('f');
+        pickDraftDependency(e1);
+        expect(ui.pathAccumulator).toEqual([e1]);
+
+        ui.toasts = [];
+        pickDraftDependency(eBad);
+        expect(ui.pathAccumulator).toEqual([e1]);
+        expect(ui.toasts[ui.toasts.length - 1]?.kind).toBe('error');
+        expect(String(ui.toasts[ui.toasts.length - 1]?.message)).toContain('does not connect to the previous element');
+
+        pickDraftDependency(eOk);
+        expect(ui.pathAccumulator).toEqual([e1, eOk]);
+    });
+
+    it('accepts a globally equal endpoint even when the equality is outside the draft layer', () => {
+        const drawing = getDrawing();
+        drawing.addLayer('otherRoot', 'Other Root', null, '#000000', false);
+        const v1 = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'v1' }, 'otherRoot');
+        const v2 = drawing.newArtefact('category.Vertex', {}, { position: [100, 0], label: 'v2' }, 'otherRoot');
+        const v2Alt = drawing.newArtefact('category.Vertex', {}, { position: [100, 20], label: 'v2Alt' }, 'otherRoot');
+        const v3 = drawing.newArtefact('category.Vertex', {}, { position: [200, 0], label: 'v3' }, 'otherRoot');
+        drawing.newEqualityArtefact([v2, v2Alt], 'otherRoot');
+        const e1 = drawing.newArtefact('category.Edge', { source: v1, target: v2 }, { width: 2, label: 'e1' }, 'otherRoot');
+        const e2 = drawing.newArtefact('category.Edge', { source: v2Alt, target: v3 }, { width: 2, label: 'e2' }, 'otherRoot');
+
+        expect(drawing.areEqual(v2, v2Alt, 'root')).toBe(false);
+        startDraftForSort(sortStore.getSort('category.PathTriangle')!);
+        ui.draftArtefact = { ...ui.draftArtefact!, layerId: 'root' };
+        startPathPicking('f');
+
+        pickDraftDependency(e1);
+        expect(ui.pathAccumulator).toEqual([e1]);
         pickDraftDependency(e2);
         expect(ui.pathAccumulator).toEqual([e1, e2]);
     });
@@ -516,6 +572,50 @@ describe('equality merge', () => {
         expect(ui.equalityMergeTarget).toBeNull();
         expect(ui.equalityMergeSelection.size).toBe(0);
         expect(ui.equalityMergeSurvivor).toBeNull();
+    });
+});
+
+describe('draft dependency equation constraints', () => {
+    beforeEach(() => {
+        registerDefaultSorts(sortStore);
+        getDrawing().clear(true);
+        ui.toasts = [];
+        resetInteractionState();
+    });
+
+    afterEach(() => {
+        resetInteractionState();
+        ui.toasts = [];
+    });
+
+    it('rejects an equation-incompatible dependency pick without mutating the draft', () => {
+        const d = getDrawing();
+        const a = d.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'a' }, 'root');
+        const b = d.newArtefact('category.Vertex', {}, { position: [100, 0], label: 'b' }, 'root');
+        const c = d.newArtefact('category.Vertex', {}, { position: [100, 100], label: 'c' }, 'root');
+        const x = d.newArtefact('category.Vertex', {}, { position: [0, 100], label: 'x' }, 'root');
+        const e1 = d.newArtefact('category.Edge', { source: a, target: b }, { width: 2, bend: 0, label: 'e1' }, 'root');
+        const e2bad = d.newArtefact('category.Edge', { source: x, target: c }, { width: 2, bend: 0, label: 'e2bad' }, 'root');
+        const e2ok = d.newArtefact('category.Edge', { source: b, target: c }, { width: 2, bend: 0, label: 'e2ok' }, 'root');
+
+        const triDef = sortStore.getSort('category.Triangle');
+        expect(triDef).toBeTruthy();
+        startDraftForSort(triDef!);
+        expect(ui.dependencyPickingFor).toBe('1');
+
+        pickDraftDependency(e1);
+        expect(ui.draftArtefact?.dependencies['1']).toBe(e1);
+        expect(ui.dependencyPickingFor).toBe('2');
+
+        pickDraftDependency(e2bad);
+        expect(ui.draftArtefact?.dependencies['2']).toBeUndefined();
+        expect(ui.dependencyPickingFor).toBe('2');
+        expect(ui.toasts[ui.toasts.length - 1]?.kind).toBe('error');
+        expect(String(ui.toasts[ui.toasts.length - 1]?.message)).toContain('1.target = 2.source');
+
+        pickDraftDependency(e2ok);
+        expect(ui.draftArtefact?.dependencies['2']).toBe(e2ok);
+        expect(ui.dependencyPickingFor).toBe('o');
     });
 });
 

@@ -13,6 +13,13 @@ import { parseHrx, serializeHrx } from '../hrx/codec.ts';
 import { exportHrx } from '../hrx/export.ts';
 import { loadHrxArchive } from '../hrx/load.ts';
 import { newSortStore, makeVertex, makeEdge, flatSortStore } from '../test-support/helpers.ts';
+import {
+    buildGlobalEqualityAdjacency,
+    getDraftDependencyEquationViolations,
+    globalEqualityPredicate,
+    isDraftDependencyCompatible,
+    isPathPickCandidateCompatible
+} from './drawing/validation.ts';
 
 function triangleEdges(drawing: Drawing): Record<string, Artefact> {
     const v = makeVertex(drawing, 'v');
@@ -76,6 +83,56 @@ function removeTriangleEquations(hrx: string): string {
 }
 
 describe('sort equations', () => {
+
+    it('checks draft dependency compatibility with partial global equality closure', () => {
+        const { sortStore } = makeTriangleStore();
+        const drawing = new Drawing(sortStore);
+        const a = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'a' }, 'root');
+        const b = drawing.newArtefact('category.Vertex', {}, { position: [100, 0], label: 'b' }, 'root');
+        const c = drawing.newArtefact('category.Vertex', {}, { position: [100, 100], label: 'c' }, 'root');
+        const d = drawing.newArtefact('category.Vertex', {}, { position: [0, 100], label: 'd' }, 'root');
+
+        const e1 = drawing.newArtefact('category.Edge', { source: a, target: b }, { width: 2, label: 'e1' }, 'root');
+        const e2ok = drawing.newArtefact('category.Edge', { source: b, target: c }, { width: 2, label: 'e2ok' }, 'root');
+        const e2bad = drawing.newArtefact('category.Edge', { source: d, target: c }, { width: 2, label: 'e2bad' }, 'root');
+        const ook = drawing.newArtefact('category.Edge', { source: a, target: c }, { width: 2, label: 'ook' }, 'root');
+        const obadSource = drawing.newArtefact('category.Edge', { source: d, target: c }, { width: 2, label: 'obadSource' }, 'root');
+        const obadTarget = drawing.newArtefact('category.Edge', { source: a, target: d }, { width: 2, label: 'obadTarget' }, 'root');
+
+        // After picking 1, 2 is constrained by 1.target = 2.source.
+        expect(isDraftDependencyCompatible(drawing, 'category.Triangle', { '1': e1 }, '2', e2ok)).toBe(true);
+        const bad2 = getDraftDependencyEquationViolations(drawing, 'category.Triangle', { '1': e1 }, '2', e2bad);
+        expect(bad2.length).toBeGreaterThan(0);
+        expect(bad2[0]).toContain('1.target = 2.source');
+
+        // o is constrained by 1.source = o.source; once 2 is picked also by 2.target = o.target.
+        expect(isDraftDependencyCompatible(drawing, 'category.Triangle', { '1': e1 }, 'o', ook)).toBe(true);
+        expect(getDraftDependencyEquationViolations(drawing, 'category.Triangle', { '1': e1 }, 'o', obadSource)[0]).toContain('1.source = o.source');
+        expect(isDraftDependencyCompatible(drawing, 'category.Triangle', { '1': e1, '2': e2ok }, 'o', ook)).toBe(true);
+        expect(getDraftDependencyEquationViolations(drawing, 'category.Triangle', { '1': e1, '2': e2ok }, 'o', obadTarget)[0]).toContain('2.target = o.target');
+
+        // Unresolved endpoint (dep not picked yet) => not constrained by that equation.
+        expect(isDraftDependencyCompatible(drawing, 'category.Triangle', {}, 'o', obadTarget)).toBe(true);
+    });
+
+    it('uses global equality proofs for draft dependency compatibility (not draft layer)', () => {
+        const { sortStore } = makeTriangleStore();
+        const drawing = new Drawing(sortStore);
+        const a = drawing.newArtefact('category.Vertex', {}, { position: [0, 0], label: 'a' }, 'root');
+        const a2 = drawing.newArtefact('category.Vertex', {}, { position: [1, 1], label: 'a2' }, 'root');
+        const b = drawing.newArtefact('category.Vertex', {}, { position: [100, 0], label: 'b' }, 'root');
+        const c = drawing.newArtefact('category.Vertex', {}, { position: [100, 100], label: 'c' }, 'root');
+        // Equality is in root layer, but candidate checking should still see it regardless of draft layer.
+        drawing.newEqualityArtefact([a, a2], 'root');
+
+        const e1 = drawing.newArtefact('category.Edge', { source: a, target: b }, { width: 2, label: 'e1' }, 'root');
+        const e2ok = drawing.newArtefact('category.Edge', { source: b, target: c }, { width: 2, label: 'e2ok' }, 'root');
+        const oViaA2 = drawing.newArtefact('category.Edge', { source: a2, target: c }, { width: 2, label: 'oViaA2' }, 'root');
+
+        const adj = buildGlobalEqualityAdjacency(drawing);
+        expect(isDraftDependencyCompatible(drawing, 'category.Triangle', { '1': e1, '2': e2ok }, 'o', oViaA2, { adjacency: adj })).toBe(true);
+    });
+
     it('parses n-ary and chained equations when the sort is declared', () => {
         const sortStore = newSortStore();
         const triangle = sortStore.getSort('category.Triangle')!;
@@ -569,3 +626,56 @@ function buildAddIsoScenario(withPremiseEquality: boolean): { rule: Drawing; hos
 function makeDrawingForSorts(): Drawing {
     return new Drawing(newSortStore());
 }
+
+describe('chain path pick contiguity', () => {
+    const meta = {
+        chainSortName: 'category.Path',
+        contentSortName: 'category.Edge',
+        extremalSortName: 'category.Vertex',
+        leftDepKey: 'source',
+        rightDepKey: 'target'
+    };
+
+    it('filters candidates by sort and endpoint contiguity', () => {
+        const { sortStore } = makeTriangleStore();
+        const drawing = new Drawing(sortStore);
+        const edge = (label: string, source: Artefact, target: Artefact) =>
+            drawing.newArtefact('category.Edge', { source, target }, { width: 2, label }, 'root');
+        const v1 = makeVertex(drawing, 'v1');
+        const v2 = makeVertex(drawing, 'v2');
+        const v3 = makeVertex(drawing, 'v3');
+        const x1 = makeVertex(drawing, 'x1');
+        const e1 = edge('e1', v1, v2);
+        const eBad = edge('eBad', x1, v3);
+        const eOk = edge('eOk', v2, v3);
+
+        // The first element may be any valid path element; other sorts are rejected.
+        expect(isPathPickCandidateCompatible(drawing, meta, [], e1)).toBe(true);
+        expect(isPathPickCandidateCompatible(drawing, meta, [], v1)).toBe(false);
+
+        expect(isPathPickCandidateCompatible(drawing, meta, [e1], eBad)).toBe(false);
+        expect(isPathPickCandidateCompatible(drawing, meta, [e1], eOk)).toBe(true);
+    });
+
+    it('accepts an endpoint proved equal by an equality outside the draft layer', () => {
+        const { sortStore } = makeTriangleStore();
+        const drawing = new Drawing(sortStore);
+        drawing.addLayer('otherRoot', 'Other Root', null, '#000000', false);
+        const vertex = (label: string, y = 0) =>
+            drawing.newArtefact('category.Vertex', {}, { position: [0, y], label }, 'otherRoot');
+        const edge = (label: string, source: Artefact, target: Artefact) =>
+            drawing.newArtefact('category.Edge', { source, target }, { width: 2, label }, 'otherRoot');
+        const v1 = vertex('v1');
+        const v2 = vertex('v2');
+        const v2Alt = vertex('v2Alt', 20);
+        const v3 = vertex('v3');
+        drawing.newEqualityArtefact([v2, v2Alt], 'otherRoot');
+        const e1 = edge('e1', v1, v2);
+        const e2 = edge('e2', v2Alt, v3);
+
+        expect(drawing.areEqual(v2, v2Alt, 'root')).toBe(false);
+        const adjacency = buildGlobalEqualityAdjacency(drawing);
+        expect(isPathPickCandidateCompatible(drawing, meta, [e1], e2, { adjacency })).toBe(true);
+        expect(globalEqualityPredicate(adjacency)(v2, v2Alt)).toBe(true);
+    });
+});

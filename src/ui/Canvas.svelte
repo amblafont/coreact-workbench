@@ -4,6 +4,11 @@
     import { Artefact, getAttributeType } from '../index.svelte.ts';
     import type { D3Context } from '../types';
     import {
+        buildGlobalEqualityAdjacency,
+        getDraftDependencyEquationViolations,
+        isPathPickCandidateCompatible
+    } from '../core/drawing/validation.ts';
+    import {
         getDrawing,
         sortStore,
         ui,
@@ -31,6 +36,65 @@
     let canvasHovered = $state(false);
 
     const picking = $derived(ui.positionPicker !== null);
+
+    const equationPickActive = $derived.by(() => {
+        const picking = ui.dependencyPickingFor;
+        const draft = ui.draftArtefact;
+        if (!picking || !draft || draft.sortName === 'Equality') return false;
+        if (ui.pathPickingFor === picking) return false;
+        const sortDef = sortStore.getSort(draft.sortName);
+        const expectedSort = picking ? sortDef?.dependencies[picking] : undefined;
+        const depSortDef = expectedSort ? sortStore.getSort(expectedSort) : undefined;
+        if (depSortDef?.chain) return false;
+        return !!expectedSort;
+    });
+
+    const equationAdjacency = $derived.by(() => {
+        if (!equationPickActive) return null;
+        getDrawing().getAllLayers();
+        getDrawing().getArtefacts();
+        return buildGlobalEqualityAdjacency(getDrawing());
+    });
+
+    function isEquationPickCandidate(art: Artefact): boolean {
+        const pickingDep = ui.dependencyPickingFor;
+        const draft = ui.draftArtefact;
+        if (!pickingDep || !draft || draft.sortName === 'Equality') return true;
+        if (ui.pathPickingFor === pickingDep) return true;
+        const sortDef = sortStore.getSort(draft.sortName);
+        const expectedSort = sortDef?.dependencies[pickingDep];
+        if (!expectedSort || art.sortName !== expectedSort) return true;
+        return getDraftDependencyEquationViolations(getDrawing(), draft.sortName, draft.dependencies, pickingDep, art, {
+            adjacency: equationAdjacency ?? undefined
+        }).length === 0;
+    }
+
+    const pathPickMeta = $derived.by(() => {
+        const picking = ui.pathPickingFor;
+        if (!picking || picking !== ui.dependencyPickingFor) return undefined;
+        const draft = ui.draftArtefact;
+        if (!draft || draft.sortName === 'Equality') return undefined;
+        const expectedSort = sortStore.getSort(draft.sortName)?.dependencies[picking];
+        return sortStore.getSort(expectedSort ?? '')?.chain;
+    });
+    const pathPickActive = $derived(!!pathPickMeta);
+
+    const pathAdjacency = $derived.by(() => {
+        if (!pathPickActive) return null;
+        getDrawing().getAllLayers();
+        getDrawing().getArtefacts();
+        return buildGlobalEqualityAdjacency(getDrawing());
+    });
+
+    function isPathPickCandidate(art: Artefact): boolean {
+        if (!pathPickMeta) return true;
+        if (art.sortName !== pathPickMeta.contentSortName && art.sortName !== pathPickMeta.chainSortName) {
+            return true;
+        }
+        return isPathPickCandidateCompatible(getDrawing(), pathPickMeta, ui.pathAccumulator, art, {
+            adjacency: pathAdjacency ?? undefined
+        });
+    }
 
     // While the artefact filter picker is active, hovering the canvas reveals
     // which artefacts are currently required by the filter.
@@ -74,14 +138,19 @@
         for (const a of filterArtefacts) void a;
         void hasFilterOverlay;
         void picking;
+        // Equation/path-constrained picking changes which artefacts are clickable/hoverable.
+        void equationPickActive;
+        void pathPickActive;
+        void ui.dependencyPickingFor;
+        void ui.pathPickingFor;
+        void ui.draftArtefact?.dependencies;
+        void ui.draftArtefact?.sortName;
+        void ui.pathAccumulator;
+        void equationAdjacency;
+        void pathAdjacency;
         applyOverlays();
-        // Keep cursor in sync when picking mode toggles without a redraw.
-        for (const art of getDrawing().getArtefacts()) {
-            if (art.svgElement) {
-                if (picking) art.svgElement.style('cursor', null);
-                else art.svgElement.style('cursor', 'pointer');
-            }
-        }
+        // Rebind handlers/cursors in place (no redraw) so disabled candidates update.
+        bindArtefactInteractions();
     });
 
 
@@ -102,9 +171,19 @@
         if (ruleHover && ruleHover.size > 0) {
             return ruleHover.has(art) ? 1 : 0.5;
         }
-        const target = menuHover ?? inspected;
-        if (target) {
-            return target.getSelfAndDependencies().has(art) ? 1 : 0.5;
+        // Hovering an artefact (panel or canvas) temporarily shows only that artefact.
+        if (menuHover) {
+            return menuHover.getSelfAndDependencies().has(art) ? 1 : 0.5;
+        }
+        // During constrained dependency picking, highlight only compatible candidates.
+        if (equationPickActive) {
+            return isEquationPickCandidate(art) ? 1 : 0.5;
+        }
+        if (pathPickActive) {
+            return isPathPickCandidate(art) ? 1 : 0.5;
+        }
+        if (inspected) {
+            return inspected.getSelfAndDependencies().has(art) ? 1 : 0.5;
         }
         if (focusedId) {
             return art.layerId === focusedId ? 1.0 : 0.5;
@@ -169,22 +248,41 @@
     function bindArtefactInteractions(): void {
         for (const art of getDrawing().getArtefacts()) {
             if (!art.svgElement) continue;
-            if (picking) art.svgElement.style('cursor', null);
-            else art.svgElement.style('cursor', 'pointer');
-            art.svgElement.on('click.canvas-select', (event: MouseEvent) => {
-                // In position-picking mode, let the click bubble to the SVG handler
-                // which records the world coordinates.
-                if (ui.positionPicker) return;
-                event.stopPropagation();
-                onArtefactNodeClick(art);
-            });
-            art.svgElement.on('pointerenter.canvas-hover', () => {
-                if (ui.positionPicker) return;
-                onArtefactHover(art);
-            });
-            art.svgElement.on('pointerleave.canvas-hover', () => {
-                onArtefactHover(null);
-            });
+            const disabledByEquation = equationPickActive && !isEquationPickCandidate(art);
+            const disabledByPath = pathPickActive && !isPathPickCandidate(art);
+            const disabledByPick = disabledByEquation || disabledByPath;
+            if (picking) {
+                art.svgElement.style('cursor', null);
+            } else if (disabledByPick) {
+                art.svgElement.style('cursor', 'not-allowed');
+            } else {
+                art.svgElement.style('cursor', 'pointer');
+            }
+
+            if (disabledByPick) {
+                art.svgElement.on('click.canvas-select', (event: MouseEvent) => {
+                    // Keep visible but disallow clicking during constrained picking.
+                    if (ui.positionPicker) return;
+                    event.stopPropagation();
+                });
+                art.svgElement.on('pointerenter.canvas-hover', null);
+                art.svgElement.on('pointerleave.canvas-hover', null);
+            } else {
+                art.svgElement.on('click.canvas-select', (event: MouseEvent) => {
+                    // In position-picking mode, let the click bubble to the SVG handler
+                    // which records the world coordinates.
+                    if (ui.positionPicker) return;
+                    event.stopPropagation();
+                    onArtefactNodeClick(art);
+                });
+                art.svgElement.on('pointerenter.canvas-hover', () => {
+                    if (ui.positionPicker) return;
+                    onArtefactHover(art);
+                });
+                art.svgElement.on('pointerleave.canvas-hover', () => {
+                    onArtefactHover(null);
+                });
+            }
         }
     }
 

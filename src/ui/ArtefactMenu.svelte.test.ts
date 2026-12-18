@@ -10,6 +10,7 @@ import {
     sortStore,
     startDraftForSort,
     startPathPicking,
+    pickDraftDependency,
     toggleEqualityExtend,
     ui
 } from './store.svelte.ts';
@@ -304,6 +305,63 @@ describe('artefact menu sort filter', () => {
 
         // A hint guides the user.
         expect(document.querySelector('.path-picking-hint')?.textContent).toContain('Edge');
+    });
+
+    function setupChainSorts(): void {
+        sortStore.newSort('category.Path', { left: 'category.Vertex', right: 'category.Vertex' }, {}, () => null, undefined, [], {
+            contentSortName: 'category.Edge',
+            leftDepKey: 'source',
+            rightDepKey: 'target'
+        });
+        sortStore.newSort('category.PathTriangle', { f: 'category.Path', g: 'category.Path', h: 'category.Path' }, {}, () => null, undefined, [
+            'f.left = h.left',
+            'f.right = g.left',
+            'g.right = h.right'
+        ]);
+    }
+
+    it('hides path elements that do not connect to the previous element', () => {
+        setupChainSorts();
+        const drawing = getDrawing();
+        const v0 = makeVertex(drawing, 'v0');
+        const v1 = makeVertex(drawing, 'v1');
+        const v2 = makeVertex(drawing, 'v2');
+        const x0 = makeVertex(drawing, 'x0');
+        const x1 = makeVertex(drawing, 'x1');
+        const e1 = makeEdge(drawing, 'e1', v0, v1);
+        makeEdge(drawing, 'eBad', x0, x1);
+        makeEdge(drawing, 'eOk', v1, v2);
+
+        startDraftForSort(sortStore.getSort('category.PathTriangle')!);
+        startPathPicking('f');
+        pickDraftDependency(e1);
+        render();
+
+        // e1 was already picked, eBad is not contiguous, only eOk can extend the path.
+        const labels = [...document.querySelectorAll('.node-label')].map(el => el.textContent ?? '');
+        expect(labels.some(label => label.includes('eBad'))).toBe(false);
+        expect(labels.some(label => label.includes('eOk'))).toBe(true);
+    });
+
+    it('shows a hint when no path element can extend the path', () => {
+        setupChainSorts();
+        const drawing = getDrawing();
+        const v0 = makeVertex(drawing, 'v0');
+        const v1 = makeVertex(drawing, 'v1');
+        const x0 = makeVertex(drawing, 'x0');
+        const x1 = makeVertex(drawing, 'x1');
+        const e1 = makeEdge(drawing, 'e1', v0, v1);
+        makeEdge(drawing, 'eBad', x0, x1);
+
+        startDraftForSort(sortStore.getSort('category.PathTriangle')!);
+        startPathPicking('f');
+        pickDraftDependency(e1);
+        render();
+
+        const labels = [...document.querySelectorAll('.node-label')].map(el => el.textContent ?? '');
+        expect(labels.some(label => label.includes('eBad'))).toBe(false);
+        expect([...document.querySelectorAll('.path-picking-hint')]
+            .some(el => (el.textContent ?? '').includes('No compatible path elements'))).toBe(true);
     });
 });
 

@@ -10,9 +10,14 @@ import {
 import {
     createChainPath,
     isChainPath,
-    isContiguousPath,
-    pathElementEndpoints
+    isContiguousPath
 } from '../../../core/chainPaths';
+import {
+    buildGlobalEqualityAdjacency,
+    getDraftDependencyEquationViolations,
+    globalEqualityPredicate,
+    isPathPickCandidateCompatible
+} from '../../../core/drawing/validation.ts';
 import {
     ui,
     sortStore,
@@ -272,14 +277,11 @@ export function pickDraftDependency(artefact: Artefact): void {
         }
 
         const currentSeq = [...ui.pathAccumulator];
-        if (currentSeq.length > 0) {
-            const last = currentSeq[currentSeq.length - 1];
-            const lastEnd = pathElementEndpoints(last, depSortDef.chain).right;
-            const nextStart = pathElementEndpoints(artefact, depSortDef.chain).left;
-            if (lastEnd !== nextStart && !getDrawing().areEqual(lastEnd, nextStart, draft.layerId)) {
-                pushToast('error', `Selected artefact does not connect to the previous element in the path.`);
-                return;
-            }
+        // Global equality scope: the draft layer is not final while picking.
+        const adjacency = buildGlobalEqualityAdjacency(getDrawing());
+        if (!isPathPickCandidateCompatible(getDrawing(), depSortDef.chain, currentSeq, artefact, { adjacency })) {
+            pushToast('error', `Selected artefact does not connect to the previous element in the path.`);
+            return;
         }
         ui.pathAccumulator = [...currentSeq, artefact];
         return;
@@ -296,6 +298,11 @@ export function pickDraftDependency(artefact: Artefact): void {
                 pushToast('error', `Selected dependency '${artefact.data.label || artefact.sortName}' is not provably equal to the original dependency '${origDep.data.label || origDep.sortName}'.`);
                 return;
             }
+        }
+        const eqViolations = getDraftDependencyEquationViolations(getDrawing(), draft.sortName, draft.dependencies, picking, artefact);
+        if (eqViolations.length > 0) {
+            pushToast('error', eqViolations[0]);
+            return;
         }
         ui.draftArtefact = { ...draft, dependencies: { ...draft.dependencies, [picking]: artefact } };
         ui.dependencyPickingFor = findNextUnfilledDependency(ui.draftArtefact as DraftArtefact);
@@ -349,7 +356,11 @@ export function commitPathPicking(depKey: string): void {
         return;
     }
 
-    if (!isContiguousPath(ui.pathAccumulator, depSortDef.chain, (a, b) => a === b || getDrawing().areEqual(a, b, draft.layerId))) {
+    // Use the same global-equality contiguity check as candidate filtering so
+    // validation and the UI agree, even if the draft layer changes later.
+    const adjacency = buildGlobalEqualityAdjacency(getDrawing());
+    const areEqual = globalEqualityPredicate(adjacency);
+    if (!isContiguousPath(ui.pathAccumulator, depSortDef.chain, areEqual)) {
         pushToast('error', 'Path is not contiguous.');
         return;
     }
@@ -360,8 +371,14 @@ export function commitPathPicking(depKey: string): void {
         undefined,
         draft.layerId,
         true,
-        (a, b) => a === b || getDrawing().areEqual(a, b, draft.layerId)
+        areEqual
     );
+
+    const eqViolations = getDraftDependencyEquationViolations(getDrawing(), draft.sortName, draft.dependencies, depKey, path);
+    if (eqViolations.length > 0) {
+        pushToast('error', eqViolations[0]);
+        return;
+    }
 
     ui.draftArtefact = {
         ...draft,
