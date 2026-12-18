@@ -220,8 +220,6 @@ export function reversiblePremiseLayerNames(rule: Drawing): string[] {
     return childLayers.filter(child => child !== conclusion).map(child => child.name);
 }
 
-export type { ReverseRule } from './rules/reverse';
-
 /**
  * Validate and generate the reverse rules of a reversible second-order rule,
  * using a real `Drawing` for each derived premise drawing.

@@ -4,7 +4,7 @@ import {
     artefactChildren, buildEqualityAdjacency, isEqualityConnected, tryResolveDependencyPath
 } from '../artefact.svelte.ts';
 import type { Artefact } from '../artefact.svelte.ts';
-import { isChainPath, enumerateChainPaths, flattenChainPath, type ChainPath } from '../chainPaths';
+import { isChainPath, enumerateChainPaths, type ChainPath } from '../chainPaths';
 import { Drawing } from '../drawing.svelte.ts';
 import { applicationsEquivalent } from './shared';
 import type { RuleApplication, MatchOptions } from './types';

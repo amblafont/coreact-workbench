@@ -154,23 +154,6 @@ export function applyFirstOrderRule(rule: Drawing, host: Drawing, application: R
     return applyRuleConclusion(rule, host, application, childLayer);
 }
 
-export interface DerivedRule {
-    name: string;
-    drawing: Drawing;
-    created?: Map<Artefact, Artefact>;
-}
-
-export interface SecondOrderRuleNames {
-    hostName: string;
-    ruleName: string;
-}
-
-export interface SecondOrderRuleApplicationResult {
-    hostArtefacts: Artefact[];
-    hostCreated: Map<Artefact, Artefact>;
-    derivedRules: DerivedRule[];
-}
-
 export function applySecondOrderRule(rule: Drawing, host: Drawing, application: RuleApplication, names?: SecondOrderRuleNames): SecondOrderRuleApplicationResult {
     if (!rule.isRule) {
         throw new Error("Consistency Check Failed: Drawing is not marked as a rule; a drawing must be explicitly marked as a rule before it can be applied.");
